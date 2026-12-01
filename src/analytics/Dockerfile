@@ -1,7 +1,7 @@
 # Analytics Node Dockerfile
 # Phase 12a: Foundation · Phase 229: alpine base (perl-free)
 
-FROM python:3.15.2-alpine3.24@sha256:20a82dbc2783112ddb91d1534603f802d222a3e63e593cd002eb2ac534e70211
+FROM python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 LABEL dockerfile.location="module" \
       dockerfile.module="src/analytics" \
       dockerfile.build-context="root"
