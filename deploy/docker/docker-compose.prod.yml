@@ -37,7 +37,7 @@
 
 services:
   haproxy:
-    image: haproxy:3.4.7-alpine
+    image: haproxy:3.5.0-alpine
     ports:
       - "443:443"
       - "80:80"
