@@ -1,5 +1,5 @@
 {
-  "recorded_at": "2026-10-23T10:04:52+00:00",
+  "recorded_at": "2026-12-09T21:10:09+00:00",
   "surfaces": {
     "image:grafana/alloy": {
       "digest": "sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18",
@@ -7,9 +7,9 @@
       "ref": "grafana/alloy:v1.21.2@sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18"
     },
     "image:grafana/grafana": {
-      "digest": "sha256:d838696907b4350d9232eb8da1503dc1d1010a0359d3ce4b3f7d2ff7db28eb75",
+      "digest": "sha256:65d9af843625316b85b9cb89aad4c70f12db7238630a1cc7e66a20fc94205855",
       "findings": {},
-      "ref": "grafana/grafana:13.2.4-ubuntu"
+      "ref": "grafana/grafana:13.4.0-ubuntu"
     },
     "image:grafana/loki": {
       "digest": "sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28",
@@ -17,9 +17,9 @@
       "ref": "grafana/loki:3.7.9"
     },
     "image:haproxy": {
-      "digest": "sha256:5312d37032c079c4937d45ef63758852434351f3b425a3703521fd999837abcf",
+      "digest": "sha256:3a59e9cdcd338d3281c2af5e0382cf3ac887c1b8f478685b8ffb4980dd36c785",
       "findings": {},
-      "ref": "haproxy:3.4.7-alpine"
+      "ref": "haproxy:3.5.0-alpine"
     },
     "image:ja4proxy": {
       "findings": {},
@@ -69,9 +69,9 @@
       "ref": "prom/prometheus:v3.15.1"
     },
     "image:redis": {
-      "digest": "sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7",
+      "digest": "sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193",
       "findings": {},
-      "ref": "redis:7.4.11-alpine@sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7"
+      "ref": "redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193"
     },
     "image:tecnativa/docker-socket-proxy": {
       "digest": "sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459",
