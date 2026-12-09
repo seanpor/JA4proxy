@@ -67,6 +67,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
     },
     # scorecard.yml (OpenSSF Scorecard workflow) — verified via git ls-remote
     "ossf/scorecard-action": {
+        "v2.6.0": "23f22cd43608bae7a1f1fa2603d7314dee9538a5",  # phase-812-autofix (PR #743)
         "v2.5.0": "fa7117db83c52d787ae5a89f350999701505d78e",  # phase-812-autofix (PR #681)
         "v2.3.1": "0864cf19026789058feabb7e87baa5f140aac736",
         "v2.4.3": "4eaacf0543bb3f2c246792bd56e8cdeffafb205a",  # phase-307 (PR #105)
@@ -77,6 +78,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
         "v4.36.2": "8aad20d150bbac5944a9f9d289da16a4b0d87c1e",  # phase-307 (PR #105)
     },
     "actions/setup-go": {
+        "v7.1.0": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",  # phase-812-autofix (PR #743)
         "v5.2.0": "3041bf56c941b39c61721a86cd11f3bb1338122a",
         "v5.6.0": "40f1582b2485089dde7abd97c1529aa768e1baff",
         "v6.4.0": "4a3601121dd01d1626a1e23e37211e3254c1c06c",
@@ -91,6 +93,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
         "v7.0.0": "5fda3b95a4ea91299a34e894583c3862153e4b97",  # PR #379
     },
     "trufflesecurity/trufflehog": {
+        "v3.100.1": "4ef51f69ca6347aaa76a5e64a87eac9c0c909f71",  # phase-812-autofix (PR #743)
         "v3.99.7": "31ce31ee1abbcc7dc8eee5764c17121c3044c8b2",  # phase-812-autofix (PR #681)
         "v3.97.9": "4dd8831c5f12599465d4d45c3c447b4018a34c85",  # phase-812-autofix (PR #523)
         "v3.97.6": "64d939a56362f519781c53ea09b27f8d1dc0140a",  # phase-812-autofix (PR #516)
@@ -105,6 +108,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
         "v1": "713efdd345f3035192eaa63f56867b88e63e4e5d",
     },
     "actions/dependency-review-action": {
+        "v5.0.1": "bbc44d14a204704ccc493733616cd1e93a0321ec",  # phase-812-autofix (PR #743)
         "v4.5.0": "3b139cfc5fae8b618d3eae3675e383bb1769c019",
         "v4.9.0": "2031cfc080254a8a887f58cffee85186f0e49e48",
         "v5.0.0": "a1d282b36b6f3519aa1f3fc636f609c47dddb294",  # phase-307 (PR #105)
@@ -150,6 +154,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
         "v4.2.0": "bb05f3f5519dd87d3ba754cc423b652a5edd6d2c",  # PR #347
     },
     "docker/login-action": {
+        "v4.8.0": "8aa5831fb8d48d8f76594c7ddde61ae58019f550",  # phase-812-autofix (PR #743)
         "v4.7.0": "81c6f93d4bc991e510b342a00b419b3bb4efc5c6",  # phase-812-autofix (PR #681)
         "v4.6.0": "dbcb813823bdd20940b903addbd779551569679f",  # phase-812-autofix (PR #491)
         "v3.3.0": "9780b0c442fbb1117ed29e0efdff1e18412f7567",
@@ -174,11 +179,13 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
     },
     # phase-202d — Go proxy image CI workflow (go-proxy-image.yml)
     "sigstore/cosign-installer": {
+        "v4.1.3": "756fe2d284c7292c4e9b62c8a28f1e5629c59532",  # phase-812-autofix (PR #743)
         "v3.7.0": "dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da",
         "v4.1.1": "cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003",
         "v4.1.2": "6f9f17788090df1f26f669e9d70d6ae9567deba6",  # phase-307 (PR #105)
     },
     "anchore/sbom-action": {
+        "v0.24.4": "dfcb83b97731532d72be422cbc51ee64adb6fd56",  # phase-812-autofix (PR #743)
         "v0.24.3": "66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c",  # phase-812-autofix (PR #681)
         "v0.24.2": "3ad7283483fc7af8ff2b4ea19663c2d5ca935e26",  # phase-812-autofix (PR #491)
         "v0.17.8": "55dc4ee22412511ee8c3142cbea40418e6cec693",
