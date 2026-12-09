@@ -14,18 +14,18 @@ This document serves as the canonical registry of every Docker image used in the
 | Image | Pinned Version | Used in | Last Reviewed | Notes |
 |-------|----------------|---------|---------------|-------|
 | `python:3.14.6-alpine3.24` | `3.14.6-alpine3.24@sha256:26730869004e2b9c4b9ad09cab8625e81d256d1ce97e72df5520e806b1709f92` | `src/analytics/Dockerfile`, `src/tarpit/Dockerfile`, `deploy/docker/Dockerfile.test`, `deploy/docker/Dockerfile.trafficgen`, `deploy/docker/Dockerfile.management` | 2026-07-22 | **Phase 317** hardened, digest-pinned, perl-free alpine base; **Phase 801** added `management` (was Debian `python:3.14-slim`, 41 HIGH/CRITICAL findings, 36 no-fix OS packages). All five scan **0 HIGH/CRITICAL** (`management` carries one dated `.trivyignore` residual, `CVE-2024-23342`/ecdsa, upstream won't-fix) |
-| `redis:7.4.11-alpine` | `7.4.11-alpine@sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.poc.yml` | 2026-09-18 | Lightweight official Redis (Phase 837: bumped from 7.4.9-alpine; scans 0 HIGH/CRITICAL) |
+| `redis:7.4.11-alpine` | `7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.poc.yml` | 2026-12-09 | Lightweight official Redis (Phase 837: bumped from 7.4.9-alpine; digest synced 2026-12-09) |
 
-| `haproxy:3.4-alpine` | `3.4.7-alpine` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.poc.yml`, `deploy/docker/docker-compose.scale.yml` | 2026-11-06 | Edge proxy/Load balancer (Phase 864: bumped from 2.8.28-alpine; scans 0 HIGH/CRITICAL) |
+| `haproxy:3.5-alpine` | `3.5.0-alpine` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.poc.yml`, `deploy/docker/docker-compose.scale.yml` | 2026-12-09 | Edge proxy/Load balancer (bumped from 3.4.7-alpine to clear CVE-2026-107494 and CVE-2026-124709) |
 
 | `redis:7-alpine` | `7.2.4-alpine` | `deploy/docker/docker-compose.test.yml` | 2026-06-13 | Lightweight Redis for tests |
 | `mcr.microsoft.com/playwright:v1.40.0-jammy` | `v1.40.0-jammy` | `deploy/docker/docker-compose.test.yml` | 2026-06-13 | E2E testing environment |
-| `prom/prometheus` | `v3.15.0` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-10-19 | Time-series metrics. Phase 847a: bumped v3.14.0→v3.15.0, clearing CVE-2026-56851 (`golang.org/x/text`) |
+| `prom/prometheus` | `v3.15.1` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Time-series metrics |
 | `prom/alertmanager` | `v0.34.1` | `deploy/docker/docker-compose.monitoring.yml` | 2026-10-19 | Alerting gateway. Phase 847a: bumped v0.34.0→v0.34.1, clearing CVE-2026-56851 (`golang.org/x/text`) |
-| `grafana/grafana` | `13.2.4-ubuntu` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-10-19 | Visualisation dashboard. Phase 847a: bumped 13.1.6-ubuntu→13.2.4-ubuntu, clearing CVE-2026-56851; the kin-openapi family (`CVE-2026-100349/100351/100352/100353/100354`) remains waived — 13.2.4 still ships kin-openapi v0.144.0 and no published tag ships ≥ 0.149.0. (Phase 835 first bumped to 13.1.6-ubuntu) |
-| `oliver006/redis_exporter` | `v1.91.1` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-09-17 | Redis metrics collector. Phase 836: bumped to v1.91.1 (scans 0 HIGH/CRITICAL) |
-| `grafana/alloy` | `v1.19.2` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-09-18 | Telemetry & host/container metrics collector (Phase 825 replaced promtail; Phase 829c replaced cadvisor; Phase 837 replaced node-exporter via unix exporter) |
-| `grafana/loki` | `3.7.7` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-09-15 | Log aggregation system. Phase 835: bumped to 3.7.7 |
+| `grafana/grafana` | `13.4.0-ubuntu` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Visualisation dashboard (bumped from 13.2.4-ubuntu to clear CVE-2026-137181) |
+| `oliver006/redis_exporter` | `v1.95.0` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Redis metrics collector |
+| `grafana/alloy` | `v1.21.2@sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Telemetry & host/container metrics collector (Phase 825 replaced promtail; Phase 829c replaced cadvisor; Phase 837 replaced node-exporter via unix exporter) |
+| `grafana/loki` | `3.7.9` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Log aggregation system |
 
 
 ## First-Party Images
@@ -37,20 +37,20 @@ _15 first-party images. Generated from the Dockerfiles and compose files by `mak
 | Image | Dockerfile | Base |
 |-------|------------|------|
 | — | `Dockerfile.bandit` | `python:3.11-slim` |
-| — | `Dockerfile.tools` | `python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928` |
-| `ja4proxy-attacker:1.0.0` | `deploy/docker/Dockerfile.attacker` | `alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a` |
+| — | `Dockerfile.tools` | `python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e` |
+| `ja4proxy-attacker:1.0.0` | `deploy/docker/Dockerfile.attacker` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
 | — | `deploy/docker/Dockerfile.cli` | `gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2` |
-| `ja4proxy:2.0.0` | `deploy/docker/Dockerfile.go-proxy` | `gcr.io/distroless/static:debug@sha256:ebd32759877244c6e72c1610b6fb1cd1004625cc575361ee2ae0b79df9eb3893` |
-| — | `deploy/docker/Dockerfile.go-proxy.foss` | `alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a` |
-| `ja4proxy-tap:1.0.0` | `deploy/docker/Dockerfile.ja4-tap` | `alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a` |
+| `ja4proxy:2.0.0` | `deploy/docker/Dockerfile.go-proxy` | `gcr.io/distroless/static:debug@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f` |
+| — | `deploy/docker/Dockerfile.go-proxy.foss` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
+| `ja4proxy-tap:1.0.0` | `deploy/docker/Dockerfile.ja4-tap` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
 | `ja4proxy-logtide:1.0.0` | `deploy/docker/Dockerfile.logtide` | `gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2` |
 | `ghcr.io/seanpor/ja4proxy-management:main` | `deploy/docker/Dockerfile.management` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
-| `ja4proxy-mockbackend:1.0.0` | `deploy/docker/Dockerfile.mockbackend` | `alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a` |
-| — | `deploy/docker/Dockerfile.opengrep` | `alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a` |
+| `ja4proxy-mockbackend:1.0.0` | `deploy/docker/Dockerfile.mockbackend` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
+| — | `deploy/docker/Dockerfile.opengrep` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
 | `ja4proxy-test:1.0.0` | `deploy/docker/Dockerfile.test` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
 | `ja4proxy-trafficgen:1.0.0` | `deploy/docker/Dockerfile.trafficgen` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
-| `ja4proxy-analytics:1.0.0` | `src/analytics/Dockerfile` | `python:3.15.2-alpine3.24@sha256:20a82dbc2783112ddb91d1534603f802d222a3e63e593cd002eb2ac534e70211` |
-| — | `src/tarpit/Dockerfile` | `python:3.15.2-alpine3.24@sha256:20a82dbc2783112ddb91d1534603f802d222a3e63e593cd002eb2ac534e70211` |
+| `ja4proxy-analytics:1.0.0` | `src/analytics/Dockerfile` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
+| — | `src/tarpit/Dockerfile` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
 
 <!-- END GENERATED: first-party-images -->
 

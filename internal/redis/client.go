@@ -445,7 +445,7 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) CountKeys(ctx context.Context, pattern string) int {
 	var count int
 	iter := c.rdb.Scan(ctx, 0, pattern, 0).Iterator()
-	for iter.Next(ctx) {
+	for range iter.Vals(ctx) {
 		count++
 	}
 	if err := iter.Err(); err != nil {
