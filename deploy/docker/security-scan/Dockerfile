@@ -1,6 +1,6 @@
 # Phase 229 / Phase 874: aligned to the single pinned Go base used across all
 # builder Dockerfiles and CI workflows (prevents local-vs-CI govulncheck drift).
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 
 RUN apk add --no-cache git && \
     addgroup -g 1001 -S scanner && adduser -u 1001 -S -G scanner scanner
