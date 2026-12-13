@@ -20,11 +20,11 @@ This document serves as the canonical registry of every Docker image used in the
 
 | `redis:7-alpine` | `7.2.4-alpine` | `deploy/docker/docker-compose.test.yml` | 2026-06-13 | Lightweight Redis for tests |
 | `mcr.microsoft.com/playwright:v1.40.0-jammy` | `v1.40.0-jammy` | `deploy/docker/docker-compose.test.yml` | 2026-06-13 | E2E testing environment |
-| `prom/prometheus` | `v3.15.1` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Time-series metrics |
-| `prom/alertmanager` | `v0.34.1` | `deploy/docker/docker-compose.monitoring.yml` | 2026-10-19 | Alerting gateway. Phase 847a: bumped v0.34.0→v0.34.1, clearing CVE-2026-56851 (`golang.org/x/text`) |
+| `prom/prometheus` | `v3.17.0` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-13 | Time-series metrics (bumped v3.15.1→v3.17.0, clearing CVE-2026-116591; scans 0 HIGH/CRITICAL/MEDIUM) |
+| `prom/alertmanager` | `v0.35.1` | `deploy/docker/docker-compose.monitoring.yml` | 2026-12-13 | Alerting gateway (bumped v0.34.1→v0.35.1, clearing CVE-2026-116591 and 5 prior stdlib/grpc/x/net waivers) |
 | `grafana/grafana` | `13.4.0-ubuntu` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Visualisation dashboard (bumped from 13.2.4-ubuntu to clear CVE-2026-137181) |
-| `oliver006/redis_exporter` | `v1.95.0` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Redis metrics collector |
-| `grafana/alloy` | `v1.21.2@sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Telemetry & host/container metrics collector (Phase 825 replaced promtail; Phase 829c replaced cadvisor; Phase 837 replaced node-exporter via unix exporter) |
+| `oliver006/redis_exporter` | `v1.100.0` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-13 | Redis metrics collector (bumped v1.95.0→v1.100.0, clearing CVE-2026-116591; scans 0 HIGH/CRITICAL/MEDIUM) |
+| `grafana/alloy` | `v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-13 | Telemetry & host/container metrics collector (bumped v1.21.2→v1.22.1, clearing CVE-2026-116591 and 10 prior waivers) |
 | `grafana/loki` | `3.7.9` | `deploy/docker/docker-compose.prod.yml`, `deploy/docker/docker-compose.monitoring.yml` | 2026-12-09 | Log aggregation system |
 
 

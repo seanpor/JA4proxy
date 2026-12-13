@@ -1,10 +1,10 @@
 {
-  "recorded_at": "2026-12-09T21:10:09+00:00",
+  "recorded_at": "2026-12-13T18:10:51+00:00",
   "surfaces": {
     "image:grafana/alloy": {
-      "digest": "sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18",
+      "digest": "sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9",
       "findings": {},
-      "ref": "grafana/alloy:v1.21.2@sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18"
+      "ref": "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
     },
     "image:grafana/grafana": {
       "digest": "sha256:65d9af843625316b85b9cb89aad4c70f12db7238630a1cc7e66a20fc94205855",
@@ -17,7 +17,7 @@
       "ref": "grafana/loki:3.7.9"
     },
     "image:haproxy": {
-      "digest": "sha256:3a59e9cdcd338d3281c2af5e0382cf3ac887c1b8f478685b8ffb4980dd36c785",
+      "digest": "sha256:41a4f3b35868f48abfb9627e7a4d488da2b81874a3c9d2e53b0d3493a09e31a1",
       "findings": {},
       "ref": "haproxy:3.5.0-alpine"
     },
@@ -54,19 +54,19 @@
       "ref": "ja4proxy-trafficgen:1.0.0"
     },
     "image:oliver006/redis_exporter": {
-      "digest": "sha256:afb21407aba3df1b4010899f155fc6b1ba2026c97b725d72aca4019d772e7b6b",
+      "digest": "sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9",
       "findings": {},
-      "ref": "oliver006/redis_exporter:v1.95.0"
+      "ref": "oliver006/redis_exporter:v1.100.0"
     },
     "image:prom/alertmanager": {
-      "digest": "sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a",
+      "digest": "sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36",
       "findings": {},
-      "ref": "prom/alertmanager:v0.34.1"
+      "ref": "prom/alertmanager:v0.35.1"
     },
     "image:prom/prometheus": {
-      "digest": "sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2",
+      "digest": "sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c",
       "findings": {},
-      "ref": "prom/prometheus:v3.15.1"
+      "ref": "prom/prometheus:v3.17.0"
     },
     "image:redis": {
       "digest": "sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193",
