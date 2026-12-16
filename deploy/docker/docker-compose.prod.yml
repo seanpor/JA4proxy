@@ -135,7 +135,7 @@ services:
           memory: 128M
 
   redis:
-    image: redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     # Official redis:7.4.11-alpine passes extra flags as command args to redis-server
 
     # JA4PROXY-2026-0042: --unixsocketperm 770 (not 777). The proxy service
@@ -405,7 +405,7 @@ services:
           memory: 128M
 
   loki:
-    image: grafana/loki:3.7.9
+    image: grafana/loki:3.7.11
     # No host ports (0046): Grafana queries loki:3100 and Promtail pushes over
     # the network. Was published on 0.0.0.0:3100.
     volumes:
@@ -435,7 +435,7 @@ services:
   # identical to a quiet system. config.prod.alloy discovers by file over the
   # ../../logs mount this service already had.
   alloy:
-    image: grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
     volumes:
       - ../monitoring/alloy/config.prod.alloy:/etc/alloy/config.alloy:ro
       - ../../logs:/var/log/ja4proxy:ro

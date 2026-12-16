@@ -188,7 +188,7 @@ services:
           cpus: '0.5'
 
   loki:
-    image: grafana/loki:3.7.9
+    image: grafana/loki:3.7.11
     # Not exposed to host — only accessible from monitoring network
     volumes:
       - ../monitoring/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
@@ -253,7 +253,7 @@ services:
   # Alloy is its supported successor and scans 6. config.alloy is a direct
   # translation preserving the container/service/level/action label contract.
   alloy:
-    image: grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
     # JA4PROXY-2026-0017 — no /var/run/docker.sock mount. Alloy reads container
     # metadata from docker-socket-proxy over TCP, exactly as promtail did
     # (see config.alloy `host = "tcp://docker-socket-proxy:2375"`).

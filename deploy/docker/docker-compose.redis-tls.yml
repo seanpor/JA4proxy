@@ -31,7 +31,7 @@ services:
   # Init container: generates the self-signed cert on the named volume
   # before redis-tls starts. Runs once per `up`; idempotent if certs exist.
   redis-tls-init:
-    image: alpine/openssl:3.3.2
+    image: alpine/openssl:3.3.3
     # Overriding entrypoint because alpine/openssl's default ENTRYPOINT is
     # `openssl`, which would swallow our script.
     entrypoint: ["/bin/sh", "/generate-certs.sh", "/tls"]

@@ -182,12 +182,12 @@ waivers:
 
 
   # ── golang.org/x/net (CVE-2026-78661) in third-party monitoring stack ────────────
+  # (Loki 3.7.11 cleared this CVE.)
   - id: CVE-2026-78661
     scope: third-party
     severity: HIGH
     source: trivy
     carriers:
-      - "grafana/loki:3.7.9"
       - "prom/alertmanager:v0.35.1"
     rationale: >-
       golang.org/x/net HTTP/2 rapid reset / frame parsing issue (fixed in 0.62.0);
@@ -220,12 +220,12 @@ waivers:
     expires: 2027-02-05
 
   # ── golang.org/x/net (CVE-2026-97045) in third-party monitoring stack ────────────
+  # (Loki 3.7.11 cleared this CVE.)
   - id: CVE-2026-97045
     scope: third-party
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/loki:3.7.9"
       - "prom/alertmanager:v0.35.1"
     rationale: >-
       golang.org/x/net HTTP/2 resource consumption issue (fixed in 0.62.0);
@@ -245,7 +245,7 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193"
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       zlib memory consumption issue in Alpine base packages (fixed in 1.4-r0).
@@ -260,22 +260,7 @@ waivers:
     expires: 2027-02-05
 
   # ── December 2026 third-party CVE triage ──────────────────────────────────
-  - id: GHSA-vf52-ppm4-c35w
-    scope: third-party
-    severity: HIGH
-    source: trivy
-    carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
-    rationale: >-
-      go.opentelemetry.io/collector/config/configgrpc vulnerability in Alloy's
-      bundled collector runtime (v1.70.0, fixed in v1.71.0). Alloy is an internal
-      telemetry collector bound to internal loopback/monitoring networks
-      (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted gRPC ingress.
-    reachability: internal-monitoring-only
-    fix_available: false
-    recheck_trigger: "grafana/alloy ships a tag built with go.opentelemetry.io/collector/config/configgrpc >= 1.71.0"
-    created: 2026-12-09
-    expires: 2027-03-09
+  # (Alloy v1.23.0 cleared GHSA-vf52-ppm4-c35w on 2026-12-16.)
 
   - id: CVE-2026-136270
     scope: third-party
@@ -300,7 +285,7 @@ waivers:
     severity: HIGH
     source: trivy
     carriers:
-      - "redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193"
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       busybox vulnerability in Alpine base packages (fixed in 1.37.0-r15).
@@ -319,6 +304,7 @@ waivers:
     severity: HIGH
     source: trivy
     carriers:
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       OpenSSL/libcrypto3 vulnerability in Alpine base packages. HAProxy 3.5.0-alpine
@@ -336,6 +322,7 @@ waivers:
     severity: HIGH
     source: trivy
     carriers:
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       OpenSSL/libcrypto3 vulnerability in Alpine base packages. HAProxy 3.5.0-alpine
@@ -355,6 +342,7 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       OpenSSL/libcrypto3 vulnerability in Alpine base packages (3.5.7-r0, fixed in
@@ -372,6 +360,7 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       OpenSSL/libcrypto3 vulnerability in Alpine base packages (3.5.7-r0, fixed in
@@ -389,6 +378,7 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       OpenSSL/libcrypto3 vulnerability in Alpine base layers. docker-socket-proxy
@@ -405,6 +395,7 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       OpenSSL/libcrypto3 vulnerability in Alpine base layers. docker-socket-proxy
@@ -421,6 +412,7 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
+      - "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
       - "tecnativa/docker-socket-proxy:v0.5.0"
     rationale: >-
       OpenSSL/libcrypto3 vulnerability in Alpine base layers. docker-socket-proxy
@@ -471,7 +463,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 glibc (libc-bin) vulnerability in pinned Grafana and Alloy
@@ -539,7 +530,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
@@ -556,7 +546,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
@@ -573,7 +562,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
@@ -590,7 +578,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
@@ -607,7 +594,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
@@ -624,7 +610,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
@@ -641,7 +626,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 libssl3t64 vulnerability in pinned Grafana and Alloy
@@ -658,7 +642,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 libssl3t64 vulnerability in pinned Grafana and Alloy
@@ -675,7 +658,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 libssl3t64 vulnerability in pinned Grafana and Alloy
@@ -692,7 +674,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 libsystemd0 vulnerability in pinned Grafana and Alloy
@@ -725,7 +706,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 libgnutls30t64 vulnerability in pinned Grafana and Alloy
@@ -742,7 +722,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 libgnutls30t64 vulnerability in pinned Grafana and Alloy
@@ -759,7 +738,7 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
+      - "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 perl-base vulnerability in pinned Grafana and Alloy
@@ -792,7 +771,6 @@ waivers:
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
       - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
       Ubuntu 24.04 dpkg vulnerability in pinned Grafana and Alloy containers
@@ -844,7 +822,6 @@ waivers:
     source: trivy
     carriers:
       - "grafana/grafana:13.4.0-ubuntu"
-      - "grafana/loki:3.7.9"
     rationale: >-
       go.opentelemetry.io/otel/sdk vulnerability in bundled Go telemetry runtimes
       (fixed in v1.47.0). Both carriers are internal monitoring components bound
@@ -861,7 +838,7 @@ waivers:
     source: trivy
     carriers:
       - "grafana/grafana:13.4.0-ubuntu"
-      - "grafana/loki:3.7.9"
+      - "grafana/loki:3.7.11"
     rationale: >-
       Go stdlib vulnerability (downgraded from HIGH to MEDIUM; fixed in Go
       1.26.11 / 1.27.4). Both carriers are internal monitoring components bound
@@ -873,66 +850,35 @@ waivers:
     expires: 2027-03-09
 
   # ── December 13, 2026 third-party CVE triage ─────────────────────────────
-  - id: CVE-2026-116591
-    scope: third-party
-    severity: HIGH
-    source: trivy
-    carriers:
-      - "grafana/loki:3.7.9"
-    rationale: >-
-      github.com/klauspost/compress vulnerability (v1.18.7, fixed in v1.20.2) in
-      grafana/loki:3.7.9 (newest published upstream tag). Loki runs strictly on
-      internal monitoring networks (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted
-      external ingress. (Prometheus v3.17.0, Alertmanager v0.35.1, redis_exporter
-      v1.100.0, and Alloy v1.22.1 all cleared this CVE.)
-    reachability: internal-monitoring-only
-    fix_available: false
-    recheck_trigger: "grafana/loki ships a tag built with github.com/klauspost/compress >= 1.20.2"
-    created: 2026-12-13
-    expires: 2027-03-13
-
-  - id: CVE-2026-85280
-    scope: third-party
-    severity: HIGH
-    source: trivy
-    carriers:
-      - "grafana/loki:3.7.9"
-    rationale: >-
-      github.com/go-openapi/swag/yamlutils vulnerability (v0.26.1, fixed in
-      v0.27.1) in grafana/loki:3.7.9 (newest published upstream tag). Loki runs
-      strictly on internal monitoring networks (${AGENT_BIND_IP:-127.0.0.1}) with
-      no untrusted external ingress.
-    reachability: internal-monitoring-only
-    fix_available: false
-    recheck_trigger: "grafana/loki ships a tag built with github.com/go-openapi/swag/yamlutils >= 0.27.1"
-    created: 2026-12-13
-    expires: 2027-03-13
+  # (Loki 3.7.11 cleared CVE-2026-116591 and CVE-2026-85280 on 2026-12-16.)
 
   - id: CVE-2026-145112
     scope: third-party
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
+      - "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
+      - "grafana/grafana:13.4.0-ubuntu"
     rationale: >-
-      Ubuntu 24.04 glibc (libc-bin/libc6 2.39-0ubuntu8.13) vulnerability in
-      grafana/alloy:v1.22.1 (no upstream Ubuntu fix published). Alloy binds
-      strictly to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
+      Ubuntu 24.04 glibc (libc-bin/libc6 2.39-0ubuntu8.12 / .13) vulnerability
+      in grafana/alloy:v1.23.0 and grafana/grafana:13.4.0-ubuntu (no upstream
+      Ubuntu fix published). Both bind strictly to internal loopback/monitoring
+      networks (${AGENT_BIND_IP:-127.0.0.1}).
     reachability: internal-monitoring-only
     fix_available: false
-    recheck_trigger: "upstream Alloy rebuilds on patched Ubuntu libc-bin"
-    created: 2026-12-13
-    expires: 2027-03-13
+    recheck_trigger: "upstream Alloy and Grafana rebuild on patched Ubuntu libc-bin"
+    created: 2026-12-16
+    expires: 2027-03-16
 
   - id: CVE-2026-148636
     scope: third-party
     severity: MEDIUM
     source: trivy
     carriers:
-      - "grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9"
+      - "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
     rationale: >-
       Ubuntu 24.04 perl-base (5.38.2-3.2ubuntu0.7) vulnerability in
-      grafana/alloy:v1.22.1 (no upstream Ubuntu fix published). Alloy binds
+      grafana/alloy:v1.23.0 (no upstream Ubuntu fix published). Alloy binds
       strictly to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
     reachability: internal-monitoring-only
     fix_available: false
@@ -991,3 +937,123 @@ waivers:
     recheck_trigger: "upstream Grafana rebuilds on patched Ubuntu curl"
     created: 2026-12-13
     expires: 2027-03-13
+
+  # ── December 16, 2026 third-party monitoring CVE triage (#767-#791) ────────
+  - id: CVE-2026-97044
+    scope: third-party
+    severity: HIGH
+    source: trivy
+    carriers:
+      - "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
+      - "grafana/grafana:13.4.0-ubuntu"
+      - "grafana/loki:3.7.11"
+      - "prom/alertmanager:v0.35.1"
+      - "prom/prometheus:v3.17.0"
+    rationale: >-
+      golang.org/x/net (fixed in 0.64.0) / Go stdlib IDNA Unicode hostname
+      conversion DoS in bundled third-party monitoring binaries. All carriers
+      are pinned upstream images bound strictly to internal loopback/monitoring
+      networks (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted external ingress.
+    reachability: internal-monitoring-only
+    fix_available: false
+    recheck_trigger: "upstream monitoring images rebuild with golang.org/x/net >= 0.64.0 and Go >= 1.27.5"
+    created: 2026-12-16
+    expires: 2027-03-16
+
+  - id: CVE-2026-97047
+    scope: third-party
+    severity: HIGH
+    source: trivy
+    carriers:
+      - "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
+      - "grafana/grafana:13.4.0-ubuntu"
+      - "grafana/loki:3.7.11"
+      - "prom/alertmanager:v0.35.1"
+      - "prom/prometheus:v3.17.0"
+    rationale: >-
+      golang.org/x/net (fixed in 0.64.0) / Go stdlib HTTP/2 excessive trailers
+      DoS in bundled third-party monitoring binaries. All carriers are pinned
+      upstream images bound strictly to internal loopback/monitoring networks
+      (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted backend or external traffic.
+    reachability: internal-monitoring-only
+    fix_available: false
+    recheck_trigger: "upstream monitoring images rebuild with golang.org/x/net >= 0.64.0 and Go >= 1.27.5"
+    created: 2026-12-16
+    expires: 2027-03-16
+
+  - id: CVE-2026-97048
+    scope: third-party
+    severity: HIGH
+    source: trivy
+    carriers:
+      - "grafana/grafana:13.4.0-ubuntu"
+      - "grafana/loki:3.7.11"
+      - "prom/alertmanager:v0.35.1"
+      - "prom/prometheus:v3.17.0"
+    rationale: >-
+      Go stdlib mime Content-Type/Content-Disposition parsing DoS (fixed in Go
+      1.26.12 / 1.27.5) in third-party monitoring binaries. (Alloy v1.23.0
+      cleared this CVE.) All remaining carriers are pinned upstream tags bound
+      strictly to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
+    reachability: internal-monitoring-only
+    fix_available: false
+    recheck_trigger: "upstream monitoring images rebuild with Go >= 1.26.12 / 1.27.5"
+    created: 2026-12-16
+    expires: 2027-03-16
+
+  - id: CVE-2026-97049
+    scope: third-party
+    severity: HIGH
+    source: trivy
+    carriers:
+      - "grafana/grafana:13.4.0-ubuntu"
+      - "grafana/loki:3.7.11"
+      - "prom/alertmanager:v0.35.1"
+      - "prom/prometheus:v3.17.0"
+    rationale: >-
+      Go stdlib mime Content-Disposition header parsing DoS (fixed in Go
+      1.26.12 / 1.27.5) in third-party monitoring binaries. (Alloy v1.23.0
+      cleared this CVE.) All remaining carriers are pinned upstream tags bound
+      strictly to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
+    reachability: internal-monitoring-only
+    fix_available: false
+    recheck_trigger: "upstream monitoring images rebuild with Go >= 1.26.12 / 1.27.5"
+    created: 2026-12-16
+    expires: 2027-03-16
+
+  - id: CVE-2026-97053
+    scope: third-party
+    severity: HIGH
+    source: trivy
+    carriers:
+      - "grafana/grafana:13.4.0-ubuntu"
+      - "grafana/loki:3.7.11"
+      - "prom/alertmanager:v0.35.1"
+      - "prom/prometheus:v3.17.0"
+    rationale: >-
+      Go stdlib net/http HTTPS proxy information disclosure (fixed in Go
+      1.26.12 / 1.27.5) in third-party monitoring binaries. (Alloy v1.23.0
+      cleared this CVE.) All remaining carriers are pinned upstream tags bound
+      strictly to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
+    reachability: internal-monitoring-only
+    fix_available: false
+    recheck_trigger: "upstream monitoring images rebuild with Go >= 1.26.12 / 1.27.5"
+    created: 2026-12-16
+    expires: 2027-03-16
+
+  - id: CVE-2026-21726
+    scope: third-party
+    severity: MEDIUM
+    source: trivy
+    carriers:
+      - "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
+    rationale: >-
+      Vendored github.com/grafana/loki/v3 path traversal dependency in
+      grafana/alloy:v1.23.0 (newest published upstream tag). Alloy binds
+      strictly to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1})
+      with no untrusted external ingress.
+    reachability: internal-monitoring-only
+    fix_available: false
+    recheck_trigger: "grafana/alloy ships a tag built with github.com/grafana/loki/v3 >= 3.6.4"
+    created: 2026-12-16
+    expires: 2027-03-16
