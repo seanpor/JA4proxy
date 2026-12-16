@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 REQUIREMENT_FILES: list[Path] = [
     REPO_ROOT / "requirements.txt",
+    REPO_ROOT / "requirements-test.txt",
     REPO_ROOT / "requirements-analytics.txt",
     REPO_ROOT / "management" / "requirements.txt",
 ]

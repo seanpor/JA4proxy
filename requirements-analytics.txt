@@ -3,17 +3,17 @@
 # Keep in sync with versions used by the proxy where packages overlap.
 
 # Redis (sync + async client; aioredis 2.x is a thin shim over redis.asyncio)
-redis==8.2.0
+redis==8.2.1
 aioredis==2.0.1
 
 # HTTP server for /health, /ready, /metrics endpoints
 aiohttp>=3.14.5
 
 # Metrics
-prometheus-client==0.26.0
+prometheus-client==0.27.0
 
 # Config + validation
-pyyaml==6.0.4
+pyyaml==6.0.5
 jsonschema>=4.26.0
 
 # Numerical analysis (baseline stats, distribution comparison)

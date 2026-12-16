@@ -47,7 +47,6 @@ CVE-2026-100290 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -77,6 +76,7 @@ CVE-2026-103111 exp:2027-01-05
 # with no published network ports.
 #
 # Carriers:
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: HIGH
@@ -89,6 +89,7 @@ CVE-2026-107494 exp:2027-03-09
 # ports. (Alloy v1.22.1 cleared this CVE.)
 #
 # Carriers:
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: MEDIUM
@@ -148,7 +149,6 @@ CVE-2026-112061 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -161,7 +161,6 @@ CVE-2026-114690 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -174,7 +173,6 @@ CVE-2026-114691 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -187,7 +185,6 @@ CVE-2026-115455 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -208,26 +205,11 @@ CVE-2026-115456 exp:2027-03-09
 # 2.39-0ubuntu8.13
 CVE-2026-115819 exp:2027-03-09
 
-# github.com/klauspost/compress vulnerability (v1.18.7, fixed in v1.20.2) in
-# grafana/loki:3.7.9 (newest published upstream tag). Loki runs strictly on
-# internal monitoring networks (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted
-# external ingress. (Prometheus v3.17.0, Alertmanager v0.35.1, redis_exporter
-# v1.100.0, and Alloy v1.22.1 all cleared this CVE.)
-#
-# Carriers:
-#   - grafana/loki:3.7.9
-# Reachability: internal-monitoring-only
-# Severity: HIGH
-# Re-check when: grafana/loki ships a tag built with
-# github.com/klauspost/compress >= 1.20.2
-CVE-2026-116591 exp:2027-03-13
-
 # Ubuntu 24.04 libssl3t64 vulnerability in pinned Grafana and Alloy containers
 # (no upstream Ubuntu fix published). Both bind strictly to internal
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -240,7 +222,6 @@ CVE-2026-120666 exp:2027-03-09
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -253,6 +234,7 @@ CVE-2026-121481 exp:2027-03-09
 # ports. (Alloy v1.22.1 cleared this CVE.)
 #
 # Carriers:
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: MEDIUM
@@ -265,7 +247,6 @@ CVE-2026-121482 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -290,7 +271,6 @@ CVE-2026-121758 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -329,6 +309,7 @@ CVE-2026-124334 exp:2027-03-13
 # with no published network ports.
 #
 # Carriers:
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: HIGH
@@ -365,7 +346,6 @@ CVE-2026-125700 exp:2027-03-13
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -391,7 +371,6 @@ CVE-2026-126765 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -404,7 +383,6 @@ CVE-2026-127039 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -418,7 +396,6 @@ CVE-2026-127040 exp:2027-03-09
 #
 # Carriers:
 #   - grafana/grafana:13.4.0-ubuntu
-#   - grafana/loki:3.7.9
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
 # Re-check when: upstream monitoring images rebuild with
@@ -446,7 +423,7 @@ CVE-2026-136270 exp:2027-03-09
 # already cleared this CVE.
 #
 # Carriers:
-#   - redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: HIGH
@@ -466,29 +443,43 @@ CVE-2026-140044 exp:2027-03-09
 # Re-check when: tecnativa/docker-socket-proxy ships a rebuilt Alpine base
 CVE-2026-14456 exp:2027-01-05
 
-# Ubuntu 24.04 glibc (libc-bin/libc6 2.39-0ubuntu8.13) vulnerability in
-# grafana/alloy:v1.22.1 (no upstream Ubuntu fix published). Alloy binds
-# strictly to internal loopback/monitoring networks
+# Ubuntu 24.04 glibc (libc-bin/libc6 2.39-0ubuntu8.12 / .13) vulnerability in
+# grafana/alloy:v1.23.0 and grafana/grafana:13.4.0-ubuntu (no upstream Ubuntu
+# fix published). Both bind strictly to internal loopback/monitoring networks
 # (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+#   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
-# Re-check when: upstream Alloy rebuilds on patched Ubuntu libc-bin
-CVE-2026-145112 exp:2027-03-13
+# Re-check when: upstream Alloy and Grafana rebuild on patched Ubuntu libc-bin
+CVE-2026-145112 exp:2027-03-16
 
 # Ubuntu 24.04 perl-base (5.38.2-3.2ubuntu0.7) vulnerability in
-# grafana/alloy:v1.22.1 (no upstream Ubuntu fix published). Alloy binds
+# grafana/alloy:v1.23.0 (no upstream Ubuntu fix published). Alloy binds
 # strictly to internal loopback/monitoring networks
 # (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
 # Re-check when: upstream Alloy rebuilds on patched Ubuntu perl-base
 CVE-2026-148636 exp:2027-03-13
+
+# Vendored github.com/grafana/loki/v3 path traversal dependency in
+# grafana/alloy:v1.23.0 (newest published upstream tag). Alloy binds strictly
+# to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}) with
+# no untrusted external ingress.
+#
+# Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+# Reachability: internal-monitoring-only
+# Severity: MEDIUM
+# Re-check when: grafana/alloy ships a tag built with
+# github.com/grafana/loki/v3 >= 3.6.4
+CVE-2026-21726 exp:2027-03-16
 
 # DoS in the Grafana Tempo query parser. We do not deploy or configure Tempo
 # as a query source for Grafana, so the affected path is unreachable. Each
@@ -518,7 +509,7 @@ CVE-2026-28377 exp:2027-01-05
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -533,7 +524,7 @@ CVE-2026-40558 exp:2027-03-09
 # must rebuild against updated Alpine base images.
 #
 # Carriers:
-#   - redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: MEDIUM
@@ -560,7 +551,6 @@ CVE-2026-76642 exp:2027-03-09
 # requires upstream publishers to rebuild against golang.org/x/net >= 0.62.0.
 #
 # Carriers:
-#   - grafana/loki:3.7.9
 #   - prom/alertmanager:v0.35.1
 # Reachability: internal-monitoring-only
 # Severity: HIGH
@@ -573,6 +563,7 @@ CVE-2026-78661 exp:2027-02-05
 # ports. (Alloy v1.22.1 cleared this CVE.)
 #
 # Carriers:
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: MEDIUM
@@ -591,19 +582,6 @@ CVE-2026-84786 exp:2027-03-09
 # Severity: HIGH
 # Re-check when: upstream alpine base image rebuilds with zlib 1.3.2-r1
 CVE-2026-85091 exp:2027-02-04
-
-# github.com/go-openapi/swag/yamlutils vulnerability (v0.26.1, fixed in
-# v0.27.1) in grafana/loki:3.7.9 (newest published upstream tag). Loki runs
-# strictly on internal monitoring networks (${AGENT_BIND_IP:-127.0.0.1}) with
-# no untrusted external ingress.
-#
-# Carriers:
-#   - grafana/loki:3.7.9
-# Reachability: internal-monitoring-only
-# Severity: HIGH
-# Re-check when: grafana/loki ships a tag built with
-# github.com/go-openapi/swag/yamlutils >= 0.27.1
-CVE-2026-85280 exp:2027-03-13
 
 # pcre2 vulnerability in Alpine 3.19/3.24; pinned upstream official images we
 # cannot rebuild until publishers ship new tags. The socket proxy only
@@ -646,7 +624,6 @@ CVE-2026-89161 exp:2027-01-05
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -658,7 +635,6 @@ CVE-2026-91094 exp:2027-03-09
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
 #   - grafana/grafana:13.4.0-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -672,6 +648,7 @@ CVE-2026-95690 exp:2027-03-09
 # publisher must ship a rebuilt Alpine tag.
 #
 # Carriers:
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: MEDIUM
@@ -685,12 +662,30 @@ CVE-2026-95691 exp:2027-03-09
 # publisher must ship a rebuilt Alpine tag.
 #
 # Carriers:
+#   - redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 #   - tecnativa/docker-socket-proxy:v0.5.0
 # Reachability: local-socket-only
 # Severity: MEDIUM
 # Re-check when: tecnativa/docker-socket-proxy ships a rebuilt Alpine base
 # with libcrypto3 >= 3.5.9-r1
 CVE-2026-95692 exp:2027-03-09
+
+# golang.org/x/net (fixed in 0.64.0) / Go stdlib IDNA Unicode hostname
+# conversion DoS in bundled third-party monitoring binaries. All carriers are
+# pinned upstream images bound strictly to internal loopback/monitoring
+# networks (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted external ingress.
+#
+# Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+#   - grafana/grafana:13.4.0-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: HIGH
+# Re-check when: upstream monitoring images rebuild with golang.org/x/net >=
+# 0.64.0 and Go >= 1.27.5
+CVE-2026-97044 exp:2027-03-16
 
 # golang.org/x/net HTTP/2 resource consumption issue (fixed in 0.62.0);
 # bundled Go runtime in third-party monitoring containers. All carriers are
@@ -699,7 +694,6 @@ CVE-2026-95692 exp:2027-03-09
 # requires upstream publishers to rebuild against golang.org/x/net >= 0.62.0.
 #
 # Carriers:
-#   - grafana/loki:3.7.9
 #   - prom/alertmanager:v0.35.1
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -707,29 +701,81 @@ CVE-2026-95692 exp:2027-03-09
 # >= 0.62.0
 CVE-2026-97045 exp:2027-02-05
 
+# golang.org/x/net (fixed in 0.64.0) / Go stdlib HTTP/2 excessive trailers DoS
+# in bundled third-party monitoring binaries. All carriers are pinned upstream
+# images bound strictly to internal loopback/monitoring networks
+# (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted backend or external traffic.
+#
+# Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+#   - grafana/grafana:13.4.0-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: HIGH
+# Re-check when: upstream monitoring images rebuild with golang.org/x/net >=
+# 0.64.0 and Go >= 1.27.5
+CVE-2026-97047 exp:2027-03-16
+
+# Go stdlib mime Content-Type/Content-Disposition parsing DoS (fixed in Go
+# 1.26.12 / 1.27.5) in third-party monitoring binaries. (Alloy v1.23.0 cleared
+# this CVE.) All remaining carriers are pinned upstream tags bound strictly to
+# internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
+#
+# Carriers:
+#   - grafana/grafana:13.4.0-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: HIGH
+# Re-check when: upstream monitoring images rebuild with Go >= 1.26.12 /
+# 1.27.5
+CVE-2026-97048 exp:2027-03-16
+
+# Go stdlib mime Content-Disposition header parsing DoS (fixed in Go 1.26.12 /
+# 1.27.5) in third-party monitoring binaries. (Alloy v1.23.0 cleared this
+# CVE.) All remaining carriers are pinned upstream tags bound strictly to
+# internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
+#
+# Carriers:
+#   - grafana/grafana:13.4.0-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: HIGH
+# Re-check when: upstream monitoring images rebuild with Go >= 1.26.12 /
+# 1.27.5
+CVE-2026-97049 exp:2027-03-16
+
+# Go stdlib net/http HTTPS proxy information disclosure (fixed in Go 1.26.12 /
+# 1.27.5) in third-party monitoring binaries. (Alloy v1.23.0 cleared this
+# CVE.) All remaining carriers are pinned upstream tags bound strictly to
+# internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
+#
+# Carriers:
+#   - grafana/grafana:13.4.0-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: HIGH
+# Re-check when: upstream monitoring images rebuild with Go >= 1.26.12 /
+# 1.27.5
+CVE-2026-97053 exp:2027-03-16
+
 # Go stdlib vulnerability (downgraded from HIGH to MEDIUM; fixed in Go 1.26.11
 # / 1.27.4). Both carriers are internal monitoring components bound strictly
 # to internal networks or loopback (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
 #   - grafana/grafana:13.4.0-ubuntu
-#   - grafana/loki:3.7.9
+#   - grafana/loki:3.7.11
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
 # Re-check when: upstream monitoring images rebuild with Go >= 1.26.11 /
 # 1.27.4
 CVE-2026-97054 exp:2027-03-09
-
-# go.opentelemetry.io/collector/config/configgrpc vulnerability in Alloy's
-# bundled collector runtime (v1.70.0, fixed in v1.71.0). Alloy is an internal
-# telemetry collector bound to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted gRPC ingress.
-#
-# Carriers:
-#   - grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
-# Reachability: internal-monitoring-only
-# Severity: HIGH
-# Re-check when: grafana/alloy ships a tag built with
-# go.opentelemetry.io/collector/config/configgrpc >= 1.71.0
-GHSA-vf52-ppm4-c35w exp:2027-03-09
 
