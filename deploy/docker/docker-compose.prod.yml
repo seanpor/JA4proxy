@@ -37,7 +37,11 @@
 
 services:
   haproxy:
-    image: haproxy:3.5.0-alpine
+    # phase-876: first-party derivative (apk-upgraded Alpine base); see poc.
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.haproxy
+    image: ja4proxy-haproxy:3.5.1-r0
     ports:
       - "443:443"
       - "80:80"
@@ -135,7 +139,11 @@ services:
           memory: 128M
 
   redis:
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # phase-876: first-party derivative (apk-upgraded Alpine base); see poc.
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.redis
+    image: ja4proxy-redis:7.4.12-r0
     # Official redis:7.4.11-alpine passes extra flags as command args to redis-server
 
     # JA4PROXY-2026-0042: --unixsocketperm 770 (not 777). The proxy service
@@ -358,7 +366,7 @@ services:
           cpus: '1.0'
 
   grafana:
-    image: grafana/grafana:13.4.0-ubuntu
+    image: grafana/grafana:13.4.1-ubuntu
     ports:
       # JA4PROXY-2026-0045: bind to loopback — the comment claims
       # "internal only" but the previous form "3001:3000" published

@@ -690,6 +690,7 @@ scan-dockerfiles:  ## Trivy config scan of Dockerfiles + compose files (HIGH/CRI
 		 deploy/docker/Dockerfile.mockbackend deploy/docker/Dockerfile.test \
 		 deploy/docker/Dockerfile.trafficgen deploy/docker/Dockerfile.cli \
 		 deploy/docker/Dockerfile.ja4-tap \
+		 deploy/docker/Dockerfile.redis deploy/docker/Dockerfile.haproxy \
 		; do \
 		if [ -f "$$f" ]; then \
 			echo ""; \
@@ -700,6 +701,7 @@ scan-dockerfiles:  ## Trivy config scan of Dockerfiles + compose files (HIGH/CRI
 				aquasec/trivy:0.71.0 config \
 				--severity HIGH,CRITICAL --exit-code 1 \
 				--skip-version-check \
+				--ignorefile /scan/security/.trivyignore.misconfig \
 				"/scan/$$f" || fail=1; \
 		fi; \
 	done; \
@@ -757,6 +759,9 @@ build-first-party-images:
 	@DOCKER_BUILDKIT=1 docker build --no-cache -q -f deploy/docker/Dockerfile.trafficgen -t ja4proxy-trafficgen:1.0.0 . >/dev/null
 	@echo "    Building ja4proxy-tap (deploy/docker/docker-compose.prod.yml's 'tap' profile, skipped by 'make build')..."
 	@DOCKER_BUILDKIT=1 docker build --no-cache -q -f deploy/docker/Dockerfile.ja4-tap -t ja4proxy-tap:1.0.0 . >/dev/null
+	@echo "    Building ja4proxy-redis / ja4proxy-haproxy (phase-876 apk-upgrade derivatives)..."
+	@DOCKER_BUILDKIT=1 docker build --no-cache -q -f deploy/docker/Dockerfile.redis -t ja4proxy-redis:7.4.12-r0 . >/dev/null
+	@DOCKER_BUILDKIT=1 docker build --no-cache -q -f deploy/docker/Dockerfile.haproxy -t ja4proxy-haproxy:3.5.1-r0 . >/dev/null
 
 # CVE scan of first-party images we build.
 # Policy (Phase 317): HIGH + CRITICAL → exit 1. We build/own these images, so a
@@ -773,7 +778,7 @@ scan-first-party: build-first-party-images  ## Trivy CVE scan of built images (f
 	@echo "    cache-free, so this only bites local runs — rebuild --no-cache here to match."
 	@echo ""
 	@fail=0; \
-	for img in ja4proxy:2.0.0 ja4proxy-analytics:1.0.0 ja4proxy-tarpit:1.0.0 ja4proxy-mockbackend:1.0.0 ja4proxy-management:1.0.0 ja4proxy-test:1.0.0 ja4proxy-trafficgen:1.0.0 ja4proxy-tap:1.0.0; do \
+	for img in ja4proxy:2.0.0 ja4proxy-analytics:1.0.0 ja4proxy-tarpit:1.0.0 ja4proxy-mockbackend:1.0.0 ja4proxy-management:1.0.0 ja4proxy-test:1.0.0 ja4proxy-trafficgen:1.0.0 ja4proxy-tap:1.0.0 ja4proxy-redis:7.4.12-r0 ja4proxy-haproxy:3.5.1-r0; do \
 		echo "  Scanning $$img ..."; \
 		TRIVY_CACHE="$(TRIVY_CACHE)" $(PYTHON) scripts/trivy_image_report.py \
 			--ignorefile /scan/.trivyignore.first-party --docker-socket "$$img" || fail=1; \
@@ -791,7 +796,7 @@ scan-first-party: build-first-party-images  ## Trivy CVE scan of built images (f
 
 # Phase 228: human-readable rollup of the image CVE scans. Reporting only —
 # `make scan` remains the authoritative gate. First-party rows require `make build`.
-FIRST_PARTY_IMAGES := ja4proxy:2.0.0 ja4proxy-analytics:1.0.0 ja4proxy-tarpit:1.0.0 ja4proxy-mockbackend:1.0.0 ja4proxy-management:1.0.0 ja4proxy-test:1.0.0 ja4proxy-trafficgen:1.0.0 ja4proxy-tap:1.0.0
+FIRST_PARTY_IMAGES := ja4proxy:2.0.0 ja4proxy-analytics:1.0.0 ja4proxy-tarpit:1.0.0 ja4proxy-mockbackend:1.0.0 ja4proxy-management:1.0.0 ja4proxy-test:1.0.0 ja4proxy-trafficgen:1.0.0 ja4proxy-tap:1.0.0 ja4proxy-redis:7.4.12-r0 ja4proxy-haproxy:3.5.1-r0
 scan-summary: ## Phase 228 — compact CRIT/HIGH/MED rollup of all scans (images + misconfig + gosec; reporting only)
 	@mkdir -p "$(TRIVY_CACHE)"
 	@# Phase 847a: pass the correct scope-split ignorefile (Phase 822 deleted the

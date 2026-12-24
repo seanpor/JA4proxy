@@ -32,7 +32,7 @@ This document serves as the canonical registry of every Docker image used in the
 
 <!-- BEGIN GENERATED: first-party-images -->
 
-_15 first-party images. Generated from the Dockerfiles and compose files by `make sync` — do not edit this table by hand._
+_17 first-party images. Generated from the Dockerfiles and compose files by `make sync` — do not edit this table by hand._
 
 | Image | Dockerfile | Base |
 |-------|------------|------|
@@ -42,11 +42,13 @@ _15 first-party images. Generated from the Dockerfiles and compose files by `mak
 | — | `deploy/docker/Dockerfile.cli` | `gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2` |
 | `ja4proxy:2.0.0` | `deploy/docker/Dockerfile.go-proxy` | `gcr.io/distroless/static:debug@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f` |
 | — | `deploy/docker/Dockerfile.go-proxy.foss` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
+| `ja4proxy-haproxy:3.5.1-r0` | `deploy/docker/Dockerfile.haproxy` | `haproxy:3.5.1-alpine@sha256:41d4b184a81d499ecd2fbb5cd3e268a7c93d7c0a4398c26133e1efada4766cd4` |
 | `ja4proxy-tap:1.0.0` | `deploy/docker/Dockerfile.ja4-tap` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
 | `ja4proxy-logtide:1.0.0` | `deploy/docker/Dockerfile.logtide` | `gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2` |
 | `ghcr.io/seanpor/ja4proxy-management:main` | `deploy/docker/Dockerfile.management` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
 | `ja4proxy-mockbackend:1.0.0` | `deploy/docker/Dockerfile.mockbackend` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
 | — | `deploy/docker/Dockerfile.opengrep` | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
+| `ja4proxy-redis:7.4.12-r0` | `deploy/docker/Dockerfile.redis` | `redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` |
 | `ja4proxy-test:1.0.0` | `deploy/docker/Dockerfile.test` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
 | `ja4proxy-trafficgen:1.0.0` | `deploy/docker/Dockerfile.trafficgen` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |
 | `ja4proxy-analytics:1.0.0` | `src/analytics/Dockerfile` | `python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd` |

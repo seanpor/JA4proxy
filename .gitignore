@@ -199,3 +199,6 @@ docs/reference/PROJECT_STATUS.md
 # findings by SHA-256 (PROGRAMME.md §7) — never committed: a crash corpus in a
 # public repo that ships a security product is a ready-made exploit kit.
 .pentest-range/
+
+# ignore the Anti-gravity session file
+AGY.txt

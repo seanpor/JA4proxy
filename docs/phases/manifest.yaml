@@ -6643,3 +6643,16 @@ phases:
     - 873d
     size: SMALL
     summary: Close local-vs-CI preflight parity gaps by adding scan-regression and containerized govulncheck (lint-go-vuln) to make preflight, enforcing cross-file Go version alignment across Dockerfiles and CI workflows, and adding a custom Opengrep rule for CodeQL py/incomplete-url-substring-sanitization.
+  876:
+    name: Container CVE Refresh & apk-Upgrade Derivative Images
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_876.md
+    dependencies:
+    - 873d
+    size: SMALL
+    summary: Closed the 2026-12-24 third-party HIGH findings by moving the Docker
+      API sidecar to the vendor-supported tecnativa/docker-socket-proxy:lts channel
+      and introducing first-party apk-upgrade derivative images ja4proxy-redis and
+      ja4proxy-haproxy (upstream tag heads shipped already-fixed Alpine CVEs with no
+      newer tag to pin), plus grafana 13.4.1, test-stack redis alignment, and a
+      36-finding alpine/openssl init image replaced in redis-tls. Waivers 58 to 44.

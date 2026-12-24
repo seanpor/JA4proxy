@@ -1,0 +1,13 @@
+# security/.trivyignore.misconfig — scoped suppressions for `trivy config`
+# (consumed by `make scan-dockerfiles`). CVE waivers do NOT live here; they
+# live in security/waivers.yaml. Keep this list microscopic: entries here blind
+# the misconfig gate for EVERY scanned Dockerfile, so any scoping test is
+# tests/unit/test_scan_tooling.py::NonRootUserGuardTests (every scanned
+# Dockerfile must contain a USER instruction unless explicitly allow-listed).
+#
+# DS002 — "add a non-root USER": intentionally waived ONLY for
+# deploy/docker/Dockerfile.redis (ja4proxy-redis), which keeps the upstream
+# redis image's root-entrypoint model required by the Phase 813 secret
+# rendering flow (0600 bind-mounted secrets + root-owned /tmp tmpfs).
+# Exception #002 in docs/security/EXCEPTIONS.md (expiry 2027-12-24).
+DS002

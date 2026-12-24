@@ -25,7 +25,13 @@ name: ja4proxy
 
 services:
   haproxy:
-    image: haproxy:3.5.0-alpine
+    # phase-876: first-party derivative of haproxy:3.5.1-alpine@<digest> with
+    # `apk upgrade` — every published 3.5.1 variant still ships busybox r9
+    # (Alpine fix at r12). Config, ports and user model unchanged.
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.haproxy
+    image: ja4proxy-haproxy:3.5.1-r0
     ports:
       - "${AGENT_BIND_IP:-127.0.0.1}:${HOST_PORT_INGRESS:-443}:443"
       - "${AGENT_BIND_IP:-127.0.0.1}:${HOST_PORT_STATS:-8404}:8404"
@@ -129,7 +135,13 @@ services:
         max-file: "3"
 
   redis:
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # phase-876: first-party derivative of redis:7.4.12-alpine@<digest> with
+    # `apk upgrade` — the upstream tag head carries already-fixed Alpine CVEs
+    # (busybox/OpenSSL) and no newer 7.4.x tag exists. Full parity otherwise.
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.redis
+    image: ja4proxy-redis:7.4.12-r0
     # No host port exposure — internal to ja4proxy-data only.
     # Tests use `docker exec` + redis-cli for state manipulation.
     restart: unless-stopped

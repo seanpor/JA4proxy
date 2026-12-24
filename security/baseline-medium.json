@@ -1,9 +1,9 @@
 {
-  "ceiling": 82,
-  "recorded_at": "2026-10-23",
+  "ceiling": 34,
+  "recorded_at": "2026-12-24",
   "surfaces": {
     "image:grafana/alloy": {
-      "digest": "sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18",
+      "digest": "sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74",
       "findings": {
         "CVE-2026-102473": {
           "fixed": "",
@@ -17,28 +17,58 @@
           "package": "dash",
           "severity": "MEDIUM"
         },
-        "CVE-2026-18374": {
-          "fixed": "",
-          "installed": "2.39-0ubuntu8.9",
+        "CVE-2026-139841": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-139842": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-139843": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-139845": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-146837": {
+          "fixed": "2.39-0ubuntu8.14",
+          "installed": "2.39-0ubuntu8.13",
           "package": "libc-bin",
           "severity": "MEDIUM"
         },
-        "CVE-2026-18477": {
-          "fixed": "",
-          "installed": "1.35+dfsg-3ubuntu0.4",
-          "package": "tar",
+        "CVE-2026-146838": {
+          "fixed": "2.39-0ubuntu8.14",
+          "installed": "2.39-0ubuntu8.13",
+          "package": "libc-bin",
           "severity": "MEDIUM"
         },
-        "CVE-2026-18508": {
-          "fixed": "",
-          "installed": "1.35+dfsg-3ubuntu0.4",
-          "package": "tar",
+        "CVE-2026-148716": {
+          "fixed": "2.39-0ubuntu8.14",
+          "installed": "2.39-0ubuntu8.13",
+          "package": "libc-bin",
           "severity": "MEDIUM"
         },
-        "CVE-2026-21726": {
-          "fixed": "3.6.4",
-          "installed": "v3.0.0-20260915071729-5cf8c23a258d",
-          "package": "github.com/grafana/loki/v3",
+        "CVE-2026-151128": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-151129": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
           "severity": "MEDIUM"
         },
         "CVE-2026-67693": {
@@ -59,37 +89,7 @@
           "package": "libgnutls30t64",
           "severity": "MEDIUM"
         },
-        "CVE-2026-89092": {
-          "fixed": "",
-          "installed": "2.39-0ubuntu8.9",
-          "package": "libc-bin",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89156": {
-          "fixed": "",
-          "installed": "10.42-4ubuntu2.1",
-          "package": "libpcre2-8-0",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89158": {
-          "fixed": "",
-          "installed": "10.42-4ubuntu2.1",
-          "package": "libpcre2-8-0",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89160": {
-          "fixed": "",
-          "installed": "10.42-4ubuntu2.1",
-          "package": "libpcre2-8-0",
-          "severity": "MEDIUM"
-        },
         "CVE-2026-95184": {
-          "fixed": "",
-          "installed": "3.8.3-1.1ubuntu3.6",
-          "package": "libgnutls30t64",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-95209": {
           "fixed": "",
           "installed": "3.8.3-1.1ubuntu3.6",
           "package": "libgnutls30t64",
@@ -102,23 +102,11 @@
           "severity": "MEDIUM"
         }
       },
-      "ref": "grafana/alloy:v1.21.2@sha256:89a5a320168387336b9ac3c850609c3ba7757eadd4ae5f1d819deb35e9854b18"
+      "ref": "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
     },
     "image:grafana/grafana": {
-      "digest": "sha256:d838696907b4350d9232eb8da1503dc1d1010a0359d3ce4b3f7d2ff7db28eb75",
+      "digest": "sha256:495a3352495cdac7a81ba1167c77c3063fe97200b37290675b843bc7e2c7aebf",
       "findings": {
-        "CVE-2026-100347": {
-          "fixed": "0.145.0",
-          "installed": "v0.144.0",
-          "package": "github.com/getkin/kin-openapi",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-100348": {
-          "fixed": "0.145.0",
-          "installed": "v0.144.0",
-          "package": "github.com/getkin/kin-openapi",
-          "severity": "MEDIUM"
-        },
         "CVE-2026-102473": {
           "fixed": "",
           "installed": "0.5.12-6ubuntu5",
@@ -131,82 +119,70 @@
           "package": "dash",
           "severity": "MEDIUM"
         },
-        "CVE-2026-107161": {
+        "CVE-2026-131917": {
           "fixed": "",
-          "installed": "2.1.28+dfsg1-5ubuntu3.1",
-          "package": "libsasl2-2",
+          "installed": "1.20.1-6ubuntu2.13",
+          "package": "krb5-locales",
           "severity": "MEDIUM"
         },
-        "CVE-2026-18374": {
-          "fixed": "",
-          "installed": "2.39-0ubuntu8.9",
+        "CVE-2026-139841": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-139842": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-139843": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-139845": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
+          "severity": "MEDIUM"
+        },
+        "CVE-2026-146837": {
+          "fixed": "2.39-0ubuntu8.14",
+          "installed": "2.39-0ubuntu8.13",
           "package": "libc-bin",
           "severity": "MEDIUM"
         },
-        "CVE-2026-18477": {
-          "fixed": "",
-          "installed": "1.35+dfsg-3ubuntu0.4",
-          "package": "tar",
+        "CVE-2026-146838": {
+          "fixed": "2.39-0ubuntu8.14",
+          "installed": "2.39-0ubuntu8.13",
+          "package": "libc-bin",
           "severity": "MEDIUM"
         },
-        "CVE-2026-18508": {
-          "fixed": "",
-          "installed": "1.35+dfsg-3ubuntu0.4",
-          "package": "tar",
+        "CVE-2026-148716": {
+          "fixed": "2.39-0ubuntu8.14",
+          "installed": "2.39-0ubuntu8.13",
+          "package": "libc-bin",
           "severity": "MEDIUM"
         },
-        "CVE-2026-56855": {
-          "fixed": "0.56.0",
-          "installed": "v0.55.0",
-          "package": "golang.org/x/crypto",
+        "CVE-2026-151128": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
           "severity": "MEDIUM"
         },
-        "CVE-2026-56866": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.7",
-          "package": "stdlib",
+        "CVE-2026-151129": {
+          "fixed": "5.38.2-3.2ubuntu0.9",
+          "installed": "5.38.2-3.2ubuntu0.7",
+          "package": "perl-base",
           "severity": "MEDIUM"
         },
         "CVE-2026-67693": {
           "fixed": "",
           "installed": "3.8.3-1.1ubuntu3.6",
           "package": "libgnutls30t64",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78659": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78660": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78662": {
-          "fixed": "0.56.0",
-          "installed": "v0.55.0",
-          "package": "golang.org/x/crypto",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78663": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-84303": {
-          "fixed": "1.83.1",
-          "installed": "v1.83.0",
-          "package": "google.golang.org/grpc",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-85091": {
-          "fixed": "1:1.3.dfsg-3.1ubuntu2.3",
-          "installed": "1:1.3.dfsg-3.1ubuntu2.2",
-          "package": "zlib1g",
           "severity": "MEDIUM"
         },
         "CVE-2026-88647": {
@@ -221,55 +197,7 @@
           "package": "libgnutls30t64",
           "severity": "MEDIUM"
         },
-        "CVE-2026-89092": {
-          "fixed": "",
-          "installed": "2.39-0ubuntu8.9",
-          "package": "libc-bin",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89156": {
-          "fixed": "",
-          "installed": "10.42-4ubuntu2.1",
-          "package": "libpcre2-8-0",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89158": {
-          "fixed": "",
-          "installed": "10.42-4ubuntu2.1",
-          "package": "libpcre2-8-0",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89160": {
-          "fixed": "",
-          "installed": "10.42-4ubuntu2.1",
-          "package": "libpcre2-8-0",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-94439": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.7",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-94440": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.7",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-94448": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.7",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
         "CVE-2026-95184": {
-          "fixed": "",
-          "installed": "3.8.3-1.1ubuntu3.6",
-          "package": "libgnutls30t64",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-95209": {
           "fixed": "",
           "installed": "3.8.3-1.1ubuntu3.6",
           "package": "libgnutls30t64",
@@ -280,38 +208,14 @@
           "installed": "3.8.3-1.1ubuntu3.6",
           "package": "libgnutls30t64",
           "severity": "MEDIUM"
-        },
-        "CVE-2026-97030": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.7",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-97032": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
         }
       },
-      "ref": "grafana/grafana:13.2.4-ubuntu"
+      "ref": "grafana/grafana:13.4.1-ubuntu"
     },
     "image:grafana/loki": {
-      "digest": "sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28",
+      "digest": "sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e",
       "findings": {},
-      "ref": "grafana/loki:3.7.9"
-    },
-    "image:haproxy": {
-      "digest": "sha256:e0d1dc5a92d389551a968627602fcd64b038af819b496c9636bbc38a3cf745b4",
-      "findings": {
-        "CVE-2026-85091": {
-          "fixed": "1.3.2-r1",
-          "installed": "1.3.2-r0",
-          "package": "zlib",
-          "severity": "MEDIUM"
-        }
-      },
-      "ref": "haproxy:2.8.28-alpine"
+      "ref": "grafana/loki:3.7.11"
     },
     "image:ja4proxy": {
       "findings": {},
@@ -321,264 +225,64 @@
       "findings": {},
       "ref": "ja4proxy-analytics:1.0.0"
     },
-    "image:ja4proxy-management": {
+    "image:ja4proxy-haproxy": {
       "findings": {},
+      "ref": "ja4proxy-haproxy:3.5.1-r0"
+    },
+    "image:ja4proxy-management": {
+      "findings": {
+        "CVE-2026-137940": {
+          "fixed": "",
+          "installed": "13.0.0",
+          "package": "pillow",
+          "severity": "MEDIUM"
+        }
+      },
       "ref": "ja4proxy-management:1.0.0"
     },
     "image:ja4proxy-mockbackend": {
       "findings": {},
       "ref": "ja4proxy-mockbackend:1.0.0"
     },
+    "image:ja4proxy-redis": {
+      "findings": {},
+      "ref": "ja4proxy-redis:7.4.12-r0"
+    },
     "image:ja4proxy-tap": {
       "findings": {},
       "ref": "ja4proxy-tap:1.0.0"
     },
     "image:ja4proxy-tarpit": {
-      "findings": {
-        "CVE-2026-13346": {
-          "fixed": "26.2.0",
-          "installed": "26.1.2",
-          "package": "pip",
-          "severity": "MEDIUM"
-        }
-      },
+      "findings": {},
       "ref": "ja4proxy-tarpit:1.0.0"
     },
     "image:ja4proxy-test": {
-      "findings": {
-        "CVE-2026-114603": {
-          "fixed": "1.45.1",
-          "installed": "1.37.0",
-          "package": "opentelemetry-api",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-116684": {
-          "fixed": "2.2.0, 1.30.0",
-          "installed": "1.29.0",
-          "package": "mcp",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-116685": {
-          "fixed": "2.2.0, 1.30.0",
-          "installed": "1.29.0",
-          "package": "mcp",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-116686": {
-          "fixed": "2.2.0, 1.30.0",
-          "installed": "1.29.0",
-          "package": "mcp",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-59951": {
-          "fixed": "1.30.0, 2.2.0",
-          "installed": "1.29.0",
-          "package": "mcp",
-          "severity": "MEDIUM"
-        }
-      },
+      "findings": {},
       "ref": "ja4proxy-test:1.0.0"
     },
     "image:ja4proxy-trafficgen": {
-      "findings": {
-        "CVE-2026-13346": {
-          "fixed": "26.2.0",
-          "installed": "26.1.2",
-          "package": "pip",
-          "severity": "MEDIUM"
-        }
-      },
+      "findings": {},
       "ref": "ja4proxy-trafficgen:1.0.0"
     },
     "image:oliver006/redis_exporter": {
-      "digest": "sha256:afb21407aba3df1b4010899f155fc6b1ba2026c97b725d72aca4019d772e7b6b",
+      "digest": "sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9",
       "findings": {},
-      "ref": "oliver006/redis_exporter:v1.95.0"
+      "ref": "oliver006/redis_exporter:v1.100.0"
     },
     "image:prom/alertmanager": {
-      "digest": "sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a",
-      "findings": {
-        "CVE-2026-56855": {
-          "fixed": "0.56.0",
-          "installed": "v0.55.0",
-          "package": "golang.org/x/crypto",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-56866": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.8",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78659": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78660": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78662": {
-          "fixed": "0.56.0",
-          "installed": "v0.55.0",
-          "package": "golang.org/x/crypto",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-78663": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-94439": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.8",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-94440": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.8",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-94448": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.8",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-97030": {
-          "fixed": "1.26.9, 1.27.2",
-          "installed": "v1.26.8",
-          "package": "stdlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-97032": {
-          "fixed": "0.60.0",
-          "installed": "v0.58.0",
-          "package": "golang.org/x/net",
-          "severity": "MEDIUM"
-        }
-      },
-      "ref": "prom/alertmanager:v0.34.1"
+      "digest": "sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36",
+      "findings": {},
+      "ref": "prom/alertmanager:v0.35.1"
     },
     "image:prom/prometheus": {
-      "digest": "sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2",
+      "digest": "sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c",
       "findings": {},
-      "ref": "prom/prometheus:v3.15.1"
-    },
-    "image:redis": {
-      "digest": "sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7",
-      "findings": {
-        "CVE-2026-54872": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-54875": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-72897": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-75804": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-75805": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-75806": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-77696": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-84784": {
-          "fixed": "3.3.7-r2",
-          "installed": "3.3.7-r1",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-85091": {
-          "fixed": "1.3.2-r1",
-          "installed": "1.3.2-r0",
-          "package": "zlib",
-          "severity": "MEDIUM"
-        }
-      },
-      "ref": "redis:7.4.11-alpine@sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7"
+      "ref": "prom/prometheus:v3.17.0"
     },
     "image:tecnativa/docker-socket-proxy": {
-      "digest": "sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459",
-      "findings": {
-        "CVE-2026-18798": {
-          "fixed": "3.5.8-r0",
-          "installed": "3.5.7-r0",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-63072": {
-          "fixed": "3.5.8-r0",
-          "installed": "3.5.7-r0",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-63076": {
-          "fixed": "3.5.8-r0",
-          "installed": "3.5.7-r0",
-          "package": "libcrypto3",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-85091": {
-          "fixed": "1.3.2-r1",
-          "installed": "1.3.2-r0",
-          "package": "zlib",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89156": {
-          "fixed": "10.48-r0",
-          "installed": "10.47-r1",
-          "package": "pcre2",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89158": {
-          "fixed": "10.48-r0",
-          "installed": "10.47-r1",
-          "package": "pcre2",
-          "severity": "MEDIUM"
-        },
-        "CVE-2026-89160": {
-          "fixed": "10.48-r0",
-          "installed": "10.47-r1",
-          "package": "pcre2",
-          "severity": "MEDIUM"
-        }
-      },
-      "ref": "tecnativa/docker-socket-proxy:v0.5.0"
+      "digest": "sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774",
+      "findings": {},
+      "ref": "tecnativa/docker-socket-proxy:lts@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774"
     }
   },
   "version": 1

@@ -87,7 +87,7 @@ services:
       retries: 3
 
   grafana:
-    image: grafana/grafana:13.4.0-ubuntu
+    image: grafana/grafana:13.4.1-ubuntu
     ports:
       # JA4PROXY-2026-0045: bind to loopback only — consistent with the
       # Prometheus and Alertmanager services above. Dashboards should be
@@ -219,7 +219,11 @@ services:
   # images, read env vars outside the discovery scope, or exec into
   # other containers.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:v0.5.0
+    # phase-876: upstream deprecated the versioned :v0.5.0 tag in v0.6.0; `lts` is
+    # the supported channel, rebuilt weekly `FROM haproxy:lts-alpine` + `apk upgrade`
+    # — which is what keeps its Alpine layer patched ahead of pinned tags. Digest-pinned
+    # to the multi-arch index for reproducibility; refresh via `make update-docker`.
+    image: tecnativa/docker-socket-proxy:lts@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774
     environment:
       CONTAINERS: 1
       # phase-825: Alloy's discovery.docker computes network labels, which

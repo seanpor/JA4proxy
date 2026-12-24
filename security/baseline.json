@@ -1,5 +1,5 @@
 {
-  "recorded_at": "2026-12-16T18:43:05+00:00",
+  "recorded_at": "2026-12-24T15:31:19+00:00",
   "surfaces": {
     "image:grafana/alloy": {
       "digest": "sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74",
@@ -7,19 +7,14 @@
       "ref": "grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74"
     },
     "image:grafana/grafana": {
-      "digest": "sha256:65d9af843625316b85b9cb89aad4c70f12db7238630a1cc7e66a20fc94205855",
+      "digest": "sha256:495a3352495cdac7a81ba1167c77c3063fe97200b37290675b843bc7e2c7aebf",
       "findings": {},
-      "ref": "grafana/grafana:13.4.0-ubuntu"
+      "ref": "grafana/grafana:13.4.1-ubuntu"
     },
     "image:grafana/loki": {
       "digest": "sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e",
       "findings": {},
       "ref": "grafana/loki:3.7.11"
-    },
-    "image:haproxy": {
-      "digest": "sha256:e2f143f24f03c0139b94fb8a5bc833e8921c895baec9eb598b643924d51c2e68",
-      "findings": {},
-      "ref": "haproxy:3.5.0-alpine"
     },
     "image:ja4proxy": {
       "findings": {},
@@ -29,6 +24,10 @@
       "findings": {},
       "ref": "ja4proxy-analytics:1.0.0"
     },
+    "image:ja4proxy-haproxy": {
+      "findings": {},
+      "ref": "ja4proxy-haproxy:3.5.1-r0"
+    },
     "image:ja4proxy-management": {
       "findings": {},
       "ref": "ja4proxy-management:1.0.0"
@@ -36,6 +35,10 @@
     "image:ja4proxy-mockbackend": {
       "findings": {},
       "ref": "ja4proxy-mockbackend:1.0.0"
+    },
+    "image:ja4proxy-redis": {
+      "findings": {},
+      "ref": "ja4proxy-redis:7.4.12-r0"
     },
     "image:ja4proxy-tap": {
       "findings": {},
@@ -68,15 +71,10 @@
       "findings": {},
       "ref": "prom/prometheus:v3.17.0"
     },
-    "image:redis": {
-      "digest": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
-      "findings": {},
-      "ref": "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
-    },
     "image:tecnativa/docker-socket-proxy": {
-      "digest": "sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459",
+      "digest": "sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774",
       "findings": {},
-      "ref": "tecnativa/docker-socket-proxy:v0.5.0"
+      "ref": "tecnativa/docker-socket-proxy:lts@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774"
     },
     "pypi": {
       "findings": {}

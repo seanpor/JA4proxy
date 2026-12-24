@@ -159,10 +159,19 @@ class TestConsumerAlignment:
             for lineno, line in enumerate(_code_lines(text), 1):
                 for ref in consumer.findall(line):
                     checked += 1
-                    assert ref.endswith((".trivyignore.first-party", ".trivyignore.third-party")), (
+                    assert ref.endswith(
+                        (
+                            ".trivyignore.first-party",
+                            ".trivyignore.third-party",
+                            ".trivyignore.misconfig",
+                        )
+                    ), (
                         f"{name}:{lineno} consumes {ref!r}, which does not exist "
-                        f"(Phase 822 split .trivyignore into first/third-party)"
+                        f"(Phase 822 split .trivyignore into first/third-party; "
+                        f"Phase 876 added the misconfig scope)"
                     )
+                    local = ref.removeprefix("/scan/")
+                    assert (_ROOT / local).is_file(), f"{name}:{lineno} -> missing {ref}"
         assert checked >= 2, "expected to find ignorefile consumers to check"
 
     def test_reporter_default_ignorefile_exists(self):
@@ -321,3 +330,41 @@ class TestIgnoreFilePath:
             ["--ignorefile", "/etc/hosts", "grafana/grafana:13.2.4-ubuntu"]
         )
         assert rc == 2
+
+
+# --- Phase 876: misconfig ignore is global, so its scope is pinned here -------
+
+class TestMisconfigIgnoreScope:
+    """`make scan-dockerfiles` hands security/.trivyignore.misconfig to trivy
+    for EVERY scanned Dockerfile, so one line there silences a rule across the
+    whole fleet. DS002 (non-root USER) is waived exactly once, for the
+    ja4proxy-redis derivative (exception #002, Phase 813 root-entrypoint
+    parity). These tests keep that waiver from quietly growing."""
+
+    #: The ONLY scanned Dockerfile allowed to omit a non-root USER instruction.
+    ROOT_USER_ALLOWLIST = {"deploy/docker/Dockerfile.redis"}
+
+    def _scanned_dockerfiles(self) -> list[str]:
+        makefile = "\n".join(_code_lines((_ROOT / "Makefile").read_text()))
+        block = makefile.split("scan-dockerfiles:", 1)[1].split("|| fail=1", 1)[0]
+        return sorted(set(re.findall(r"deploy/docker/Dockerfile[\w.-]*", block)))
+
+    def test_every_scanned_dockerfile_runs_non_root_except_the_allowlist(self):
+        scanned = self._scanned_dockerfiles()
+        assert scanned, "could not parse the scan-dockerfiles list"
+        for rel in scanned:
+            text = (_ROOT / rel).read_text()
+            has_user = re.search(r"(?m)^USER\s+(?!root\b)\S+", text)
+            if rel in self.ROOT_USER_ALLOWLIST:
+                assert not has_user, f"{rel} now sets USER — drop it from the allowlist"
+            else:
+                assert has_user, (
+                    f"{rel} has no non-root USER instruction (DS002) but is not "
+                    f"in ROOT_USER_ALLOWLIST — fix the Dockerfile or justify an "
+                    f"exception in docs/security/EXCEPTIONS.md first"
+                )
+
+    def test_the_misconfig_ignore_only_carries_the_justified_rule(self):
+        text = (_ROOT / "security" / ".trivyignore.misconfig").read_text()
+        rules = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
+        assert rules == ["DS002"], f"unjustified misconfig suppressions: {rules}"

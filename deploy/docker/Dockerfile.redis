@@ -1,0 +1,26 @@
+# ja4proxy-redis — redis 7.4.12 with a patched Alpine base (Phase 876).
+#
+# WHY: the upstream `redis:7.4.12-alpine` tag head (last rebuilt 2026-11-12)
+# ships an Alpine base with fixable-but-unpatched busybox/OpenSSL/zlib CVEs,
+# and no newer 7.4 tag exists. Rather than accumulating dated waivers for CVEs
+# that Alpine has ALREADY fixed, we derive the image with `apk upgrade` — the
+# same pattern upstream docker-socket-proxy adopted for its `:lts` channel.
+#
+# The base digest below is the exact upstream image we ship today (redis
+# 7.4.12, Alpine 3.22), refreshed by `make update-docker`. Nothing else
+# changes: same entrypoint, same config paths, same user model (the official
+# entrypoint performs its own privilege drop), full behavioral parity.
+#
+# Build:  docker build -f deploy/docker/Dockerfile.redis -t ja4proxy-redis:7.4.12-r0 .
+FROM redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+
+# Alpine publishes fixes before official redis tags are rebuilt with them.
+RUN apk upgrade --no-cache
+
+# DS002 ("add USER") intentionally not applied — exception #002
+# (docs/security/EXCEPTIONS.md). Parity with the upstream redis image, whose
+# runtime privilege model is decided at the deploy layer: the Phase 813
+# redis-entrypoint.sh must run as root to read 0600 bind-mounted secret files
+# and write the rendered ACL file into the root-owned /tmp tmpfs; baking a
+# non-root USER into the image breaks that documented flow.
+#trivy:ignore:DS002

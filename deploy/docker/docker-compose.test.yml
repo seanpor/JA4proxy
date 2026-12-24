@@ -20,7 +20,12 @@ services:
   # compose. `test-fixtures-pw` is a well-known fixture secret, never used in
   # production; override via $REDIS_TEST_PASSWORD for isolation between CI runs.
   redis:
-    image: redis:7.2.4-alpine
+    # phase-876: aligned with the prod/poc image (7.2.4-alpine was an EOL
+    # branch on an unfixed Alpine 3.19 base and carried the last pcre2 waivers).
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.redis
+    image: ja4proxy-redis:7.4.12-r0
     command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "${REDIS_TEST_PASSWORD:-test-fixtures-pw}"]
     environment:
       REDIS_PASSWORD: "${REDIS_TEST_PASSWORD:-test-fixtures-pw}"
