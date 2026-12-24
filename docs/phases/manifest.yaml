@@ -6643,6 +6643,20 @@ phases:
     - 873d
     size: SMALL
     summary: Close local-vs-CI preflight parity gaps by adding scan-regression and containerized govulncheck (lint-go-vuln) to make preflight, enforcing cross-file Go version alignment across Dockerfiles and CI workflows, and adding a custom Opengrep rule for CodeQL py/incomplete-url-substring-sanitization.
+  875:
+    name: Declarative Connection Policy Engine & TLS Version Hardening
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_875.md
+    dependencies: []
+    size: LARGE
+    summary: Add a lock-free, zero-allocation declarative connection policy engine
+      (composable L4/ClientHello allow/block/tarpit/score rules with shadow rollout,
+      strict schema validation, and epoch-isolated caching), harden tls_enforcer
+      with min_tls_version enforcement, and fix six latent hot-path defects (RFC
+      8446 effective-version semantics, PROXY-strip buffer corruption during
+      ClientHello reassembly, fail-open unparsed handshakes, unwired async
+      workers/OnScored telemetry, DecisionCache Dial data race, and concurrent
+      ConnectionContext mutation).
   876:
     name: Container CVE Refresh & apk-Upgrade Derivative Images
     status: COMPLETE
