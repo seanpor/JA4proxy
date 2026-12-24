@@ -26,6 +26,7 @@ This document tracks all manual approvals for deviations from the project's Zero
 | ID | Type | Target | Justification | Approved By | Expiry Date |
 |----|------|--------|---------------|-------------|-------------|
 | #001 | Warning suppression | `pyproject.toml`: `ignore::pytest.PytestUnraisableExceptionWarning` | pycares async DNS callbacks arrive after the asyncio loop closes during test teardown. This is a known upstream bug in pycares's interaction with Python 3.10+ asyncio and pytest-asyncio. No actionable fix exists in our code — pycares teardown is entirely outside our control. | User approval 2026-03-21 | 2026-12-31 |
+| #002 | Trivy misconfig suppression | `deploy/docker/Dockerfile.redis`: `#trivy:ignore:DS002` | The ja4proxy-redis derivative keeps the upstream redis image's user model (no baked-in USER). The runtime privilege model is a deploy-layer decision: the Phase 813 `redis-entrypoint.sh` must run as root to read 0600 bind-mounted secret files and write the rendered ACL file into the root-owned `/tmp` tmpfs; baking a non-root `USER` into the image breaks that documented flow. Container is otherwise confined (`read_only`, `cap_drop: ALL`, tmpfs, no published ports). | Phase 876 plan (user-approved 2026-12-24) | 2027-12-24 |
 
 ---
 

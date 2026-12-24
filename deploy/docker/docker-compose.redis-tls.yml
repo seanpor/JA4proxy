@@ -31,17 +31,25 @@ services:
   # Init container: generates the self-signed cert on the named volume
   # before redis-tls starts. Runs once per `up`; idempotent if certs exist.
   redis-tls-init:
-    image: alpine/openssl:3.3.3
-    # Overriding entrypoint because alpine/openssl's default ENTRYPOINT is
-    # `openssl`, which would swallow our script.
-    entrypoint: ["/bin/sh", "/generate-certs.sh", "/tls"]
+    # phase-876: replaced `alpine/openssl:3.3.3` (stale community image, 36
+    # HIGH/CRITICAL findings, most with no upstream fix) with the same pinned
+    # Alpine base our first-party images use; the script's two tools
+    # (bash, openssl) are installed on start — one-shot init container.
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    # Overriding entrypoint because we need `apk add` before the script runs.
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache bash openssl >/dev/null && exec bash /generate-certs.sh /tls"]
     volumes:
       - ./redis-tls/generate-certs.sh:/generate-certs.sh:ro
       - redis-tls-certs:/tls
     restart: "no"
 
   redis-tls:
-    image: redis:7-alpine
+    # phase-876: same first-party redis derivative as poc/prod (7-alpine was
+    # an unpinned tag resolving to the dirty upstream 7.4.12 base).
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.redis
+    image: ja4proxy-redis:7.4.12-r0
     depends_on:
       redis-tls-init:
         condition: service_completed_successfully

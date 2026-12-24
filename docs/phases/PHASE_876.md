@@ -48,55 +48,57 @@ one compose file diverged entirely onto an EOL redis branch.
 
 ## Scope
 
-1. **Digest re-resolution (all digest-pinned images).** Run `make update-docker`
-   (Phase 873d resolver) and review the diff: refreshes `redis:7.4.12-alpine`
-   (prod + poc — clears findings #1/#2 for redis by itself, busybox r20→current
-   and libcrypto3 3.5.9-r0→≥r2), plus every first-party base-image pin
-   (`alpine:3.24.4`, `golang:1.27.5-alpine`, `python:3.15.2-alpine3.24`,
-   `python:3.15.2-slim` — note the two different stale digests currently pinned
-   for the same slim tag in `Dockerfile.tools` vs `tests/docker/*`), and distroless.
-2. **Tag bumps.** `haproxy:3.5.0-alpine → 3.5.1-alpine` (rebuilt 2026-12-20,
-   Alpine 3.25) in `docker-compose.poc.yml`, `docker-compose.prod.yml`,
-   `docker-compose.scale.yml`. `grafana/grafana:13.4.0-ubuntu → 13.4.1-ubuntu` in
-   `docker-compose.monitoring.yml` and `docker-compose.prod.yml`.
-3. **Test-stack redis alignment.** `docker-compose.test.yml`
-   `redis:7.2.4-alpine → redis:7.4.12-alpine@<same digest as prod>`. Kills the
-   drift warning and the 4 expiring `pcre2` waivers + the `CVE-2026-14456`
-   carrier. Also pin the unpinned `redis:7-alpine` and verify `alpine/openssl:3.3.3`
-   in `docker-compose.redis-tls.yml`.
-4. **Self-hosted docker-socket-proxy.** New first-party image
-   `ja4proxy-socket-proxy:1.0.0` built from `deploy/docker/Dockerfile.socket-proxy`:
-   upstream `tecnativa/docker-socket-proxy` v0.5.0 source vendored under
-   `vendor/docker-socket-proxy/` (pinned upstream commit, checksum-verified per the
-   Phase 873b vendoring-integrity pattern), `golang:1.27.5-alpine` builder →
-   `alpine:3.24.4@<fresh digest>` runtime, matching the first-party Dockerfile
-   conventions (non-root, HEALTHCHECK, pinned digest). The binary is unchanged, so
-   all `PROXY_*` env allowlist semantics (JA4PROXY-2026-0017) and the Alloy
-   `tcp://docker-socket-proxy:2375` wiring stay exactly as-is. Compose service name
-   stays `docker-socket-proxy` (only the `image:` line changes) in
-   `docker-compose.monitoring.yml`; prod never had it and must keep not having it
-   (`test_alloy_migration.py` guard).
-5. **Waiver bookkeeping (`security/waivers.yaml`).**
-   - Add exactly two dated waivers: `CVE-2026-97050` (carriers
-     `prom/prometheus:v3.17.0`, `prom/alertmanager:v0.35.1` only if grafana 13.4.1
-     still carries it; recheck_trigger: "vendor rebuilds with Go ≥ 1.27.5") and
-     `CVE-2026-150246` (carrier `grafana/alloy:v1.23.0`; recheck_trigger: "alloy
-     patch release with shadow ≥ ubuntu3.4").
-   - Delete every entry whose carrier disappears from the fleet: all
-     `tecnativa/docker-socket-proxy:v0.5.0` carriers (~12 entries incl.
-     pcre2/zlib/musl/libcrypto3/musl — self-build on alpine:3.24 patches them),
-     the redis-7.2.4 `pcre2` + `CVE-2026-14456` entries, and the busybox/OpenSSL
-     entries for redis/haproxy once re-pinned. Keep and re-verify everything else.
-   - Re-render via `scripts/render_waivers.py`; run
-     `python3 scripts/findings_register.py validate` if findings touched (none
-     expected — third-party CVEs are waiver-tracked, not findings).
-6. **Wiring & docs.** Add `ja4proxy-socket-proxy:1.0.0` to
-   `build-first-party-images` and `FIRST_PARTY_IMAGES` in the Makefile; confirm
-   `scripts/check_image_versions.py` classifies it first-party (name prefix) and
-   the Phase 827 upstream audit stops tracking `tecnativa/docker-socket-proxy`.
-   Update test fixtures that hard-code the upstream image string
-   (`tests/unit/test_reachability_checks.py`). News fragment
-   `docs/fragments/phase-876-container-cve-refresh.md`.
+> **Revision note (2026-12-24, during implementation).** Three plan assumptions
+> were falsified by same-day scans: (a) the `redis:7.4.12-alpine` digest pin is
+> **current** (tag head rebuilt 2026-11-12 still carries fixable busybox/OpenSSL/zlib
+> CVEs — re-pinning accomplishes nothing); (b) **every** published `haproxy:3.5.1-alpine`
+> variant still ships busybox 1.38.0-r9 (Alpine fix at r12); (c) upstream
+> docker-socket-proxy **v0.6.0 deprecated the `:v0.5.0` tag** and now publishes a
+> weekly-rebuilt `:lts` channel (`FROM haproxy:lts-alpine` + `apk upgrade`) which
+> scans 0 HIGH/CRITICAL. Consequently the fix is not "re-pin + bump" but *overlay
+> `apk upgrade` on the pinned upstreams* — the vendor's own pattern — and grafana
+> 13.4.1 fixes none of the 8 root issues (all stay as dated waivers, retagged).
+
+1. **Socket-proxy → upstream supported channel.** `tecnativa/docker-socket-proxy:v0.5.0`
+   (deprecated tag, ~16 waiver carriers, busybox/OpenSSL/pcre2/zlib mass) →
+   `tecnativa/docker-socket-proxy:lts@sha256:2cfd6b651b35…` — verified **0 HIGH/CRITICAL**
+   (Alpine 3.25.1) on 2026-12-24, rebuilt weekly by the vendor. Service name, mounts,
+   and `PROXY_*` env allowlist semantics (JA4PROXY-2026-0017) unchanged. All ~16
+   socket-proxy-carrier waivers retired outright.
+2. **First-party derivative images `ja4proxy-redis` / `ja4proxy-haproxy`.**
+   `deploy/docker/Dockerfile.redis` (`FROM redis:7.4.12-alpine@<pin>` + `apk upgrade`) and
+   `Dockerfile.haproxy` (`FROM haproxy:3.5.1-alpine@<pin>` + root→`apk upgrade`→back to
+   `haproxy` user, matching upstream's config user). Both verified **0 HIGH/CRITICAL**
+   by test-builds on 2026-12-24. Referenced with `build:` sections from
+   `docker-compose.{poc,prod,test,redis-tls,scale}.yml`; added to `build-first-party-images`,
+   the `scan-first-party` loop, `FIRST_PARTY_IMAGES` (Makefile +
+   `scripts/check_image_versions.py`), and the `scan-dockerfiles` list. Behavioral parity:
+   same entrypoints, same user model, same config paths. This also aligns the test stack:
+   `docker-compose.test.yml` moves off the EOL `redis:7.2.4-alpine` (the last
+   Alpine-3.19 pcre2 waiver carrier and the standing version-drift warning) onto the same
+   `ja4proxy-redis:7.4.12-r0` image as prod/poc. `docker-compose.redis-tls.yml` replaces
+   the 36-finding `alpine/openssl:3.3.3` init image with our pinned
+   `alpine:3.24.4@<digest>` + on-start `apk add bash openssl`.
+3. **Tag bumps.** `grafana/grafana:13.4.0-ubuntu → 13.4.1-ubuntu` in
+   `docker-compose.monitoring.yml` + `docker-compose.prod.yml` (net 102→87 findings;
+   required by the Phase 827 upgrade-not-re-waive audit; note it regresses Go 1.27.4→1.27.3
+   but 13.4.1 is the newest published tag and the findings were already waived).
+4. **Digest re-resolution (Dockerfile bases).** `make update-docker` refreshed the
+   stale `golang:1.27.5-alpine` builder pins across 8 first-party Dockerfiles
+   (`5f450166… → 8a75a689…`).
+5. **Waiver bookkeeping (`security/waivers.yaml`, rendered via `scripts/render_waivers.py`).**
+   - **Retired 16 entries** whose carriers left the fleet: all `tecnativa/docker-socket-proxy:v0.5.0`
+     entries (14456, 103111, 86145, 89157, 89161, 85091, 107891) and every
+     redis@digest+socket-proxy mixed entry (4738, 140044, 107494, 124709, 95691, 95692,
+     107496, 121482, 84786) — the derivative images patch those bases outright.
+   - **Added exactly two dated entries**: `CVE-2026-97050` (Go stdlib HIGH; carriers
+     `prom/prometheus:v3.17.0`, `prom/alertmanager:v0.35.1`, `grafana/grafana:13.4.1-ubuntu`
+     — newest published tags, vendor rebuild pending; recheck: vendor Go ≥ 1.27.5) and
+     `CVE-2026-150246` (Ubuntu shadow login/passwd; carriers grafana 13.4.1 + alloy
+     v1.23.0; recheck: vendor rebuild with shadow ≥ ubuntu3.4).
+   - **Retagged** the grafana carrier on all surviving entries (13.4.0→13.4.1).
+   - Net: **58 → 44 waivers**.
+6. **Docs.** News fragment `docs/fragments/phase-876-container-cve-refresh.md`.
 
 ## Implementation plan
 
@@ -138,9 +140,10 @@ one compose file diverged entirely onto an EOL redis branch.
 
 - `make scan-images` exits 0: all 9 HIGH findings from 2026-12-24 closed; the
   only new waivers are the two dated entries in Scope-5 with `recheck_trigger`s.
-- Waiver count strictly decreases (≥12 socket-proxy-carrier entries retired,
-  plus 6 near-expiry pcre2/OpenSSL entries; ≤2 added).
-- `make scan-first-party` green with `ja4proxy-socket-proxy:1.0.0` in the list;
+- Waiver count strictly decreases (16 socket-proxy/redis-carrier entries retired;
+  2 added).
+- `make scan-first-party` green with `ja4proxy-redis:7.4.12-r0` and
+  `ja4proxy-haproxy:3.5.1-r0` in the list;
   `check-image-versions` reports zero drift; Phase 827 audit green.
 - No digest-pinned image in any Dockerfile/compose older than the current tag
   head at merge time (resolver diff applied wholesale).
@@ -150,9 +153,9 @@ one compose file diverged entirely onto an EOL redis branch.
 ## Out of scope
 
 - **Redis 7 → 8.12 major upgrade** (needs its own compatibility phase: new
-  commands/ACL semantics, data-dir format review). The 827 audit's "update
-  available" for redis is satisfied for gate purposes by the re-pinned 7.4.12
-  digest; the major bump is tracked as a follow-up.
+  commands/ACL semantics, data-dir format review). With the derivative image the
+  fleet no longer tracks an upstream redis tag at all, so the 827 audit carries no
+  redis entry; the major bump is tracked as a follow-up.
 - Playwright `v1.40.0-jammy` test image modernization (2023-era, test-only;
   carry to a tooling phase).
 - Trivy 0.71.0 → 0.72+ upgrade (config-scan `rego` min-version WARN is cosmetic).

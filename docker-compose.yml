@@ -45,7 +45,13 @@
 
 services:
   redis:
-    image: redis:7-alpine
+    # phase-876: first-party derivative (apk-upgraded Alpine base) — the same
+    # image the poc/prod/test stacks run. `redis:7-alpine` was an unpinned tag
+    # resolving to the dirty upstream 7.4.12 base.
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.redis
+    image: ja4proxy-redis:7.4.12-r0
     restart: unless-stopped
     command: >
       redis-server

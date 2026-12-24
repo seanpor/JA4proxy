@@ -99,7 +99,9 @@ FIRST_PARTY_IMAGES: frozenset[str] = frozenset(
     {
         "ja4proxy",
         "ja4proxy-analytics",
+        "ja4proxy-haproxy",
         "ja4proxy-management",
+        "ja4proxy-redis",
         "ja4proxy-tap",
         "ja4proxy-tarpit",
         "ja4proxy-mockbackend",

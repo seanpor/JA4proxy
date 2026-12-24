@@ -8,7 +8,8 @@
 services:
   # HAProxy load balancer for multi-process scaling
   haproxy:
-    image: haproxy:3.5.0-alpine
+    # phase-876: first-party derivative (apk-upgraded Alpine base); see poc.
+    image: ja4proxy-haproxy:3.5.1-r0
     container_name: ja4proxy_haproxy
     ports:
       - "443:443"
