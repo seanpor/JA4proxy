@@ -99,6 +99,47 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 }
 
 func (s *Server) ReassembleClientHello(clientConn net.Conn, data, buf []byte) []byte {
+	// JA4PROXY-2026-0135: ensure data is backed by buf before any append so
+	// the pooled buffer survives reassembly. Pointer equality is free on the
+	// hot path — the no-PROXY path already passes buf[:n], and the PROXY
+	// strip now compacts back to buf[0] at the call site.
+	if len(buf) > 0 && len(data) > 0 && len(buf) >= len(data) && &data[0] != &buf[0] {
+		n := copy(buf, data)
+		data = buf[:n]
+	}
+
+	lockdown := s.Cfg != nil && s.Cfg.Security.ProtocolLockdownEnabled()
+
+	// JA4PROXY-2026-0135: a TLS record split across a packet boundary must
+	// be completed from the socket within the reassembly deadline instead of
+	// being returned truncated. Only attempted for a 0x16 first byte with a
+	// live connection (nil-conn and non-TLS callers keep the old
+	// return-unchanged contract).
+	if len(data) >= 1 && data[0] == 0x16 && len(data) < 5 && clientConn != nil {
+		shortDeadline := time.Now().Add(200 * time.Millisecond)
+		for len(data) < 5 {
+			if time.Now().After(shortDeadline) {
+				break
+			}
+			_ = clientConn.SetReadDeadline(shortDeadline)
+			offset := len(data)
+			if offset >= cap(buf) {
+				break
+			}
+			end := 5
+			if end > cap(buf) {
+				end = cap(buf)
+			}
+			m, err := clientConn.Read(buf[offset:end])
+			if m > 0 {
+				data = buf[:offset+m]
+			}
+			if err != nil {
+				break
+			}
+		}
+	}
+
 	if len(data) < 5 {
 		return data
 	}
@@ -140,20 +181,36 @@ func (s *Server) ReassembleClientHello(clientConn net.Conn, data, buf []byte) []
 
 		const maxReassemblyBytes = 65536
 
+		// JA4PROXY-2026-0135: hoist fragment allocations out of the loop —
+		// one 5-byte header and one 16384-byte body buffer (nextLen is
+		// bounded by the 16384 break below).
+		header := make([]byte, 5)
+		body := make([]byte, 16384)
+
 		for currentHandshake < totalHandshakeWanted {
 			if len(data) >= maxReassemblyBytes || time.Now().After(deadline) {
 				break
 			}
 
 			_ = clientConn.SetReadDeadline(deadline)
-			header := make([]byte, 5)
 			if _, err := io.ReadFull(clientConn, header); err != nil {
 				break
 			}
 
 			if header[0] != 0x16 {
-				s.Log.WithField("content_type", header[0]).
-					Debug("reassembly: non-handshake record during fragment assembly")
+				if s.Log != nil {
+					s.Log.WithField("content_type", header[0]).
+						Debug("reassembly: non-handshake record during fragment assembly")
+				}
+				if lockdown {
+					// JA4PROXY-2026-0135: fail closed under protocol
+					// lockdown — a non-TLS record spliced into the
+					// handshake invalidates it entirely. The caller's
+					// post-reassembly lockdown re-check drops the
+					// connection on the empty return.
+					_ = clientConn.SetReadDeadline(time.Time{})
+					return data[:0]
+				}
 				break
 			}
 
@@ -162,13 +219,12 @@ func (s *Server) ReassembleClientHello(clientConn net.Conn, data, buf []byte) []
 				break
 			}
 
-			body := make([]byte, nextLen)
-			if _, err := io.ReadFull(clientConn, body); err != nil {
+			if _, err := io.ReadFull(clientConn, body[:nextLen]); err != nil {
 				break
 			}
 
 			data = append(data, header...)
-			data = append(data, body...)
+			data = append(data, body[:nextLen]...)
 			currentHandshake += nextLen
 		}
 	}

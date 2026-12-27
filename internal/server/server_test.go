@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,146 @@ func TestPopulateTLSFingerprints(t *testing.T) {
 	}
 	if len(connCtx.CipherList) != 2 {
 		t.Errorf("expected 2 ciphers, got %d", len(connCtx.CipherList))
+	}
+}
+
+// TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy pins the
+// JA4PROXY-2026-0134 wiring fix: connCtx.TLSVersion must be the
+// EffectiveTLSVersion (0x002b-aware, forged-0x0304 capped, cipher-bound),
+// not the raw hello.LegacyVersion, while connCtx.LegacyTLSVersion retains
+// the raw value for telemetry. Reverting the assignment to
+// connCtx.TLSVersion = int(hello.LegacyVersion) fails every case below.
+func TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy(t *testing.T) {
+	tests := []struct {
+		name        string
+		hello       *tlsparse.ClientHelloInfo
+		wantTLSVer  int
+		wantLegacy  uint16
+		wantAnomaly bool
+	}{
+		{
+			// Forged TLS 1.3 via bare legacy_version: RFC 8446 section 4.2.1
+			// forbids negotiating 1.3 without supported_versions, so the
+			// effective version caps to 0x0303.
+			name:       "forged_0x0304_legacy_capped_to_0x0303",
+			hello:      &tlsparse.ClientHelloInfo{LegacyVersion: 0x0304},
+			wantTLSVer: 0x0303,
+			wantLegacy: 0x0304,
+		},
+		{
+			// Genuine TLS 1.3: supported_versions claims 1.3 and a 0x13xx
+			// cipher is offered.
+			name: "supported_versions_13_with_13_cipher",
+			hello: &tlsparse.ClientHelloInfo{
+				LegacyVersion:            0x0303,
+				SupportedVersionsPresent: true,
+				SupportedVersions:        []uint16{0x0304, 0x0303},
+				CipherSuites:             []uint16{0x1301, 0x1302},
+			},
+			wantTLSVer: 0x0304,
+			wantLegacy: 0x0303,
+		},
+		{
+			// Claims 1.3 in supported_versions but offers no 0x13xx cipher
+			// and no other recognized version: RFC 8446 section 4.1.2 cipher
+			// binding caps the effective version to 0 (unparsed).
+			name: "claimed_13_without_13_cipher_caps_to_zero",
+			hello: &tlsparse.ClientHelloInfo{
+				LegacyVersion:            0x0303,
+				SupportedVersionsPresent: true,
+				SupportedVersions:        []uint16{0x0304},
+				CipherSuites:             []uint16{0x002f},
+			},
+			wantTLSVer: 0,
+			wantLegacy: 0x0303,
+		},
+		{
+			// Malformed 0x002b: present but untrustworthy — the ClientHello
+			// cannot fall back to LegacyVersion, so the effective version is 0
+			// and the anomaly flag is raised for the policy engine.
+			name: "malformed_supported_versions_zero_with_anomaly",
+			hello: &tlsparse.ClientHelloInfo{
+				LegacyVersion:              0x0303,
+				SupportedVersionsPresent:   true,
+				SupportedVersionsMalformed: true,
+				SupportedVersions:          []uint16{0x0304},
+				CipherSuites:               []uint16{0x1301},
+			},
+			wantTLSVer:  0,
+			wantLegacy:  0x0303,
+			wantAnomaly: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			connCtx := &security.ConnectionContext{}
+			PopulateTLSFingerprints(connCtx, tc.hello)
+			if connCtx.TLSVersion != tc.wantTLSVer {
+				t.Errorf("TLSVersion: got %x, want %x (raw legacy assignment?)",
+					connCtx.TLSVersion, tc.wantTLSVer)
+			}
+			if connCtx.LegacyTLSVersion != tc.wantLegacy {
+				t.Errorf("LegacyTLSVersion: got %x, want %x",
+					connCtx.LegacyTLSVersion, tc.wantLegacy)
+			}
+			if connCtx.SupportedVersionsAnomaly != tc.wantAnomaly {
+				t.Errorf("SupportedVersionsAnomaly: got %v, want %v",
+					connCtx.SupportedVersionsAnomaly, tc.wantAnomaly)
+			}
+		})
+	}
+}
+
+// TestPopulateTLSFingerprints_DeepCopiesSlices pins the phase-875a deep-copy
+// rule (PHASE_875 spec line 110, extending JA4PROXY-2026-0092): every slice
+// stored on the connection context is owned memory, never an alias of the
+// parsed ClientHello (whose slices alias the pooled read buffer returned to
+// the pool right after PopulateTLSFingerprints). Mutating the source after
+// Populate must not be observable through connCtx.
+func TestPopulateTLSFingerprints_DeepCopiesSlices(t *testing.T) {
+	hello := &tlsparse.ClientHelloInfo{
+		LegacyVersion:            0x0303,
+		SupportedVersionsPresent: true,
+		SupportedVersions:        []uint16{0x0304, 0x0303},
+		CipherSuites:             []uint16{0x1301, 0x1302},
+		ALPNProtocols:            []string{"h2", "http/1.1"},
+		SNI:                      "example.com",
+		SNIPresent:               true,
+	}
+	connCtx := &security.ConnectionContext{}
+	PopulateTLSFingerprints(connCtx, hello)
+
+	// Mutate every source slice after Populate.
+	hello.SNI = "evil.example"
+	hello.ALPNProtocols[0] = "spdy/3.1"
+	hello.CipherSuites[0] = 0x00ff
+	hello.SupportedVersions[0] = 0x0301
+
+	if connCtx.SNI != "example.com" {
+		t.Errorf("SNI aliased: got %q, want example.com", connCtx.SNI)
+	}
+	if connCtx.ALPN != "h2" {
+		t.Errorf("ALPN aliased: got %q, want h2", connCtx.ALPN)
+	}
+	if want := []string{"h2", "http/1.1"}; !slices.Equal(connCtx.ALPNProtocols, want) {
+		t.Errorf("ALPNProtocols aliased: got %v, want %v", connCtx.ALPNProtocols, want)
+	}
+	if want := []uint16{0x1301, 0x1302}; !slices.Equal(connCtx.CipherSuites, want) {
+		t.Errorf("CipherSuites aliased: got %x, want %x", connCtx.CipherSuites, want)
+	}
+	if want := []int{0x1301, 0x1302}; !slices.Equal(connCtx.CipherList, want) {
+		t.Errorf("CipherList aliased: got %v, want %v", connCtx.CipherList, want)
+	}
+	if want := []uint16{0x0304, 0x0303}; !slices.Equal(connCtx.SupportedVersions, want) {
+		t.Errorf("SupportedVersions aliased: got %x, want %x", connCtx.SupportedVersions, want)
+	}
+	if want := []uint16{0x0304, 0x0303}; !slices.Equal(connCtx.FilteredSupportedVersions, want) {
+		t.Errorf("FilteredSupportedVersions aliased: got %x, want %x", connCtx.FilteredSupportedVersions, want)
+	}
+	if connCtx.TLSVersion != 0x0304 {
+		t.Errorf("TLSVersion recomputed from mutated source: got %x, want 0x0304",
+			connCtx.TLSVersion)
 	}
 }
 

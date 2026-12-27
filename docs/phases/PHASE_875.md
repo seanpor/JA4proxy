@@ -125,15 +125,21 @@ tls_enforcer:
   flag_tls_12: false
   block_weak_ciphers: false
   # New in Phase 875a:
-  min_tls_version: ""                 # "", "1.0", "1.1", "1.2", "1.3"
+  min_tls_version: "1.3"              # "", "1.0", "1.1", "1.2", "1.3". Shipped default "1.3" = accept TLS 1.3 only.
+                                      # A customer who wants to also accept TLS 1.2 sets min_tls_version: "1.2" (one-line override).
   min_tls_version_mode: "enforce"     # "enforce" | "shadow"
-  min_tls_version_acknowledged: false # required true when min_tls_version in {"1.2","1.3"}, mode="enforce", and monitor_mode.dial==0
+  min_tls_version_acknowledged: true  # required true when min_tls_version in {"1.2","1.3"}, mode="enforce", and monitor_mode.dial==0.
+                                      # Shipped default true so the TLS 1.3-only default is effective on first deploy.
+                                      # If an operator sets this false with min in {"1.2","1.3"} + enforce + dial==0, the loader
+                                      # demotes the mode to "shadow" with a startup WARN (fail-open; no load failure).
   version_match_mode: "highest"       # "highest" | "strict_all"
   block_unparsed_tls: null            # *bool; nil defaults to true when min_tls_version != "" && mode == "enforce", else false
 ```
 
+- **Default Posture (TLS 1.3-only):** The shipped default accepts **TLS 1.3 only** (`min_tls_version: "1.3"`). Customers who need TLS 1.2 compatibility flip a single line (`min_tls_version: "1.2"`) — no other key changes, and `version_match_mode: "highest"` keeps the standard RFC 5246 no-`0x002b` path working via `[min(LegacyVersion, 0x0303)]`. Customers who want pure observability instead of blocking set `min_tls_version_mode: "shadow"`.
+
 - **Pre-existing `config/proxy.yml:504-555` Fix:** Sub-Phase `875a` unindents `tcp_analyzer`, `mtls`, and `asn_classifier` to column 0 in `config/proxy.yml` (verifying `DefaultConfig()` parity and all config tests) before enabling strict `TLSEnforcerConfigYAML` key checking (`UnmarshalYAML(*yaml.Node)` accepting documented keys `enabled`, `block_ssl3`, `block_tls_10`, `block_tls_11`, `flag_tls_12`, `score`, `block_weak_ciphers`, `weak_cipher_score`, `weak_ciphers`, plus the new Phase 875a keys).
-- **Dial=0 Lockout Safety:** Enabling `min_tls_version` (`"1.2"` or `"1.3"`) in `"enforce"` mode while `monitor_mode.dial == 0` requires `min_tls_version_acknowledged: true` at load/reload. Shadow impact is observable via `ja4proxy_tls_version_policy_events_total{version,mode="shadow",action="block"}`.
+- **Dial=0 Lockout Safety:** Enabling `min_tls_version` (`"1.2"` or `"1.3"`) in `"enforce"` mode while `monitor_mode.dial == 0` requires `min_tls_version_acknowledged: true` at load/reload. The shipped default satisfies this (`acknowledged: true`), so the TLS 1.3-only posture is effective on first deploy. If an operator sets `acknowledged: false` under those conditions, the loader **demotes the mode to `"shadow"` with a startup WARN** (fail-open; never a hard load failure, never a silent lockout). Shadow impact is observable via `ja4proxy_tls_version_policy_events_total{version,mode="shadow",action="block"}`.
 - **Single-Pass Evaluation & Weak-Cipher Fix:** Evaluate SSLv3 (`0x0300` in Step 5a), `block_unparsed_tls` (including `SupportedVersionsMalformed || DuplicateSupportedVersions`), `min_tls_version` (`highest` / `strict_all`), AND `block_weak_ciphers` in Step 5c **once** (`TLSEnforcer.CheckWithInfo(conn)`), without TLS 1.0/1.1 early-return skipping `min_tls_version` or `block_weak_ciphers`. Stash non-hard-block signals in `conn.tlsSignals` (just like `conn.blocklistSignals`) so Step 9 never double-evaluates `TLSEnforcer` or double-counts shadow metrics!
 
 ---

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -37,6 +38,11 @@ type Server struct {
 
 	ActiveConns int64
 	Mu          sync.RWMutex
+
+	// geoIPMu guards GeoIP against concurrent Reload swaps (Phase 875).
+	// LookupCountry takes RLock; Reload takes Lock to swap the reader and
+	// safely close the old one.
+	geoIPMu sync.RWMutex
 
 	AcceptSem chan struct{}
 
@@ -358,6 +364,24 @@ func (s *Server) AdmitConn(conn net.Conn) bool {
 
 
 
+// LookupCountry resolves the ISO-3166 alpha-2 country code for ip using the
+// loaded GeoIP database. It takes geoIPMu.RLock so a concurrent Reload cannot
+// swap the reader out from under the lookup. Returns ("", nil) when no GeoIP
+// database is loaded (fail-open: callers treat empty country as unknown).
+func (s *Server) LookupCountry(ip net.IP) string {
+	s.geoIPMu.RLock()
+	reader := s.GeoIP
+	s.geoIPMu.RUnlock()
+	if reader == nil || len(ip) == 0 {
+		return ""
+	}
+	record, err := reader.Country(ip)
+	if err != nil || record == nil {
+		return ""
+	}
+	return record.Country.IsoCode
+}
+
 func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 	s.Mu.RLock()
 	cfg := s.Cfg
@@ -409,7 +433,12 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 				connCtx.ParsedIP = net.ParseIP(realIP)
 			}
 			metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
-			data = data[hdrLen:]
+			// JA4PROXY-2026-0135: compact the remainder back to buf[0] so the
+			// stripped header bytes are not re-prepended by downstream
+			// buf-offset arithmetic (ReassembleClientHello reads into
+			// buf[len(data):...] and re-slices buf[:offset+m]).
+			n := copy(buf, data[hdrLen:])
+			data = buf[:n]
 			stripped = true
 		} else if realIP, ok := proxypkg.ReadProxyProtocol(data); ok {
 			if trusted && realIP != "" {
@@ -418,7 +447,10 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 			}
 			metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
 			if idx := strings.Index(string(data), "\r\n"); idx != -1 {
-				data = data[idx+2:]
+				// JA4PROXY-2026-0135: compact the remainder back to buf[0]
+				// (same rationale as the v2 strip above).
+				n := copy(buf, data[idx+2:])
+				data = buf[:n]
 			}
 			stripped = true
 		}
@@ -492,15 +524,38 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 
 	data = s.ReassembleClientHello(clientConn, data, buf)
 
+	// JA4PROXY-2026-0135: re-verify protocol lockdown after post-PROXY reads
+	// and reassembly. A non-0x16 first byte that surfaced only after the
+	// PROXY strip or fragment reassembly must still be dropped, and a
+	// fail-closed reassembly signal (empty data under lockdown) drops too.
+	if cfg.Security.ProtocolLockdownEnabled() && (len(data) == 0 || data[0] != 0x16) {
+		metrics.ConnectionErrorsTotal.WithLabelValues("non_tls_dropped").Inc()
+		if s.Log != nil {
+			s.Log.WithFields(logrus.Fields{
+				"client_ip":     connCtx.ClientIP,
+				"bytes_sampled": len(data),
+			}).Warn("proxy: non-TLS content type after reassembly; dropping (Phase 875a)")
+		}
+		return
+	}
+
+	// JA4PROXY-2026-0137: GeoIP lookup must not depend on ClientHello parse
+	// success — country rules apply to unparsed and non-TLS connections too.
+	// Phase 875: also normalise the post-PROXY client address for the policy
+	// engine's cidr predicate. Unmap strips the ::ffff: IPv4-in-IPv6 form;
+	// WithZone drops any zone so CIDR comparison is exact. LookupCountry
+	// takes geoIPMu.RLock internally (safe against Reload swaps).
+	if len(connCtx.ParsedIP) > 0 {
+		if addr, ok := netip.AddrFromSlice(connCtx.ParsedIP); ok {
+			connCtx.ClientAddr = addr.Unmap().WithZone("")
+		}
+	}
+	connCtx.Country = s.LookupCountry(connCtx.ParsedIP)
+
 	if len(data) >= 5 && data[0] == 0x16 {
 		helloInfo, parseErr := tlsparse.ParseClientHello(data)
 		if parseErr == nil {
 			PopulateTLSFingerprints(connCtx, helloInfo)
-			if s.GeoIP != nil {
-				if record, err := s.GeoIP.Country(connCtx.ParsedIP); err == nil {
-					connCtx.Country = record.Country.IsoCode
-				}
-			}
 		}
 	}
 

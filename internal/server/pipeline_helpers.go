@@ -77,23 +77,30 @@ func BuildPipelineConfig(cfg *config.Config) *security.PipelineConfig {
 		Whitelist:                   whitelist,
 		WhitelistSuffs:              cfg.Security.WhitelistPatterns,
 		Blacklist:                   blacklist,
-		Thresholds:              thresholds,
-		TLSVersionBypassEnabled: cfg.SecurityPolicy.TLSVersionBypass.Enabled,
-		BlockTLS10:              cfg.TLSEnforcer.BlockTLS10,
-		BlockTLS11:              cfg.TLSEnforcer.BlockTLS11,
-		FlagTLS12:               cfg.TLSEnforcer.FlagTLS12,
-		BlockWeakCiphers:        cfg.TLSEnforcer.BlockWeakCiphers,
-		MissingSNIEnabled:       cfg.SNIAnalyzer.MissingSNI.Enabled,
-		MissingSNIScore:         cfg.SNIAnalyzer.MissingSNI.Score,
-		IPLiteralSNIEnabled:     cfg.SNIAnalyzer.IPLiteralSNI.Enabled,
-		IPLiteralSNIScore:       cfg.SNIAnalyzer.IPLiteralSNI.Score,
-		DGAEnabled:              cfg.SNIAnalyzer.DGADetection.Enabled,
-		DGAScoreCap:             cfg.SNIAnalyzer.DGADetection.ScoreCap,
-		UnexpectedSNIEnabled:    cfg.SNIAnalyzer.UnexpectedSNI.Enabled,
-		UnexpectedSNIScore:      cfg.SNIAnalyzer.UnexpectedSNI.Score,
-		MaliciousSNIEnabled:     cfg.SNIAnalyzer.MaliciousSNI.Enabled,
-		MaliciousSNIScore:       cfg.SNIAnalyzer.MaliciousSNI.Score,
-		ExpectedHostnames:       expectedHostnames,
+		Thresholds:                  thresholds,
+		TLSVersionBypassEnabled:     cfg.SecurityPolicy.TLSVersionBypass.Enabled,
+		BlockTLS10:                  cfg.TLSEnforcer.BlockTLS10,
+		BlockTLS11:                  cfg.TLSEnforcer.BlockTLS11,
+		FlagTLS12:                   cfg.TLSEnforcer.FlagTLS12,
+		BlockWeakCiphers:            cfg.TLSEnforcer.BlockWeakCiphers,
+		// Phase 875a: new TLS version policy keys.
+		TLSEnforcerDisabled:       cfg.TLSEnforcer.Enabled != nil && !*cfg.TLSEnforcer.Enabled,
+		MinTLSVersion:             cfg.TLSEnforcer.MinTLSVersion,
+		MinTLSVersionMode:         cfg.TLSEnforcer.MinTLSVersionMode,
+		MinTLSVersionAcknowledged: cfg.TLSEnforcer.MinTLSVersionAcknowledged,
+		VersionMatchMode:          cfg.TLSEnforcer.VersionMatchMode,
+		BlockUnparsedTLS:          cfg.TLSEnforcer.BlockUnparsedTLS != nil && *cfg.TLSEnforcer.BlockUnparsedTLS,
+		MissingSNIEnabled:         cfg.SNIAnalyzer.MissingSNI.Enabled,
+		MissingSNIScore:           cfg.SNIAnalyzer.MissingSNI.Score,
+		IPLiteralSNIEnabled:       cfg.SNIAnalyzer.IPLiteralSNI.Enabled,
+		IPLiteralSNIScore:         cfg.SNIAnalyzer.IPLiteralSNI.Score,
+		DGAEnabled:                cfg.SNIAnalyzer.DGADetection.Enabled,
+		DGAScoreCap:               cfg.SNIAnalyzer.DGADetection.ScoreCap,
+		UnexpectedSNIEnabled:      cfg.SNIAnalyzer.UnexpectedSNI.Enabled,
+		UnexpectedSNIScore:        cfg.SNIAnalyzer.UnexpectedSNI.Score,
+		MaliciousSNIEnabled:       cfg.SNIAnalyzer.MaliciousSNI.Enabled,
+		MaliciousSNIScore:         cfg.SNIAnalyzer.MaliciousSNI.Score,
+		ExpectedHostnames:         expectedHostnames,
 
 		RateLimiterEnabled: cfg.RateLimiter.Enabled,
 		RateLimiterByIP: security.StrategyConfig{
@@ -344,17 +351,76 @@ func sanitizeString(s string) string {
 	return b.String()
 }
 
+// cloneUint16Slice returns an owned copy of src, or nil when src is empty.
+// Used to detach connCtx fields from the pooled read buffer (phase-875a).
+func cloneUint16Slice(src []uint16) []uint16 {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]uint16, len(src))
+	copy(out, src)
+	return out
+}
+
+// cloneStringSlice returns an owned copy of every element of src, or nil when
+// src is empty.
+func cloneStringSlice(src []string) []string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]string, len(src))
+	copy(out, src)
+	return out
+}
+
+// sniPolicyValid reports whether the raw SNI is safe for policy matching:
+// non-empty, no control bytes, no non-ASCII bytes, and no empty label ("..").
+// IP literals ("192.0.2.1") and underscores remain valid — only TLS framing,
+// control, non-ASCII and ".." violations fail it (phase-875a spec :110).
+func sniPolicyValid(sni string) bool {
+	if sni == "" || strings.Contains(sni, "..") {
+		return false
+	}
+	for i := 0; i < len(sni); i++ {
+		c := sni[i]
+		if c < 0x20 || c == 0x7f || c > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// PopulateTLSFingerprints copies the parsed ClientHello facts onto the
+// connection context. Every string and slice stored here is a deep copy —
+// never an alias of the pooled read buffer or of hello.Raw — because the
+// connCtx escapes to the async scorer after BufferPool.Put (phase-875a,
+// extending JA4PROXY-2026-0092). TLSVersion is the EffectiveTLSVersion
+// (0x002b-aware, forged-0x0304 capped), not the raw LegacyVersion.
 func PopulateTLSFingerprints(connCtx *security.ConnectionContext, hello *tlsparse.ClientHelloInfo) {
 	connCtx.JA4 = tlsparse.ComputeJA4(hello)
-	connCtx.TLSVersion = int(hello.LegacyVersion)
-	connCtx.SNI = sanitizeString(hello.SNI)
-	if len(hello.ALPNProtocols) > 0 {
-		connCtx.ALPN = sanitizeString(hello.ALPNProtocols[0])
-	}
+	connCtx.ClientHelloParsed = true
+	connCtx.TLSVersion = int(tlsparse.EffectiveTLSVersion(hello))
+	connCtx.LegacyTLSVersion = hello.LegacyVersion
+
+	connCtx.CipherSuites = cloneUint16Slice(hello.CipherSuites)
 	connCtx.CipherList = make([]int, len(hello.CipherSuites))
 	for i, cs := range hello.CipherSuites {
 		connCtx.CipherList[i] = int(cs)
 	}
+
+	connCtx.SNIPresent = hello.SNIPresent
+	connCtx.SNI = sanitizeString(hello.SNI)
+	connCtx.SNIValid = !hello.SNIMalformed && !hello.DuplicateSNI && sniPolicyValid(hello.SNI)
+
+	if len(hello.ALPNProtocols) > 0 {
+		connCtx.ALPN = sanitizeString(hello.ALPNProtocols[0])
+	}
+	connCtx.ALPNProtocols = cloneStringSlice(hello.ALPNProtocols)
+	connCtx.ALPNValid = !hello.ALPNMalformed && !hello.DuplicateALPN
+
+	connCtx.SupportedVersions = cloneUint16Slice(hello.SupportedVersions)
+	connCtx.FilteredSupportedVersions = tlsparse.FilteredSupportedVersions(hello)
+	connCtx.SupportedVersionsAnomaly = hello.SupportedVersionsMalformed || hello.DuplicateSupportedVersions
 }
 
 func BuildBlocklistFeeds(feeds []config.BlocklistFeedConfigYAML) []security.BlocklistFeedConfig {

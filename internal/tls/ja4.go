@@ -43,17 +43,52 @@ func ComputeJA4(info *ClientHelloInfo) string {
 	proto := "t"
 
 	// ── TLS Version ───────────────────────────────────────────────────────
-	// Use supported_versions extension if present, otherwise legacy_version.
-	version := tlsVersionString(info.LegacyVersion)
-	if len(info.SupportedVersions) > 0 {
-		highest := uint16(0)
+	// Prefer the supported_versions extension (0x002b) when present, using
+	// canonical rank ordering among recognized versions (drafts like 0x7f1c
+	// rank 0 — only 0x0300–0x0304 are recognized). Fall back to the raw
+	// highest non-GREASE value only when the extension contains zero
+	// recognized standard versions, so exotic clients keep a stable
+	// fingerprint. Without 0x002b, legacy_version is capped at 0x0303
+	// (RFC 8446 §4.2.1: a bare 0x0304 legacy_version cannot negotiate TLS
+	// 1.3). This keeps the JA4 prefix synchronized with EffectiveTLSVersion
+	// on [0x0304, 0x7f1c] and LegacyVersion=0x0304 spoofs; the cipher-binding
+	// cap lives in EffectiveTLSVersion so a forged 0x0304 still fingerprints
+	// t13 and CheckJA4TLSMismatch can flag the mismatch (+35).
+	//
+	// Deliberately ignores SupportedVersionsMalformed/Duplicate* flags: the
+	// adversarial corpus requires a non-empty JA4 for duplicate extensions.
+	hasSuppVer := info.SupportedVersionsPresent || len(info.SupportedVersions) > 0
+	legacy := info.LegacyVersion
+	if !hasSuppVer && VersionRank(legacy) == 5 {
+		legacy = 0x0303
+	}
+	version := tlsVersionString(legacy)
+	if hasSuppVer {
+		best := uint16(0)
+		bestRank := 0
 		for _, v := range info.SupportedVersions {
-			if !isGREASE(v) && v > highest {
-				highest = v
+			if isGREASE(v) {
+				continue
+			}
+			if r := VersionRank(v); r > bestRank {
+				bestRank = r
+				best = v
 			}
 		}
-		if highest != 0 {
-			version = tlsVersionString(highest)
+		if bestRank > 0 {
+			version = tlsVersionString(best)
+		} else {
+			// Zero recognized standard versions: keep the historical
+			// raw-highest behaviour for fingerprint continuity.
+			highest := uint16(0)
+			for _, v := range info.SupportedVersions {
+				if !isGREASE(v) && v > highest {
+					highest = v
+				}
+			}
+			if highest != 0 {
+				version = tlsVersionString(highest)
+			}
 		}
 	}
 

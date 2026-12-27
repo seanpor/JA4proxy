@@ -498,60 +498,69 @@ tls_enforcer:
     - 0x000A  # TLS_RSA_WITH_3DES_EDE_CBC_SHA
     - 0x0035  # TLS_RSA_WITH_AES_256_CBC_SHA (no PFS)
     - 0x002F  # TLS_RSA_WITH_AES_128_CBC_SHA (no PFS)
+  # ── Phase 875a: TLS version policy (shipped default: accept TLS 1.3 only) ──
+  min_tls_version: "1.3"      # "" | "1.0" | "1.1" | "1.2" | "1.3". Shipped default "1.3" = accept TLS 1.3 only.
+                              # To also accept TLS 1.2, set min_tls_version: "1.2" (one-line override).
+  min_tls_version_mode: "enforce" # "enforce" | "shadow". Shadow records the same decisions without blocking.
+  min_tls_version_acknowledged: true # Required true when min_tls_version in {"1.2","1.3"} + enforce + monitor_mode.dial==0.
+                                     # Shipped default true so the TLS 1.3-only posture is effective on first deploy.
+                                     # acknowledged:false under those conditions demotes the mode to shadow (fail-open).
+  version_match_mode: "highest" # "highest" | "strict_all". "highest" keeps RFC 5246 no-0x002b clients working.
+  block_unparsed_tls: null     # *bool; null defaults to true when min_tls_version != "" && mode == "enforce", else false.
 
-  # ── Phase 5: TCP & Connection Behaviour + mTLS ────────────────────────────
+# ── Phase 5: TCP & Connection Behaviour + mTLS ────────────────────────────
 
-  tcp_analyzer:
+tcp_analyzer:
+  enabled: true
+  tcp_fingerprinting:
     enabled: true
-    tcp_fingerprinting:
-      enabled: true
-      score: 30
-    session_resumption:
-      enabled: true
-      min_connections: 10
-      score: 15
-    connection_lifespan:
-      enabled: true
-      threshold_ms: 500
-      min_connections: 5
-      score: 20
-    concurrent_connections:
-      enabled: true
-      thresholds: { moderate: 20, high: 50, severe: 100 }
-      risk_scores: { moderate: 10, high: 25, severe: 40 }
-    return_visitor:
-      enabled: true
-      trusted_days: 7
-      trusted_allow_rate: 0.90
-      score_reduction_pct: 20
-    tls_alerts:
-      enabled: true
-      rate_threshold: 5
-      score: 20
-
-  mtls:
-    enabled: false
-    ca_cert_path: "config/trusted_cas.pem"
-    require_client_cert: false
-    cert_cn_allowlist: []
-
-  # ── Phase 6: ASN & Datacenter Classification ─────────────────────────────
-
-  asn_classifier:
+    score: 30
+  session_resumption:
     enabled: true
-    datacenter_list_path: "config/asn_datacenter_list.yml"
-    maxmind_db_path: "config/GeoLite2-ASN.mmdb"
-    tor_exit_list:
-      enabled: true
-      refresh_interval_seconds: 3600
-      download_url: "https://check.torproject.org/tor-exit-consensus"
-    risk_contributions:
-      tor: 40
-      datacenter: 20
-      vpn: 10
-      unknown: 5
-      residential: 0
-      mobile: 0
+    min_connections: 10
+    score: 15
+  connection_lifespan:
+    enabled: true
+    threshold_ms: 500
+    min_connections: 5
+    score: 20
+  concurrent_connections:
+    enabled: true
+    thresholds: { moderate: 20, high: 50, severe: 100 }
+    risk_scores: { moderate: 10, high: 25, severe: 40 }
+  return_visitor:
+    enabled: true
+    trusted_days: 7
+    trusted_allow_rate: 0.90
+    score_reduction_pct: 20
+  tls_alerts:
+    enabled: true
+    rate_threshold: 5
+    score: 20
+
+mtls:
+  enabled: false
+  ca_cert_path: "config/trusted_cas.pem"
+  require_client_cert: false
+  cert_cn_allowlist: []
+
+# ── Phase 6: ASN & Datacenter Classification ─────────────────────────────
+
+asn_classifier:
+  enabled: true
+  datacenter_list_path: "config/asn_datacenter_list.yml"
+  maxmind_db_path: "config/GeoLite2-ASN.mmdb"
+  tor_exit_list:
+    enabled: true
+    refresh_interval_seconds: 3600
+    download_url: "https://check.torproject.org/tor-exit-consensus"
+  risk_contributions:
+    tor: 40
+    datacenter: 20
+    vpn: 10
+    unknown: 5
+    residential: 0
+    mobile: 0
 
 # ── Phase 7: FCrDNS & Passive DNS Enrichment ─────────────────────────────
 

@@ -6645,7 +6645,7 @@ phases:
     summary: Close local-vs-CI preflight parity gaps by adding scan-regression and containerized govulncheck (lint-go-vuln) to make preflight, enforcing cross-file Go version alignment across Dockerfiles and CI workflows, and adding a custom Opengrep rule for CodeQL py/incomplete-url-substring-sanitization.
   875:
     name: Declarative Connection Policy Engine & TLS Version Hardening
-    status: PROPOSED
+    status: IN_PROGRESS
     action_plan: docs/phases/PHASE_875.md
     dependencies: []
     size: LARGE

@@ -198,6 +198,17 @@ type PipelineConfig struct {
 	FlagTLS12               bool
 	BlockWeakCiphers        bool
 
+	// Phase 875a: TLS version policy (new tls_enforcer keys).
+	// TLSEnforcerDisabled mirrors `tls_enforcer.enabled: false` (*bool, nil →
+	// enabled). When true the enforcer is skipped entirely — no SSLv3 drop,
+	// no min_tls_version check, no weak-cipher check.
+	TLSEnforcerDisabled       bool
+	MinTLSVersion             string
+	MinTLSVersionMode         string
+	MinTLSVersionAcknowledged bool
+	VersionMatchMode          string
+	BlockUnparsedTLS          bool
+
 	// SNI analysis (Group 2)
 	MissingSNIEnabled    bool
 	MissingSNIScore      int
@@ -767,9 +778,13 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 	// JA4PROXY-2026-0115: TLS version and cipher enforcement hard blocks.
 	// Evaluated synchronously before workChan enqueue so that legacy TLS versions
 	// (TLS 1.0/1.1) and prohibited weak ciphers cannot fail open to "allow" under queue saturation.
+	// Phase 875a: single-pass CheckWithInfo (SSLv3, block_unparsed_tls,
+	// min_tls_version, weak ciphers) — non-hard-block signals are stashed on
+	// the connection so the async worker never re-evaluates or double-counts
+	// shadow metrics (mirrors blocklistSignals, JA4PROXY-2026-0037 TOCTOU).
 	if snap != nil && snap.tlsEnforcer != nil {
-		tlsVer := uint16(conn.TLSVersion) // #nosec G115 -- TLS version is always in uint16 range
-		if tlsSigs, hardBlock := snap.tlsEnforcer.Check(tlsVer, uint16s(conn.CipherList)); hardBlock {
+		tlsSigs, hardBlock := snap.tlsEnforcer.CheckWithInfo(conn)
+		if hardBlock {
 			result := &PipelineResult{
 				Action:       "block",
 				Bypassed:     false,
@@ -780,6 +795,8 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 			p.cacheResult(conn, result)
 			return result
 		}
+		conn.tlsSignals = tlsSigs
+		conn.tlsEvaluated = true
 	}
 
 	if p.Sync {
@@ -899,14 +916,22 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 	// Blocklist scored signals (from the single Check() above).
 	signals = append(signals, blSigs...)
 
-	// TLS enforcement (hard block check first). Hoist the conversion to its own
-	// line so the #nosec attaches to it — a trailing #nosec after `{` binds to
-	// the block, not the finding, and is silently ignored.
+	// TLS enforcement (phase-875a). Process() ran TLSEnforcer.CheckWithInfo
+	// once and stashed non-hard-block results on conn.tlsSignals (a hard block
+	// short-circuits in Process(), so reaching here means it was not one). When
+	// tlsEvaluated we consume the stash instead of re-evaluating — a second call
+	// would reintroduce the JA4PROXY-2026-0037 TOCTOU and double-count shadow
+	// metrics. When tlsEvaluated is false (direct callers of processInternal,
+	// e.g. tests) we fall back to evaluating once here.
 	tlsVer := uint16(conn.TLSVersion) // #nosec G115 -- TLS version is always in uint16 range
-	if tlsSigs, hardBlock := tlsEnforcer.Check(tlsVer, uint16s(conn.CipherList)); hardBlock {
-		return &PipelineResult{Action: "block", Score: 100, BypassReason: "tls_enforcement"}
-	} else {
-		signals = append(signals, tlsSigs...)
+	if tlsEnforcer != nil {
+		if conn.tlsEvaluated {
+			signals = append(signals, conn.tlsSignals...)
+		} else if tlsSigs, hardBlock := tlsEnforcer.CheckWithInfo(conn); hardBlock {
+			return &PipelineResult{Action: "block", Score: 100, BypassReason: "tls_enforcement"}
+		} else {
+			signals = append(signals, tlsSigs...)
+		}
 	}
 
 	// Phase 203b — JA4 prefix vs negotiated TLS version mismatch.
@@ -1258,6 +1283,13 @@ func buildTLSEnforcerConfig(cfg *PipelineConfig) *TLSEnforcerConfig {
 		BlockTLS11:              cfg.BlockTLS11,
 		FlagTLS12:               cfg.FlagTLS12,
 		BlockWeakCiphers:        cfg.BlockWeakCiphers,
+		// Phase 875a: new TLS version policy keys.
+		Disabled:          cfg.TLSEnforcerDisabled,
+		MinTLSVersion:     cfg.MinTLSVersion,
+		MinTLSVersionMode: cfg.MinTLSVersionMode,
+		MinTLSVersionAck:  cfg.MinTLSVersionAcknowledged,
+		VersionMatchMode:  cfg.VersionMatchMode,
+		BlockUnparsedTLS:  cfg.BlockUnparsedTLS,
 	}
 }
 
