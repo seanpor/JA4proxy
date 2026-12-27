@@ -1,5 +1,5 @@
 schema_version: 1
-last_allocated_id: 133
+last_allocated_id: 142
 findings:
 - id: JA4PROXY-2026-0001
   title: PROXY Protocol v2 Spoofing from Untrusted Source
@@ -4276,7 +4276,8 @@ findings:
   title: Unbounded context.Background in AbuseIPDB GetSignal blocks request evaluation loop under Redis
     stall
   severity: MEDIUM
-  severity_rationale: "Unbounded wait on external state store during request evaluation degrades proxy pipeline throughput."
+  severity_rationale: Unbounded wait on external state store during request evaluation degrades proxy
+    pipeline throughput.
   source_refs:
   - report: PHASE_868
     id: 868-WP4-01
@@ -4303,3 +4304,320 @@ findings:
   notes: In internal/security/abuseipdb.go:164, GetSignal queries Redis with context.Background() on the
     active request evaluation path, allowing a stalled Redis connection to hang the pipeline goroutine
     indefinitely instead of timing out.
+- id: JA4PROXY-2026-0134
+  title: RFC 8446 effective-version bug mis-scores and bypasses TLS enforcement
+  severity: HIGH
+  severity_rationale: 'HIGH per clause H-3 (mis-scoring at scale): every legitimate TLS 1.3 ClientHello
+    carries legacy_version 0x0303 per RFC 8446 section 4.1.2, so PopulateTLSFingerprints assigning connCtx.TLSVersion
+    = hello.LegacyVersion makes flag_tls_12 add +10 and CheckJA4TLSMismatch emit a spurious +35 ja4_tls_mismatch
+    on every non-bypassed TLS 1.3 connection, while a legacy_version 0x0303 spoof with supported_versions
+    [0x0301] bypasses block_tls_10 entirely. Same mis-bucketing family as the closed JA4PROXY-2026-0011
+    fragmentation worked example (H-3, CVSS ~ 7.5). CVSS v3.1 7.5 AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N.'
+  source_refs:
+  - report: PHASE_875
+    id: 875-01
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-01-25'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/server_test.go::TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy
+  closed_commit: ''
+  cvss_v3_1:
+    score: 7.5
+    vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
+  notes: 'Defect 1 of PHASE_875 Background. Fix in 875a: EffectiveTLSVersion (RFC 8446 semantics, LegacyVersion
+    cap 0x0303, HasTLS13Cipher spoof cap) + canonical rank table in internal/tls. Landed in 875a:
+    EffectiveTLSVersion + canonical rank table; helper suite internal/tls/version_test.go; wiring regression
+    internal/server/server_test.go::TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy (fails on revert
+    to raw legacy assignment) plus deep-copy pin TestPopulateTLSFingerprints_DeepCopiesSlices.'
+  github_issue: 806
+- id: JA4PROXY-2026-0135
+  title: ClientHello reassembly prepends stripped PROXY header and drops short record reads
+  severity: HIGH
+  severity_rationale: 'HIGH per clause H-3: with proxy_protocol enabled, server.go strips the PROXY v1/v2
+    header by advancing the slice (data = data[hdrLen:]) leaving the stripped bytes in buf[0:hdrLen];
+    ReassembleClientHello then reads into buf[offset:end] and reassigns data = buf[:offset+m], prepending
+    the stripped PROXY header back onto the ClientHello slice, so fragmented handshakes behind proxy_protocol
+    deliver a corrupted ClientHello (misparse, mis-bucketing, wrong JA4) - same family as closed JA4PROXY-2026-0011.
+    forward.go also returns early on <5-byte 0x16 reads without waiting for the 5-byte TLS record header.
+    CVSS v3.1 7.5 AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N.'
+  source_refs:
+  - report: PHASE_875
+    id: 875-02
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-01-25'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/tls_reassembly_test.go::TestReassembleClientHello_ProxyStripNoPrepend
+  closed_commit: ''
+  cvss_v3_1:
+    score: 7.5
+    vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
+  notes: 'Defect 2 of PHASE_875 Background. Fix in 875a: PROXY-strip buffer compaction (copy back to buf[0])
+    + <5-byte read handling in internal/server/{server.go,forward.go}. Landed in 875a: strip-site compaction
+    plus entry pointer-equality compaction in ReassembleClientHello; regression suite
+    internal/server/tls_reassembly_test.go.'
+  github_issue: 807
+- id: JA4PROXY-2026-0136
+  title: Unparseable ClientHello fails open silently; extension anomaly blind spots in parser
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM per clause M-3 (hardening gap with compensating controls): parseErr from
+    ParseClientHello is silently ignored (TLSVersion=0, JA4 empty) so TLSEnforcer.Check(0, nil) fails
+    open - fail-open on parse failure is the intended product posture, made configurable in 875a via block_unparsed_tls.
+    parseSNI ignores nameType != 0 and extra server_name_list entries; parseExtensions does not track
+    duplicate 0x0000/0x0010/0x002b extensions; parseSupportedVersions does not flag empty/truncated/trailing-byte
+    0x002b bodies; ComputeJA4 compares raw uint16 (0x7f1c > 0x0304) instead of canonical precedence. Worst
+    case is edge-case mis-scoring, not an outage; escalates to H-3 only if mis-scoring is shown at scale
+    (IPv6 off-by-one precedent wording).'
+  source_refs:
+  - report: PHASE_875
+    id: 875-03
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-02-24'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/security/tls_version_bypass_test.go::TestCheckWithInfo_BlockUnparsedTLS
+  closed_commit: ''
+  notes: 'Defect 3 of PHASE_875 Background. Fix in 875a: zero-alloc stack anomaly flags on ClientHelloInfo
+    (preserving err == nil compatibility and the <= 8 alloc budget) + canonical rank table + block_unparsed_tls.
+    Landed in 875a: anomaly flags wired through parser + PopulateTLSFingerprints + CheckWithInfo; canonical
+    rank table in ComputeJA4; block_unparsed_tls config key. Regression suites:
+    internal/security/tls_version_bypass_test.go + internal/tls/version_test.go.'
+  github_issue: 808
+- id: JA4PROXY-2026-0137
+  title: GeoIP skipped on parse failure; ClientAddr unpopulated; health hardcoded; async workers unwired
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM per clause M-3 (silent degradation, fail-open; JA4PROXY-2026-0089 precedent):
+    s.GeoIP.Country(connCtx.ParsedIP) only executes inside if parseErr == nil, so non-TLS and unparsed
+    ClientHellos carry empty Country; ConnectionContext.ClientAddr (netip.Addr) is never populated in
+    server.go; health.go:157 hardcodes geoIPStatus ok even when geoIPPresent is false; and Pipeline.StartBackgroundWorkers
+    plus OnScored have zero call sites in cmd/ja4pd and internal/server, so async workChan scoring and
+    EventPhaseFinal SIEM telemetry never run in ja4pd - production never sets p.Sync (only tests do),
+    so every connection takes the async path, returns the Deferred stub, and saturates the 20000-entry
+    queue. Remediation spans 875a (GeoIP placement, health status, ClientAddr.Unmap) and 875c (worker
+    wiring + OnScored).'
+  source_refs:
+  - report: PHASE_875
+    id: 875-04
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875a
+  - 875c
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-02-24'
+  status: IN_PROGRESS
+  supersedes: []
+  depends_on: []
+  regression_test: ''
+  closed_commit: ''
+  notes: 'Defect 4 of PHASE_875 Background. Cluster spanning internal/server/{server.go,health.go} (875a)
+    and internal/security/pipeline.go wiring in internal/server (875c). 875a portion landed - GeoIP hoisted
+    outside the parse-error branch under geoIPMu.RLock, ClientAddr normalized via Unmap, health.go presence
+    check guarded. 875c portion pending - StartBackgroundWorkers + OnScored wiring.'
+  github_issue: 809
+- id: JA4PROXY-2026-0138
+  title: DecisionCache Dial data race and stale-snapshot unguarded cache writes
+  severity: HIGH
+  severity_rationale: 'HIGH per clause H-3 with rubric-over-CVSS elevation (asymmetry): Pipeline.Process
+    mutates res.Dial in place on the shared *PipelineResult pointer returned by DecisionCache.Get, so
+    concurrent connections race on the same word and the cached result Dial is overwritten - a stale or
+    torn Dial drives the wrong action downstream. runAsyncScoringLoop reloads p.snapshot.Load() at process
+    time instead of the enqueue-time snapshot and calls p.cache.Set directly without conn.JA4 != empty
+    or epoch guards, so results computed under a pre-reload snapshot pollute the post-reload cache (and
+    every unparsed connection collides on the {ip}: key). CVSS v3.1 rates this MEDIUM (4.0 AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:L);
+    elevated to HIGH per data-race precedent JA4PROXY-2026-0068 and the false-positive asymmetry - a torn
+    Dial can block a legitimate browser.'
+  source_refs:
+  - report: PHASE_875
+    id: 875-05
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875c
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-01-25'
+  status: OPEN
+  supersedes: []
+  depends_on: []
+  regression_test: ''
+  closed_commit: ''
+  cvss_v3_1:
+    score: 4.0
+    vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:L
+  notes: 'Defect 5 of PHASE_875 Background. Fix in 875c: workItem{conn, snap} enqueue-time snapshot, epoch-fenced
+    DecisionCache (SetIfEpoch) + immutable copy-on-read Dial.'
+  github_issue: 810
+- id: JA4PROXY-2026-0139
+  title: ConnectionContext telemetry fields mutated across workChan without synchronisation
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM per clause M-3 (hardening gap with compensating controls): HandleConn reads
+    connCtx.JA4X/ASN/ASNOrg during logging and event emission after Process enqueues the same *ConnectionContext
+    on workChan, while the async worker mutates those fields in processInternalWithSnapshot - a data race
+    on telemetry fields only (JA4X, ASN, ASNOrg), not on decision fields, so the worst case is torn or
+    stale SIEM output rather than a wrong action. Race fix lands in 875c per the phase plan (PipelineResult
+    JA4X/ASN/ASNOrg race fix alongside worker wiring).'
+  source_refs:
+  - report: PHASE_875
+    id: 875-06
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875c
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-02-24'
+  status: OPEN
+  supersedes: []
+  depends_on: []
+  regression_test: ''
+  closed_commit: ''
+  notes: 'Defect 6 of PHASE_875 Background. Fix in 875c: copy-on-enqueue or worker-local telemetry writes
+    in internal/security/pipeline.go.'
+  github_issue: 811
+- id: JA4PROXY-2026-0140
+  title: proxy.yml indents tcp_analyzer, mtls and asn_classifier under tls_enforcer
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM per clause M-3 (hardening gap with compensating controls): in config/proxy.yml
+    (lines ~504-555) tcp_analyzer:, mtls: and asn_classifier: are accidentally indented two spaces under
+    tls_enforcer:, so they are silently ignored today - zero-value defaults apply, which happen to be
+    safe - and become a startup error once 875a enables strict unknown-key checking on TLSEnforcerConfigYAML.
+    Compensating control: the sections currently fall back to DefaultConfig-equivalent zero values that
+    match safe behaviour. Fix in 875a: unindent to column 0 and verify DefaultConfig parity and all config
+    tests.'
+  source_refs:
+  - report: PHASE_875
+    id: 875-07
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-02-24'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_ShippedProxyYMLSectionParity
+  closed_commit: ''
+  notes: 'Config defect from PHASE_875 Background (second bullet). Must land before strict tls_enforcer
+    key checking so proxy.yml startup does not break. Landed in 875a - tcp_analyzer/mtls/asn_classifier
+    unindented to column 0; regression test pins top-level binding and shipped TLS posture.'
+  github_issue: 812
+- id: JA4PROXY-2026-0141
+  title: TLSEnforcerConfigYAML silently drops enabled, block_ssl3, score and weak_ciphers keys
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM per clause M-3 (silent config drop with safe defaults): TLSEnforcerConfigYAML
+    (internal/config/loader.go:738-743) binds only block_tls_10, block_tls_11, flag_tls_12 and block_weak_ciphers,
+    while config/proxy.yml also sets enabled, block_ssl3, score, weak_cipher_score and weak_ciphers -
+    all silently dropped, and buildTLSEnforcerConfig (internal/security/pipeline.go:1254) maps only the
+    four bound fields, so an operator editing tls_enforcer in proxy.yml sees no effect and no error. Defaults
+    are safe (fail-open), hence M-3. Fix in 875a: strict UnmarshalYAML(*yaml.Node) key checking plus binding
+    the new min_tls_version / version_match_mode / block_unparsed_tls keys.'
+  source_refs:
+  - report: PHASE_875
+    id: 875-08
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-02-24'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_TLSEnforcer_AllKeysBind
+  closed_commit: ''
+  notes: 'Config defect from PHASE_875 Background (first bullet). Fix in 875a alongside the strict parser
+    and new keys. Landed in 875a - all 14 keys bound, strict UnmarshalYAML(*yaml.Node) rejects unknown and
+    duplicate keys, fail-open normalization for every default. Regression suite
+    internal/config/tls_enforcer_config_test.go.'
+  github_issue: 813
+- id: JA4PROXY-2026-0142
+  title: TLSEnforcer.Check early-returns on TLS 1.0/1.1 before weak-cipher evaluation
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM per clause M-3 (hardening gap with compensating controls): the TLS 1.0 and
+    TLS 1.1 branches of TLSEnforcer.Check return before any cipher-suite check, so block_weak_ciphers
+    is silently unenforced for exactly the oldest clients (SSLv3 0x0300 is hard-blocked unconditionally,
+    and TLS 1.0 blocking is gated on TLSVersionBypassEnabled and BlockTLS10). Compensating control: TLS
+    1.0/1.1 connections are already flagged or hard-blocked by block_tls_10/block_tls_11, so the cipher
+    gap only matters when version bypasses are enabled. Fix in 875a: single-pass CheckWithInfo evaluation
+    without the early return.'
+  source_refs:
+  - report: PHASE_875
+    id: 875-09
+    discovered: '2026-12-26'
+  remediation_phases:
+  - 875a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2026-12-26'
+  found_against:
+    git_sha: 2b6306c8ff8c9b9164ece8727540bd26ba095482
+    config_sha256: 8ce10f3b2cfe28c4
+    note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
+  due: '2027-02-24'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/security/tls_version_bypass_test.go::TestCheckWithInfo_WeakCipherEvaluatedAfterTLS10Signal
+  closed_commit: ''
+  notes: Discovered during Phase 875 investigation; not covered by any numbered defect in PHASE_875 Background,
+    but mandated by PHASE_875 line 52 (all applicable bugs must be logged). Landed in 875a - single-pass
+    CheckWithInfo evaluates SSLv3, block_unparsed_tls, min_tls_version and block_weak_ciphers without early
+    returns; legacy Check kept intact for legacy tests. Regression tests pin weak-cipher evaluation after
+    TLS 1.0/1.1 signals.
+  github_issue: 814

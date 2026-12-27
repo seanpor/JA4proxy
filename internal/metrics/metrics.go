@@ -473,6 +473,19 @@ var (
 		},
 		[]string{"action", "exception"},
 	)
+
+	// Phase 875a: TLS version policy events. Labels: version = the effective
+	// TLS version string observed ("1.0".."1.3", "ssl3", "unknown" when
+	// unparsable); mode = "enforce" | "shadow"; action = "block" | "signal" |
+	// "pass". Shadow events are observable here even when the policy never
+	// blocks traffic (e.g. demoted-to-shadow at dial=0).
+	TLSVersPolicyEventsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_tls_version_policy_events_total",
+			Help: "TLS version policy evaluation events. Labels: version, mode, action.",
+		},
+		[]string{"version", "mode", "action"},
+	)
 )
 
 // Collectors returns all proxy prometheus collectors.
@@ -528,6 +541,8 @@ func Collectors() []prometheus.Collector {
 		OffenseEscalationsTotal,
 		// phase-249: datacenter policy
 		DatacenterPolicyActionsTotal,
+		// phase-875a: TLS version policy events
+		TLSVersPolicyEventsTotal,
 	}
 }
 

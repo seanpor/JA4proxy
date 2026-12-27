@@ -46,6 +46,48 @@ type ConnectionContext struct {
 	SNI                string
 	TLSVersion         int
 	Country            string
+	// Phase 875 — TLS ClientHello fingerprint detail. All populated by
+	// PopulateTLSFingerprints from the parsed ClientHello; every string and
+	// slice here is a deep copy (owned memory), never an alias of the pooled
+	// read buffer or of hello.Raw, because connCtx escapes to the async
+	// scorer after BufferPool.Put (JA4PROXY-2026-0092).
+	//
+	// ClientHelloParsed is true iff ParseClientHello succeeded; false means
+	// TLSVersion is 0, JA4 is "" and the policy engine's tls_parsed predicate
+	// can distinguish "unparsed TLS" from "parsed and old".
+	ClientHelloParsed bool
+	// LegacyTLSVersion is the raw ClientHello legacy_version (uncapped);
+	// TLSVersion is the EffectiveTLSVersion (0x002b-aware, forged-0x0304
+	// capped, 0 when unparsed).
+	LegacyTLSVersion uint16
+	// CipherSuites is the owned copy of the offered cipher suites (GREASE
+	// included, as sent).
+	CipherSuites []uint16
+	// SupportedVersions is the owned copy of the 0x002b list; empty when the
+	// extension is absent. FilteredSupportedVersions is the same list with
+	// GREASE values removed.
+	SupportedVersions         []uint16
+	FilteredSupportedVersions []uint16
+	// SupportedVersionsAnomaly is true when extension 0x002b was present but
+	// untrustworthy: malformed (len < 1, listLen < 2, odd listLen, or
+	// 1+listLen != len(data)) or duplicated. EffectiveTLSVersion returns 0 in
+	// this case, so TLSVersion is 0 and the enforcer treats the connection as
+	// unparsed TLS; strict_all version matching checks this flag explicitly
+	// (phase-875a, PHASE_875.md :104-105).
+	SupportedVersionsAnomaly bool
+	// SNIPresent is true iff extension 0 (SNI) appeared in the ClientHello.
+	SNIPresent bool
+	// SNIValid is true iff the SNI is safe for policy matching: no TLS
+	// framing anomaly (SNIMalformed), no duplicate extension, no control
+	// byte, no non-ASCII byte, and no empty label (".."). IP literals and
+	// underscores stay valid — only TLS-level violations fail it.
+	SNIValid bool
+	// ALPNProtocols is the owned copy of every offered protocol name; ALPN
+	// is the sanitized first entry for display/back-compat.
+	ALPNProtocols []string
+	// ALPNValid is true iff no ALPN framing anomaly and no duplicate
+	// extension (RFC 7301 forbids more than one ALPN extension).
+	ALPNValid bool
 	// ASN / ASNOrg (phase-827): provenance of the client network. The ASN
 	// classifier already resolved both on every connection and discarded them,
 	// so the analytics node could not distinguish a consumer ISP /24 from a
@@ -72,6 +114,24 @@ type ConnectionContext struct {
 	// the write in Process() happens-before the read in processInternal via
 	// either a direct call or the workChan send/receive.
 	blocklistSignals []RiskSignal
+
+	// tlsSignals (phase-875) is the single-eval stash for TLSEnforcer
+	// CheckWithInfo: the synchronous path evaluates the TLS enforcer once
+	// and stashes its non-hard-block signals here before the connection is
+	// queued. processInternalWithSnapshot consumes them instead of calling
+	// the enforcer a second time (mirrors blocklistSignals, JA4PROXY-2026-0037
+	// TOCTOU guard). Safe to mutate: the write happens-before the read via
+	// the workChan send/receive (or a direct call in Sync mode).
+	tlsSignals []RiskSignal
+
+	// tlsEvaluated (phase-875) records that TLSEnforcer.CheckWithInfo has
+	// already run on this connection and its non-hard-block results are in
+	// tlsSignals. processInternalWithSnapshot consumes the stash when true and
+	// re-evaluates only when false (direct callers of processInternal and any
+	// path that never ran the synchronous check). Mirrors the phase-520
+	// blocklistChecked pattern. Safe to mutate: same happens-before ordering
+	// as tlsSignals.
+	tlsEvaluated bool
 }
 
 // PipelineResult is the outcome of processing one connection.

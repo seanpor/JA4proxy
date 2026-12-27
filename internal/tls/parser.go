@@ -216,11 +216,22 @@ func parseExtensions(info *ClientHelloInfo, data []byte) error {
 
 		switch extType {
 		case 0x0000: // SNI
+			if info.SNIPresent {
+				info.DuplicateSNI = true
+			}
 			info.SNIPresent = true
 			parseSNI(info, extBody)
 		case 0x0010: // ALPN
+			if info.ALPNPresent {
+				info.DuplicateALPN = true
+			}
+			info.ALPNPresent = true
 			parseALPN(info, extBody)
 		case 0x002b: // SupportedVersions
+			if info.SupportedVersionsPresent {
+				info.DuplicateSupportedVersions = true
+			}
+			info.SupportedVersionsPresent = true
 			parseSupportedVersions(info, extBody)
 		case 0x000a: // SupportedGroups
 			parseSupportedGroups(info, extBody)
@@ -236,26 +247,58 @@ func parseExtensions(info *ClientHelloInfo, data []byte) error {
 //
 //	server_name_list_length (uint16) + entries:
 //	  name_type (uint8, 0=host_name) + name_length (uint16) + name_bytes
+//
+// The first entry's name is used (TLS SNI carries one name in practice);
+// every entry is walked so structural anomalies can be flagged on info:
+// SNIMalformed is set when nameType != 0, more than one entry is present,
+// an entry is out of list bounds, or the name contains a NUL / control byte
+// (< 0x20 or == 0x7f). The SNI string is still populated in all fail-open
+// cases so downstream SNIAnalyzer scoring is unaffected.
 func parseSNI(info *ClientHelloInfo, data []byte) {
 	if len(data) < 5 {
-		return
+		return // too short for a full entry; leave SNI empty (fail-open)
 	}
 	listLen := int(binary.BigEndian.Uint16(data[0:2]))
 	if listLen < 3 || 2+listLen > len(data) {
+		info.SNIMalformed = true
 		return
 	}
-	// Only the first server name entry is used (TLS SNI carries one name in practice).
+
 	p := 2
-	if p+3 > len(data) {
-		return
+	end := 2 + listLen
+	entries := 0
+	for p < end {
+		if p+3 > end {
+			info.SNIMalformed = true
+			break
+		}
+		nameType := data[p]
+		nameLen := int(binary.BigEndian.Uint16(data[p+1 : p+3]))
+		p += 3
+		if p+nameLen > end {
+			info.SNIMalformed = true
+			break
+		}
+		entries++
+		if nameType != 0 {
+			info.SNIMalformed = true
+		}
+		if entries == 1 {
+			name := data[p : p+nameLen]
+			info.SNI = unsafeString(name)
+			for i := 0; i < len(name); i++ {
+				c := name[i]
+				if c < 0x20 || c == 0x7f {
+					info.SNIMalformed = true
+					break
+				}
+			}
+		}
+		p += nameLen
 	}
-	// nameType := data[p] // 0 = host_name
-	nameLen := int(binary.BigEndian.Uint16(data[p+1 : p+3]))
-	p += 3
-	if p+nameLen > len(data) {
-		return
+	if entries > 1 {
+		info.SNIMalformed = true
 	}
-	info.SNI = unsafeString(data[p : p+nameLen])
 }
 
 // parseALPN extracts protocol names from the ALPN extension body.
@@ -263,38 +306,67 @@ func parseSNI(info *ClientHelloInfo, data []byte) {
 //
 //	protocol_name_list_length (uint16) + entries:
 //	  name_length (uint8) + name_bytes
+//
+// Structural anomalies are flagged on info: ALPNMalformed is set when an
+// entry has nameLen == 0, is out of list bounds, or contains a NUL / control
+// byte (< 0x20 or == 0x7f). Protocols are still populated in all fail-open
+// cases.
 func parseALPN(info *ClientHelloInfo, data []byte) {
 	if len(data) < 2 {
 		return
 	}
 	listLen := int(binary.BigEndian.Uint16(data[0:2]))
 	if 2+listLen > len(data) {
+		info.ALPNMalformed = true
 		return
 	}
 	p := 2
 	end := 2 + listLen
 	for p < end {
 		if p+1 > end {
+			info.ALPNMalformed = true
 			return
 		}
 		nameLen := int(data[p]) //nolint:gosec // bounds checked: p < end <= len(data)
 		p++
+		if nameLen == 0 {
+			info.ALPNMalformed = true
+		}
 		if p+nameLen > end {
+			info.ALPNMalformed = true
 			return
 		}
-		info.ALPNProtocols = append(info.ALPNProtocols, unsafeString(data[p:p+nameLen]))
+		name := data[p : p+nameLen]
+		for i := 0; i < len(name); i++ {
+			c := name[i]
+			if c < 0x20 || c == 0x7f {
+				info.ALPNMalformed = true
+				break
+			}
+		}
+		info.ALPNProtocols = append(info.ALPNProtocols, unsafeString(name))
 		p += nameLen
 	}
 }
 
-// parseSupportedVersions extracts TLS versions from the supported_versions extension.
-// Body format (ClientHello): list_length (uint8) + uint16 versions
+// parseSupportedVersions extracts TLS versions from the supported_versions
+// extension (RFC 8446 §4.2.1). Body format (ClientHello): list_length
+// (uint8) + uint16 versions, and the body must be exactly 1+list_length
+// bytes.
+//
+// SupportedVersionsMalformed is set when the body cannot be parsed:
+// len < 1, listLen < 2, listLen%2 != 0, or 1+listLen != len(data) (trailing
+// bytes are an anomaly — the extension body must exactly match the declared
+// list length). A malformed extension makes EffectiveTLSVersion return 0
+// instead of falling back to LegacyVersion.
 func parseSupportedVersions(info *ClientHelloInfo, data []byte) {
 	if len(data) < 1 {
+		info.SupportedVersionsMalformed = true
 		return
 	}
 	listLen := int(data[0])
-	if 1+listLen > len(data) || listLen%2 != 0 {
+	if listLen < 2 || listLen%2 != 0 || 1+listLen != len(data) {
+		info.SupportedVersionsMalformed = true
 		return
 	}
 	count := listLen / 2

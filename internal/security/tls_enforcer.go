@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/seanpor/ja4proxy/internal/metrics"
+	ja4tls "github.com/seanpor/ja4proxy/internal/tls"
 	"github.com/sirupsen/logrus"
 )
 
@@ -98,12 +99,35 @@ var weakCipherSet = map[uint16]bool{
 }
 
 // TLSEnforcerConfig configures TLS version and cipher enforcement.
+//
+// Phase 875a: adds the TLS version policy keys. `Disabled` mirrors
+// `tls_enforcer.enabled: false` and defaults to false (enabled) so direct
+// struct construction (e.g. the saturation regression test) keeps enforcing.
 type TLSEnforcerConfig struct {
 	TLSVersionBypassEnabled bool
 	BlockTLS10              bool
 	BlockTLS11              bool
 	FlagTLS12               bool
 	BlockWeakCiphers        bool
+
+	// Disabled skips the enforcer entirely (tls_enforcer.enabled: false).
+	// Default false = enabled.
+	Disabled bool
+
+	// MinTLSVersion is the configured minimum TLS version: "", "1.0", "1.1",
+	// "1.2", "1.3". Empty disables the min-version check.
+	MinTLSVersion string
+	// MinTLSVersionMode is "enforce" or "shadow" (default resolved at load).
+	MinTLSVersionMode string
+	// MinTLSVersionAck records that the operator acknowledged the dial=0
+	// lockout risk; the loader resolves the enforce/shadow demotion before
+	// this is consumed.
+	MinTLSVersionAck bool
+	// VersionMatchMode is "highest" or "strict_all".
+	VersionMatchMode string
+	// BlockUnparsedTLS hard-blocks connections whose ClientHello could not be
+	// parsed (or had a malformed/duplicate 0x002b extension).
+	BlockUnparsedTLS bool
 }
 
 // TLSEnforcer checks TLS version and cipher list against policy.
@@ -201,4 +225,243 @@ func (e *TLSEnforcer) Check(tlsVersion uint16, ciphers []uint16) (signals []Risk
 	}
 
 	return signals, false
+}
+
+// metricVersionString maps an effective TLS version to the label used by
+// ja4proxy_tls_version_policy_events_total (metrics.go: version ∈ {"1.0".."1.3",
+// "ssl3", "unknown"}). Unrecognised values — drafts, GREASE survivors, zero —
+// report "unknown" (phase-875a).
+func metricVersionString(v uint16) string {
+	switch v {
+	case 0x0300:
+		return "ssl3"
+	case 0x0301:
+		return "1.0"
+	case 0x0302:
+		return "1.1"
+	case 0x0303:
+		return "1.2"
+	case 0x0304:
+		return "1.3"
+	default:
+		return "unknown"
+	}
+}
+
+// parseTLSVersionName converts a configured min_tls_version string
+// ("1.0", "1.1", "1.2", "1.3") to its wire value. Empty string returns
+// (0, false) — the check is disabled. Unrecognised values (e.g. "1.4",
+// "tls1.3") also return (0, false); callers fail open and skip the check
+// (the loader normalises known keys, this covers hand-built configs).
+func parseTLSVersionName(s string) (uint16, bool) {
+	switch s {
+	case "1.0":
+		return 0x0301, true
+	case "1.1":
+		return 0x0302, true
+	case "1.2":
+		return 0x0303, true
+	case "1.3":
+		return 0x0304, true
+	default:
+		return 0, false
+	}
+}
+
+// versionMeetsMinimum reports whether the connection's effective TLS version
+// satisfies the configured minimum under the configured version_match_mode
+// (phase-875a, PHASE_875.md :104-105).
+//
+// highest (default): effective version rank >= target rank, no 0x002b
+// anomaly, and — for target 1.3 — at least one 0x13xx cipher suite offered.
+// The cipher check is defence in depth: EffectiveTLSVersion already caps a
+// forged 0x0304 to the highest version <= 0x0303 when no 0x13xx cipher is
+// present (RFC 8446 §4.1.2), so a connection reaching this point with an
+// effective 0x0304 normally already satisfies it.
+//
+// strict_all: additionally requires ClientHelloParsed, a present 0x002b with
+// at least one non-GREASE entry, every non-GREASE entry recognized and >=
+// target, and HasTLS13Cipher. Exception (PHASE_875.md :105): with target
+// <= 1.2, a standard RFC 5246 client without 0x002b falls back to
+// [min(LegacyVersion, 0x0303)] — exactly what EffectiveTLSVersion already
+// computed — evaluated against the target directly.
+//
+// Unrecognised versions never satisfy >= (VersionRank == 0), so a forged or
+// exotic value cannot masquerade as a newer protocol. Zero allocs.
+func (e *TLSEnforcer) versionMeetsMinimum(tlsVer uint16, target uint16, conn *ConnectionContext) bool {
+	if conn.SupportedVersionsAnomaly {
+		// Malformed or duplicate 0x002b: untrustworthy, fails every mode.
+		return false
+	}
+	targetRank := ja4tls.VersionRank(target)
+
+	if e.cfg.VersionMatchMode == "strict_all" {
+		hasSuppVer := len(conn.SupportedVersions) > 0
+		if targetRank <= 4 && !hasSuppVer {
+			// RFC 5246 fallback: no 0x002b, target <= 1.2. EffectiveTLSVersion
+			// capped LegacyVersion at 0x0303; evaluate that directly.
+			return ja4tls.VersionRank(tlsVer) >= targetRank
+		}
+		if !conn.ClientHelloParsed || !hasSuppVer {
+			return false
+		}
+		// FilteredSupportedVersions is the owned, GREASE-stripped copy.
+		entries := conn.FilteredSupportedVersions
+		if len(entries) == 0 {
+			return false
+		}
+		for _, v := range entries {
+			r := ja4tls.VersionRank(v)
+			if r == 0 || r < targetRank {
+				return false
+			}
+		}
+		if !ja4tls.HasTLS13Cipher(conn.CipherSuites) {
+			return false
+		}
+		return ja4tls.VersionRank(tlsVer) >= targetRank
+	}
+
+	// highest: rank comparison plus the 1.3 cipher-binding check.
+	if ja4tls.VersionRank(tlsVer) < targetRank {
+		return false
+	}
+	if target == 0x0304 && !ja4tls.HasTLS13Cipher(conn.CipherSuites) {
+		return false
+	}
+	return true
+}
+
+// CheckWithInfo evaluates the full TLS version and cipher policy against the
+// connection context in a single pass (phase-875a, PHASE_875.md :143):
+//
+//  1. tls_enforcer.enabled: false skips the enforcer entirely.
+//  2. Unparsed TLS — effective version 0, meaning parse failure, a
+//     malformed/duplicate 0x002b, or non-TLS: hard block iff
+//     block_unparsed_tls, else fail open (skip the rest; there is nothing
+//     parsed to evaluate).
+//  3. SSLv3 (0x0300): unconditional hard block, no config toggle.
+//  4. min_tls_version (highest / strict_all): enforce-mode failure hard
+//     blocks; shadow-mode failure records the metric only (observable per
+//     PHASE_875.md :142). Every evaluation emits
+//     ja4proxy_tls_version_policy_events_total{version,mode,action}.
+//  5. Legacy TLS 1.0/1.1/1.2 signals and weak-cipher enforcement, evaluated
+//     even when an earlier check already hard-blocked — the old Check's
+//     early returns skipped them for TLS 1.0/1.1 (JA4PROXY-2026-0138).
+//
+// hardBlock=true means block immediately without scoring; signals are nil.
+// Non-hard-block signals are returned for the caller to stash on
+// conn.tlsSignals so processInternalWithSnapshot never double-evaluates or
+// double-counts shadow metrics (JA4PROXY-2026-0037 TOCTOU guard).
+// Fail open: any unexpected state returns (nil, false).
+func (e *TLSEnforcer) CheckWithInfo(conn *ConnectionContext) (signals []RiskSignal, hardBlock bool) {
+	if e.cfg == nil || e.cfg.Disabled {
+		return nil, false
+	}
+	tlsVer := uint16(conn.TLSVersion) // #nosec G115 -- TLS version is always in uint16 range
+
+	// (2) Unparsed TLS. Effective version 0 covers parse failure, malformed
+	// or duplicate 0x002b (EffectiveTLSVersion returns 0), and non-TLS.
+	if tlsVer == 0 {
+		if e.cfg.BlockUnparsedTLS {
+			e.log.Debug("tls_enforcer: unparsed TLS — hard block (block_unparsed_tls)")
+			return nil, true
+		}
+		// Fail open: nothing was parsed, so no version policy can be applied.
+		return nil, false
+	}
+
+	var hard bool
+	var sigs []RiskSignal
+
+	// (3) SSLv3 — unconditional, no bypass toggle.
+	if tlsVer == 0x0300 {
+		e.log.Debug("tls_enforcer: SSLv3 detected — hard block")
+		hard = true
+	}
+
+	// (4) min_tls_version policy. No early return: shadow-mode failures and
+	// unparseable values fall through to the legacy checks below.
+	if e.cfg.MinTLSVersion != "" {
+		if target, ok := parseTLSVersionName(e.cfg.MinTLSVersion); ok {
+			if e.versionMeetsMinimum(tlsVer, target, conn) {
+				metrics.TLSVersPolicyEventsTotal.WithLabelValues(
+					metricVersionString(tlsVer), e.cfg.MinTLSVersionMode, "pass").Inc()
+			} else {
+				metrics.TLSVersPolicyEventsTotal.WithLabelValues(
+					metricVersionString(tlsVer), e.cfg.MinTLSVersionMode, "block").Inc()
+				if e.cfg.MinTLSVersionMode == "enforce" {
+					hard = true
+				}
+				// shadow: metric only — no block, no RiskSignal (avoids score drift).
+			}
+		}
+		// Unparseable min_tls_version: fail open, skip the check entirely.
+	}
+
+	// (5a) Legacy version signals — exact historical semantics, but no early
+	// return: the weak-cipher check below still runs.
+	switch tlsVer {
+	case 0x0301:
+		if e.cfg.TLSVersionBypassEnabled && e.cfg.BlockTLS10 {
+			e.log.Debug("tls_enforcer: TLS 1.0 detected — hard block")
+			hard = true
+		} else if !e.cfg.TLSVersionBypassEnabled {
+			sigs = append(sigs, RiskSignal{
+				Name:   "tls_version",
+				Score:  40,
+				Reason: "TLS 1.0 detected",
+				Weight: 1.0,
+			})
+		}
+	case 0x0302:
+		if e.cfg.TLSVersionBypassEnabled && e.cfg.BlockTLS11 {
+			e.log.Debug("tls_enforcer: TLS 1.1 detected — hard block")
+			hard = true
+		} else if !e.cfg.TLSVersionBypassEnabled {
+			sigs = append(sigs, RiskSignal{
+				Name:   "tls_version",
+				Score:  40,
+				Reason: "TLS 1.1 detected",
+				Weight: 1.0,
+			})
+		}
+	case 0x0303:
+		if e.cfg.FlagTLS12 {
+			sigs = append(sigs, RiskSignal{
+				Name:   "tls_12",
+				Score:  10,
+				Reason: "TLS 1.2 detected (flagged by policy)",
+				Weight: 1.0,
+			})
+		}
+	}
+
+	// (5b) Weak ciphers — evaluated even when TLS 1.0/1.1 or the min-version
+	// check already hard-blocked (the old Check skipped this; JA4PROXY-2026-0138).
+	hasWeak := false
+	for _, c := range conn.CipherSuites {
+		if weakCipherSet[c] {
+			hasWeak = true
+			break
+		}
+	}
+	if hasWeak {
+		if e.cfg.BlockWeakCiphers {
+			e.log.Debug("tls_enforcer: weak cipher detected — hard block")
+			hard = true
+		} else {
+			sigs = append(sigs, RiskSignal{
+				Name:   "weak_cipher",
+				Score:  20,
+				Reason: "weak cipher suite offered",
+				Weight: 1.0,
+			})
+		}
+	}
+
+	if hard {
+		return nil, true
+	}
+	return sigs, false
 }

@@ -153,8 +153,15 @@ func (s *Server) HandleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		tarpitStatus = "degraded"
 	}
 
+	s.geoIPMu.RLock()
 	geoIPPresent := s.GeoIP != nil
+	s.geoIPMu.RUnlock()
 	geoIPStatus := "ok"
+	if !geoIPPresent {
+		// JA4PROXY-2026-0137: report the real state instead of hardcoding
+		// "ok" for a missing GeoIP database.
+		geoIPStatus = "missing"
+	}
 
 	status := "ok"
 	if redisUnhealthy {

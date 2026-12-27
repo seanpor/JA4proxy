@@ -93,6 +93,57 @@ func Load(path string) (*Config, error) {
 		cfg.DatacenterPolicy.Action = "score"
 	}
 
+	// Phase 875a: tls_enforcer normalization. Fail-open: every invalid or
+	// missing value resolves to a safe default; this never fails the load.
+	te := &cfg.TLSEnforcer
+	if te.Enabled == nil {
+		enabled := true
+		te.Enabled = &enabled
+	}
+	switch te.MinTLSVersionMode {
+	case "":
+		// Omitted: enforce when a minimum is set, otherwise shadow.
+		if te.MinTLSVersion != "" {
+			te.MinTLSVersionMode = "enforce"
+		} else {
+			te.MinTLSVersionMode = "shadow"
+		}
+	case "enforce", "shadow":
+	default:
+		logrus.WithField("value", te.MinTLSVersionMode).
+			Warn("config: unknown tls_enforcer.min_tls_version_mode — defaulting to 'shadow' (fail-open)")
+		te.MinTLSVersionMode = "shadow"
+	}
+	switch te.VersionMatchMode {
+	case "":
+		te.VersionMatchMode = "highest"
+	case "highest", "strict_all":
+	default:
+		logrus.WithField("value", te.VersionMatchMode).
+			Warn("config: unknown tls_enforcer.version_match_mode — defaulting to 'highest' (fail-open)")
+		te.VersionMatchMode = "highest"
+	}
+	// Dial=0 lockout safety (spec §2): enforcing min_tls_version in
+	// {"1.2","1.3"} at dial==0 without acknowledgement would silently lock
+	// out all real traffic. Demote to shadow with a WARN instead — never a
+	// load failure, never a silent lockout.
+	if te.MinTLSVersionMode == "enforce" &&
+		(te.MinTLSVersion == "1.2" || te.MinTLSVersion == "1.3") &&
+		!te.MinTLSVersionAcknowledged &&
+		cfg.MonitorMode.Dial == 0 {
+		logrus.Warn("config: tls_enforcer.min_tls_version_mode demoted to 'shadow' — min_tls_version " +
+			"\"1.2\"/\"1.3\" in enforce mode requires min_tls_version_acknowledged: true while " +
+			"monitor_mode.dial == 0 (set acknowledged: true to enforce, or accept shadow observation)")
+		te.MinTLSVersionMode = "shadow"
+	}
+	// block_unparsed_tls nil default: true when a minimum is configured and
+	// enforcement is active, otherwise false. Resolved AFTER demotion so a
+	// demoted policy never blocks unparsed TLS.
+	if te.BlockUnparsedTLS == nil {
+		v := te.MinTLSVersion != "" && te.MinTLSVersionMode == "enforce"
+		te.BlockUnparsedTLS = &v
+	}
+
 	// Phase 843: Ensure SecurityPolicy.FailOpen default and environment overrides
 	if envFO := os.Getenv("JA4PROXY_SECURITY_POLICY_FAIL_OPEN"); envFO != "" {
 		fo := strings.ToLower(strings.TrimSpace(envFO)) == "true" || envFO == "1"
@@ -735,11 +786,76 @@ type TarpitConfig struct {
 }
 
 // TLSEnforcerConfigYAML holds TLS enforcement settings from proxy.yml.
+//
+// Phase 875a: strict typed parsing. `UnmarshalYAML` rejects unknown keys and
+// duplicate keys at load time — a near-miss root key like "tls_enforser" (or
+// a typo'd `min_tls_vesion`) now fails the load with a clear message instead
+// of being silently dropped by KnownFields(false). The allowlist matches the
+// documented keys in config/proxy.yml exactly.
 type TLSEnforcerConfigYAML struct {
-	BlockTLS10       bool `yaml:"block_tls_10"`
-	BlockTLS11       bool `yaml:"block_tls_11"`
-	FlagTLS12        bool `yaml:"flag_tls_12"`
-	BlockWeakCiphers bool `yaml:"block_weak_ciphers"`
+	Enabled                   *bool    `yaml:"enabled"`
+	BlockSSL3                 bool     `yaml:"block_ssl3"`
+	BlockTLS10                bool     `yaml:"block_tls_10"`
+	BlockTLS11                bool     `yaml:"block_tls_11"`
+	FlagTLS12                 bool     `yaml:"flag_tls_12"`
+	Score                     int      `yaml:"score"`
+	BlockWeakCiphers          bool     `yaml:"block_weak_ciphers"`
+	WeakCipherScore           int      `yaml:"weak_cipher_score"`
+	WeakCiphers               []string `yaml:"weak_ciphers"`
+	MinTLSVersion             string   `yaml:"min_tls_version"`
+	MinTLSVersionMode         string   `yaml:"min_tls_version_mode"`
+	MinTLSVersionAcknowledged bool     `yaml:"min_tls_version_acknowledged"`
+	VersionMatchMode          string   `yaml:"version_match_mode"`
+	BlockUnparsedTLS          *bool    `yaml:"block_unparsed_tls"`
+}
+
+// tlsEnforcerAllowedKeys is the Phase 875a allowlist of keys accepted under
+// tls_enforcer:. Anything else is rejected at load time.
+var tlsEnforcerAllowedKeys = map[string]bool{
+	"enabled":                      true,
+	"block_ssl3":                   true,
+	"block_tls_10":                 true,
+	"block_tls_11":                 true,
+	"flag_tls_12":                  true,
+	"score":                        true,
+	"block_weak_ciphers":           true,
+	"weak_cipher_score":            true,
+	"weak_ciphers":                 true,
+	"min_tls_version":              true,
+	"min_tls_version_mode":         true,
+	"min_tls_version_acknowledged": true,
+	"version_match_mode":           true,
+	"block_unparsed_tls":           true,
+}
+
+// UnmarshalYAML implements strict decoding for tls_enforcer: — unknown keys
+// and duplicate keys are rejected, and every value must decode into its
+// documented Go type.
+func (c *TLSEnforcerConfigYAML) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("tls_enforcer: expected a mapping, got kind %d", value.Kind)
+	}
+	seen := make(map[string]bool, len(value.Content)/2)
+	for i := 0; i < len(value.Content); i += 2 {
+		key := value.Content[i].Value
+		if !tlsEnforcerAllowedKeys[key] {
+			return fmt.Errorf("tls_enforcer: unknown key %q (allowed: enabled, block_ssl3, block_tls_10, block_tls_11, flag_tls_12, score, block_weak_ciphers, weak_cipher_score, weak_ciphers, min_tls_version, min_tls_version_mode, min_tls_version_acknowledged, version_match_mode, block_unparsed_tls)", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("tls_enforcer: duplicate key %q", key)
+		}
+		seen[key] = true
+	}
+	// Decode through a method-less alias so the standard struct decoder runs
+	// with the allowlist already validated above (Node.Decode defaults to
+	// KnownFields(true), which is safe here).
+	type plain TLSEnforcerConfigYAML
+	var v plain
+	if err := value.Decode(&v); err != nil {
+		return err
+	}
+	*c = TLSEnforcerConfigYAML(v)
+	return nil
 }
 
 // SNIAnalyzerConfigYAML holds SNI analysis settings from proxy.yml.
