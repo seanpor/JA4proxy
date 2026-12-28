@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/scan_baseline_monitor.py — the scheduled baseline monitor (Phase 847c).
+"""scripts/scan_baseline_monitor.py — the scheduled baseline monitor (Phase 847c): files issues for new unwaived findings, reopens re-appeared ones, auto-closes issues whose finding is resolved, and closes dead waivers (Phase 848).
 
 WHY THIS EXISTS
 ---------------
@@ -23,7 +23,10 @@ WHAT IT DOES
    went away, and surfaces whose artifact digest changed underneath us.
 3. One GitHub issue per unwaived HIGH/CRITICAL finding, deduplicated by title,
    so re-running cannot flood the tracker. A closed issue whose finding comes
-   back is *reopened*, never duplicated.
+   back is *reopened*, never duplicated — and an open issue whose finding has
+   gone away (fixed or waived) is closed automatically with evidence, so what
+   stays open is exactly what still needs a human. The same loop closes dead
+   waivers (Phase 848).
 4. A fix queue: which findings already have a published fix version (that is
    what the fix-forward bot in 847d burns down).
 5. With `--state-out FILE`, the machine-readable state
@@ -246,6 +249,69 @@ def plan_waiver_closures(dead: list[str], known: dict[str, dict]) -> list[dict]:
     return closures
 
 
+def cve_closure_body(surface: str, cve: str) -> str:
+    """The evidence comment left when a resolved finding closes its issue."""
+    return "\n".join(
+        [
+            f"`{cve}` is no longer reported on `{surface}` by the scheduled baseline",
+            "monitor — it is resolved: fixed by an image or dependency bump, or",
+            "covered by a waiver in `security/waivers.yaml`.",
+            "",
+            "Closing automatically. If the finding reappears on this surface, the",
+            "monitor reopens this issue on the next run.",
+        ]
+    )
+
+
+def plan_cve_issue_closures(current: dict[str, dict], known: dict[str, dict]) -> list[dict]:
+    """Open ``[cve-baseline]`` issues whose finding no longer appears in the scan (pure).
+
+    The finding-side mirror of :func:`plan_waiver_closures`: a loop that can
+    only open is a list that grows. A finding fixed or waived overnight no
+    longer appears in ``current``, so the issue that tracked it is stale —
+    closing it with an evidence comment keeps "what is open" equal to "what
+    still needs a human". If the finding ever comes back, :func:`plan_issues`
+    reopens the same issue; the one-issue-per-finding-forever rule holds from
+    both directions.
+
+    The match is the exact inverse of :func:`plan_issues` — the same
+    ``issue_title(surface, cve)`` dedup key, the same ``current`` shape — with
+    three guards:
+
+    * a CLOSED issue is left alone: the monitor never closes what a human has
+      already closed, and only reopens it via :func:`plan_issues` if the
+      finding returns;
+    * a surface absent from ``current`` is *not* evidence of resolution — it
+      means the surface was not scanned this run (e.g. removed from compose),
+      so its issues stay open for a human. A scan failure aborts the run
+      before this is reached, so every surface in ``current`` was scanned;
+    * a malformed title (no surface token) is skipped rather than guessed at.
+
+    The key is per (surface, cve), exactly as filing is: a CVE that moves to a
+    different surface closes the old surface's issue while the new surface's
+    issue is filed by :func:`plan_issues`.
+
+    Like :func:`plan_waiver_closures`, this needs ``known`` populated, which
+    only ``--apply`` does — a dry run reports filings, not closures.
+    """
+    closures: list[dict] = []
+    for title, meta in sorted(known.items()):
+        if not title.startswith(TITLE_PREFIX) or meta.get("state") != "OPEN":
+            continue
+        # issue_title is f"{TITLE_PREFIX} {cve} {surface}": neither the CVE id
+        # nor the surface contains a space, so the first token is the id and
+        # the remainder is the surface — the exact inverse of the filing key.
+        cve, _, surface = title[len(TITLE_PREFIX) :].strip().partition(" ")
+        if not cve or not surface:
+            continue
+        entry = current.get(surface)
+        if entry is None:
+            continue  # surface not scanned this run — no evidence either way
+        if cve not in entry.get("findings", {}):
+            closures.append({"number": meta["number"], "surface": surface, "cve": cve, "title": title})
+    return closures
+
+
 def fixable_queue(current: dict[str, dict]) -> list[dict]:
     """Unwaived findings with a published fix — the actionable backlog (847d)."""
     queue = [
@@ -326,6 +392,7 @@ def render_report(
     queue: list[dict],
     medium: dict | None = None,
     dead: list[str] | None = None,
+    cve_closures: list[dict] | None = None,
 ) -> str:
     """Markdown summary — what a human reads first."""
     total = sum(len(entry.get("findings", {})) for entry in current.values())
@@ -337,6 +404,8 @@ def render_report(
         f"- With a published fix (actionable): **{len(queue)}**",
         f"- New issues to file: **{len(planned)}**",
     ]
+    if cve_closures is not None:
+        lines.append(f"- Stale CVE issues to close (finding resolved): **{len(cve_closures)}**")
     if dead is not None:
         lines.append(f"- Dead pip waivers (waiving nothing): **{len(dead)}**")
     lines.append("")
@@ -639,7 +708,12 @@ def main(argv: list[str] | None = None) -> int:
     planned = plan_issues(current, existing)
     dead_planned = plan_dead_waiver_issues(dead, existing)
     closures = plan_waiver_closures(dead, existing)
-    report = render_report(current, drift_report, planned, queue, medium_report, dead)
+    # Phase 848 — finding-side mirror of the waiver-closure loop: an open issue
+    # whose finding no longer appears in the scan is stale (fixed by an image or
+    # dependency bump, or covered by a waiver). plan_issues reopens the same
+    # issue if the finding returns, so closure is safe from both directions.
+    cve_closures = plan_cve_issue_closures(current, existing)
+    report = render_report(current, drift_report, planned, queue, medium_report, dead, cve_closures)
 
     if args.json:
         print(json.dumps(
@@ -653,6 +727,7 @@ def main(argv: list[str] | None = None) -> int:
                 "planned_issues": [p["title"] for p in planned[: args.max_issues]],
                 "planned_dead_waiver_issues": [p["title"] for p in dead_planned],
                 "planned_waiver_closures": [c["number"] for c in closures],
+                "planned_cve_closures": [c["number"] for c in cve_closures],
             },
             indent=2,
             sort_keys=True,
@@ -667,6 +742,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"(dry run) {len(dead_planned)} dead-waiver issue(s) would be filed")
         if closures:
             print(f"(dry run) {len(closures)} dead-waiver issue(s) would be closed")
+        if cve_closures:
+            print(f"(dry run) {len(cve_closures)} stale CVE issue(s) would be closed")
         return 0
 
     filed = 0
@@ -712,6 +789,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\u2717 {exc}", file=sys.stderr)
             return 1
         print(f"\u2713 closed {ref} (dead waiver resolved)")
+
+    for closure in cve_closures:
+        try:
+            ref = close_issue(
+                closure["number"],
+                cve_closure_body(closure["surface"], closure["cve"]),
+            )
+        except RuntimeError as exc:
+            print(f"\u2717 {exc}", file=sys.stderr)
+            return 1
+        print(f"\u2713 closed {ref} (finding resolved)")
 
     print(f"\u2713 {filed} issue(s) filed")
     return 0

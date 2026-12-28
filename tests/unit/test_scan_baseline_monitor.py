@@ -3,13 +3,16 @@ tests/unit/test_scan_baseline_monitor.py
 
 Unit tests for the scheduled baseline monitor — Phase 847c.
 
-The monitor is the half of the split that is allowed to be noisy, so the two
+The monitor is the half of the split that is allowed to be noisy, so the three
 things that must not break are:
 
   * **deduplication** — a daily run must not re-file the same finding, or the
     tracker becomes the new reason to stop reading it;
   * **the drift diff** — "what appeared since the baseline" is the fact that
-    used to redden every unrelated PR, and it now has exactly one place to land.
+    used to redden every unrelated PR, and it now has exactly one place to land;
+  * **closure symmetry** (Phase 848) — an issue is closed exactly when its
+    finding leaves the scan, and only then: a loop that can only open is a list
+    that grows, so what stays open is exactly what still needs a human.
 
 Issue creation itself is an external side effect and is not exercised here;
 `--apply` is the only path that touches `gh`, and it is opt-in.
@@ -109,6 +112,79 @@ class TestDeduplication:
         assert monitor.plan_issues(current, {}) == monitor.plan_issues(current, {})
 
 
+class TestCveIssueClosures:
+    """The finding-side mirror of deduplication — Phase 848.
+
+    `plan_issues` opens; this closes. An open issue whose finding no longer
+    appears in the scan is stale — fixed by an image or dependency bump, or
+    covered by a waiver — and a loop that can only open is a list that grows.
+    Closure must be the exact inverse of filing: the same dedup key, the same
+    guards, and never closing what a human closed or a surface the run did
+    not scan.
+    """
+
+    def test_resolved_finding_closes_its_issue(self):
+        current = {"image:redis": _entry()}  # CVE-1 no longer reported.
+        title = monitor.issue_title("image:redis", "CVE-1")
+        closures = monitor.plan_cve_issue_closures(current, {title: {"number": 7, "state": "OPEN"}})
+        assert closures == [
+            {"number": 7, "surface": "image:redis", "cve": "CVE-1", "title": title}
+        ]
+
+    def test_still_present_finding_does_not_close(self):
+        current = {"image:redis": _entry("CVE-1")}
+        title = monitor.issue_title("image:redis", "CVE-1")
+        assert monitor.plan_cve_issue_closures(current, {title: {"number": 7, "state": "OPEN"}}) == []
+
+    def test_a_closed_issue_is_left_to_the_human(self):
+        """The monitor never closes what a human already closed; `plan_issues`
+        reopens it only if the finding returns."""
+        current = {"image:redis": _entry()}
+        title = monitor.issue_title("image:redis", "CVE-1")
+        assert monitor.plan_cve_issue_closures(current, {title: {"number": 7, "state": "CLOSED"}}) == []
+
+    def test_an_unscanned_surface_is_not_evidence_of_resolution(self):
+        """A surface absent from `current` was not scanned this run — closing on
+        its absence would retire issues for a surface that simply went away."""
+        current = {"image:haproxy": _entry()}
+        title = monitor.issue_title("image:redis", "CVE-1")
+        assert monitor.plan_cve_issue_closures(current, {title: {"number": 7, "state": "OPEN"}}) == []
+
+    def test_other_issue_families_are_ignored(self):
+        current = {"image:redis": _entry()}
+        known = {
+            f"{monitor.DEAD_WAIVER_PREFIX} CVE-9": {"number": 3, "state": "OPEN"},
+            monitor.issue_title("image:redis", "CVE-1"): {"number": 7, "state": "OPEN"},
+        }
+        closures = monitor.plan_cve_issue_closures(current, known)
+        assert [c["number"] for c in closures] == [7]
+
+    def test_a_malformed_title_is_skipped_not_guessed(self):
+        """No surface token in the title: skip rather than close on a guess."""
+        current = {"image:redis": _entry()}
+        known = {f"{monitor.TITLE_PREFIX} CVE-1": {"number": 7, "state": "OPEN"}}
+        assert monitor.plan_cve_issue_closures(current, known) == []
+
+    def test_a_cve_that_moves_surface_closes_only_the_old_issue(self):
+        """The key is per (surface, cve), exactly as filing is: the new surface's
+        issue is filed by `plan_issues`, the old surface's is closed here — no
+        duplicate, no leak."""
+        current = {"image:redis": _entry(), "image:haproxy": _entry("CVE-1")}
+        known = {
+            monitor.issue_title("image:redis", "CVE-1"): {"number": 7, "state": "OPEN"},
+            monitor.issue_title("image:haproxy", "CVE-1"): {"number": 8, "state": "OPEN"},
+        }
+        closures = monitor.plan_cve_issue_closures(current, known)
+        assert [(c["number"], c["surface"]) for c in closures] == [(7, "image:redis")]
+
+    def test_the_closure_body_is_the_evidence(self):
+        body = monitor.cve_closure_body("image:redis", "CVE-1")
+        assert "CVE-1" in body
+        assert "image:redis" in body
+        assert "waivers.yaml" in body
+        assert "reopens" in body
+
+
 class TestFixableQueue:
     def test_only_findings_with_a_fix(self):
         current = {"image:redis": {"findings": {
@@ -162,6 +238,29 @@ class TestReport:
         report = monitor.render_report({"image:redis": _entry("CVE-9")}, drift, [], [])
         assert "CVE-9" in report
         assert "appeared since the baseline" in report
+
+    def test_counts_stale_cve_closures_when_provided(self):
+        report = monitor.render_report(
+            {"image:redis": _entry()},
+            {"appeared": {}, "cleared": {}, "retagged": {}},
+            [],
+            [],
+            cve_closures=[
+                {"number": 4, "surface": "image:redis", "cve": "CVE-1", "title": "t"}
+            ],
+        )
+        assert "Stale CVE issues to close" in report
+        assert "**1**" in report
+
+    def test_omits_the_closure_line_when_not_computed(self):
+        """Report-only callers (no issue list) get the report they always had."""
+        report = monitor.render_report(
+            {"image:redis": _entry()},
+            {"appeared": {}, "cleared": {}, "retagged": {}},
+            [],
+            [],
+        )
+        assert "Stale CVE issues to close" not in report
 
 
 class TestGitHubCalls:
@@ -232,22 +331,26 @@ class TestScannedSurfaces:
 
 
 class TestApply:
-    def _wire(self, monkeypatch, issues):
+    def _wire(self, monkeypatch, issues, current=None):
         monkeypatch.setattr(monitor, "third_party_image_refs", lambda paths: [])
         monkeypatch.setattr(monitor, "scan_gate_compose_paths", lambda: [])
+        if current is None:
+            current = {"image:redis": _entry("CVE-1")}
         monkeypatch.setattr(
-            monitor, "scan_surfaces", lambda refs, cache: ({"image:redis": _entry("CVE-1")}, {}, [], [])
+            monitor, "scan_surfaces", lambda refs, cache: (current, {}, [], [])
         )
         monkeypatch.setattr(monitor, "load_baseline", lambda path=None: _baseline())
         monkeypatch.setattr(monitor, "issues_by_title", lambda: issues)
         created: list[str] = []
         reopened: list[int] = []
+        closed: list[tuple[int, str]] = []
         monkeypatch.setattr(monitor, "create_issue", lambda t, b: (created.append(t), "url")[1])
         monkeypatch.setattr(monitor, "reopen_issue", lambda n, b: (reopened.append(n), "url")[1])
-        return created, reopened
+        monkeypatch.setattr(monitor, "close_issue", lambda n, b: (closed.append((n, b)), "url")[1])
+        return created, reopened, closed
 
     def test_creates_when_there_is_no_issue(self, monkeypatch, capsys):
-        created, reopened = self._wire(monkeypatch, {})
+        created, reopened, _closed = self._wire(monkeypatch, {})
 
         assert monitor.main(["--apply"]) == 0
 
@@ -256,7 +359,7 @@ class TestApply:
 
     def test_reopens_a_closed_issue_instead_of_creating_a_twin(self, monkeypatch, capsys):
         title = monitor.issue_title("image:redis", "CVE-1")
-        created, reopened = self._wire(monkeypatch, {title: {"number": 4, "state": "CLOSED"}})
+        created, reopened, _closed = self._wire(monkeypatch, {title: {"number": 4, "state": "CLOSED"}})
 
         assert monitor.main(["--apply"]) == 0
 
@@ -265,15 +368,56 @@ class TestApply:
 
     def test_skips_an_open_issue(self, monkeypatch, capsys):
         title = monitor.issue_title("image:redis", "CVE-1")
-        created, reopened = self._wire(monkeypatch, {title: {"number": 4, "state": "OPEN"}})
+        created, reopened, _closed = self._wire(monkeypatch, {title: {"number": 4, "state": "OPEN"}})
 
         assert monitor.main(["--apply"]) == 0
 
         assert created == []
         assert reopened == []
 
+    def test_closes_an_issue_whose_finding_is_resolved(self, monkeypatch, capsys):
+        """The finding-side mirror of the reopen path (Phase 848).
+
+        A finding fixed or waived overnight no longer appears in the scan; the
+        issue that tracked it is stale and is closed with evidence instead of
+        lingering open forever.
+        """
+        title = monitor.issue_title("image:redis", "CVE-1")
+        created, reopened, closed = self._wire(
+            monkeypatch,
+            {title: {"number": 4, "state": "OPEN"}},
+            current={"image:redis": _entry()},  # CVE-1 gone: resolved.
+        )
+
+        assert monitor.main(["--apply"]) == 0
+
+        assert created == []
+        assert reopened == []
+        assert len(closed) == 1
+        number, body = closed[0]
+        assert number == 4
+        assert "CVE-1" in body
+        assert "image:redis" in body
+        assert "reopens" in body
+
+    def test_a_resolved_finding_on_an_unscanned_surface_is_not_closed(self, monkeypatch, capsys):
+        """Absence of the surface is not evidence of resolution — the surface
+        was simply not scanned this run."""
+        title = monitor.issue_title("image:redis", "CVE-1")
+        created, reopened, closed = self._wire(
+            monkeypatch,
+            {title: {"number": 4, "state": "OPEN"}},
+            current={"image:haproxy": _entry()},  # image:redis absent entirely.
+        )
+
+        assert monitor.main(["--apply"]) == 0
+
+        assert created == []
+        assert reopened == []
+        assert closed == []
+
     def test_dry_run_files_nothing_but_says_what_it_would(self, monkeypatch, capsys):
-        created, reopened = self._wire(monkeypatch, {})
+        created, reopened, _closed = self._wire(monkeypatch, {})
 
         assert monitor.main([]) == 0
 
@@ -292,7 +436,7 @@ class TestApply:
 
     def test_a_missing_baseline_still_reports_findings(self, monkeypatch, capsys):
         """Degrade the drift comparison, never the finding itself."""
-        created, _ = self._wire(monkeypatch, {})
+        created, _, _closed = self._wire(monkeypatch, {})
         monkeypatch.setattr(
             monitor, "load_baseline", lambda path=None: (_ for _ in ()).throw(monitor.BaselineError("gone"))
         )
