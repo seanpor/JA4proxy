@@ -6,9 +6,10 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net"
+	"net/netip"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -72,15 +73,24 @@ func Load(path string) (*Config, error) {
 		// Empty config file — return defaults
 		return cfg, nil
 	}
-	decoder := yaml.NewDecoder(strings.NewReader(expanded))
-	decoder.KnownFields(false) // unknown keys are ignored, not an error
-	if err := decoder.Decode(cfg); err != nil {
-		if errors.Is(err, io.EOF) {
-			// Empty document after expansion — return defaults
-			return cfg, nil
-		}
+	// Phase 875b: two-stage decode. The document is parsed into a retained
+	// node first so root near-misses ("connection_polcy", "tls_enforser")
+	// can be WARNed at load time (PHASE_875.md :216). Node.Decode keeps
+	// KnownFields(false) semantics — unknown root keys stay silently
+	// ignored — and behaves identically to the previous NewDecoder path for
+	// null/scalar/sequence-root documents.
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(expanded), &root); err != nil {
 		return nil, fmt.Errorf("config: parse %q: %w", path, err)
 	}
+	if root.Kind == 0 {
+		// Empty document after expansion — return defaults
+		return cfg, nil
+	}
+	if err := root.Decode(cfg); err != nil {
+		return nil, fmt.Errorf("config: parse %q: %w", path, err)
+	}
+	warnRootNearMisses(&root)
 	// Validate datacenter_policy.action — unknown values default to "score".
 	switch cfg.DatacenterPolicy.Action {
 	case "score", "tarpit", "block", "":
@@ -158,6 +168,17 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.SecurityPolicy.CircuitBreaker.CooldownSeconds <= 0 {
 		cfg.SecurityPolicy.CircuitBreaker.CooldownSeconds = 10
+	}
+
+	// Phase 875b: connection-policy normalization and validation.
+	// Normalization resolves nil/empty defaults and fails open on garbage
+	// enum values; validation enforces the PHASE_875.md :188-190 and
+	// :215-219 guardrails and fails the load on violations. The same
+	// validation runs in Config.Validate() so SIGHUP reload and the
+	// management API path are covered too (PHASE_875.md :219).
+	normalizeConnectionPolicy(cfg)
+	if err := validateConnectionPolicy(cfg); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }
@@ -483,6 +504,873 @@ type Config struct {
 	AutoEscalate           AutoEscalateConfig           `yaml:"auto_escalate"`            // phase-248
 	DatacenterPolicy       DatacenterPolicyConfig       `yaml:"datacenter_policy"`        // phase-249
 	DecisionCache          DecisionCacheConfig          `yaml:"decision_cache"`           // phase-515
+	ConnectionPolicy       ConnectionPolicyConfig       `yaml:"connection_policy"`        // phase-875b
+}
+
+// ── Phase 875b: declarative connection policy (Layer 2) ───────────────────
+
+// ConnectionPolicyConfig is the top-level `connection_policy:` block — a
+// declarative, stateless allow/block/tarpit gate evaluated synchronously in
+// the pipeline before the async scoring queue (PHASE_875.md :147-220).
+//
+// Strict typed parsing: `UnmarshalYAML` rejects unknown and duplicate keys.
+// Every field has a fail-open default resolved in `normalizeConnectionPolicy`
+// so an omitted or garbage block never fails the load.
+type ConnectionPolicyConfig struct {
+	// Enabled is nil→true (phase-875b): the policy engine is inert unless a
+	// compiled policy exists, so enabling by default is safe — with zero rules
+	// Evaluate() is a no-op. Operators disable it explicitly with
+	// `enabled: false`.
+	Enabled *bool `yaml:"enabled"`
+	// Mode is "enforce" (default) or "shadow". Shadow evaluates every rule for
+	// telemetry only and never mutates the live verdict.
+	Mode string `yaml:"mode"`
+	// DefaultAction applies when no rule matches: "pipeline" (default — normal
+	// scoring), "allow", "block", or "tarpit". block/tarpit require
+	// DefaultDenyAcknowledged under enforce mode.
+	DefaultAction string `yaml:"default_action"`
+	// DefaultDenyAcknowledged must be true when mode is enforce and
+	// DefaultAction is block or tarpit (PHASE_875.md :189).
+	DefaultDenyAcknowledged bool `yaml:"default_deny_acknowledged"`
+	// RequireGeoIPForCountryRules defaults to true: an enabled enforced rule
+	// referencing country/country_known aborts startup/reload when the GeoIP
+	// DB is missing (PHASE_875.md :279). Resolved from nil in normalization.
+	RequireGeoIPForCountryRules *bool `yaml:"require_geoip_for_country_rules"`
+	// AllowUnknownCountry makes unknown-country connections match no country
+	// predicate, including negated ones (fail-open). When false (default), a
+	// negated country matches an unknown country (naive).
+	AllowUnknownCountry bool `yaml:"allow_unknown_country"`
+	// Rules is the ordered rule list, evaluated top to bottom; first enforced
+	// terminal match wins. Max 256 rules (PHASE_875.md :218).
+	Rules []PolicyRuleConfig `yaml:"rules"`
+}
+
+// connectionPolicyAllowedKeys is the phase-875b allowlist of keys accepted
+// under connection_policy:. Anything else is rejected at load time.
+var connectionPolicyAllowedKeys = map[string]bool{
+	"enabled":                         true,
+	"mode":                            true,
+	"default_action":                  true,
+	"default_deny_acknowledged":       true,
+	"require_geoip_for_country_rules": true,
+	"allow_unknown_country":           true,
+	"rules":                           true,
+}
+
+// UnmarshalYAML implements strict decoding for connection_policy: — unknown
+// keys and duplicate keys are rejected, and every value must decode into its
+// documented Go type.
+func (c *ConnectionPolicyConfig) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("connection_policy: expected a mapping, got kind %d", value.Kind)
+	}
+	seen := make(map[string]bool, len(value.Content)/2)
+	for i := 0; i < len(value.Content); i += 2 {
+		key := value.Content[i].Value
+		if !connectionPolicyAllowedKeys[key] {
+			return fmt.Errorf("connection_policy: unknown key %q (allowed: enabled, mode, default_action, default_deny_acknowledged, require_geoip_for_country_rules, allow_unknown_country, rules)", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("connection_policy: duplicate key %q", key)
+		}
+		seen[key] = true
+	}
+	type plain ConnectionPolicyConfig
+	var v plain
+	if err := value.Decode(&v); err != nil {
+		return err
+	}
+	*c = ConnectionPolicyConfig(v)
+	return nil
+}
+
+// PolicyRuleConfig is one declarative rule: a match predicate tree and the
+// action taken when it matches (PHASE_875.md :158-171).
+//
+// Strict typed parsing: `UnmarshalYAML` rejects unknown and duplicate keys.
+type PolicyRuleConfig struct {
+	// Name is unique, matching ^[a-z0-9][a-z0-9_-]{0,63}$ (PHASE_875.md :218).
+	Name string `yaml:"name"`
+	// Enabled is nil→true (phase-875b).
+	Enabled *bool `yaml:"enabled"`
+	// Mode is "" (inherit the policy mode) or "shadow" (per-rule shadow under
+	// a top-level enforce mode; PHASE_875.md :187).
+	Mode string `yaml:"mode"`
+	// Match is the predicate tree; sibling keys within a match map are AND-ed.
+	Match PolicyMatchYAML `yaml:"match"`
+	// Action is allow | pipeline | block | tarpit | flag | score.
+	Action string `yaml:"action"`
+	// Score is required non-zero in [-100,100] for action score, and must be 0
+	// for action flag (PHASE_875.md :182).
+	Score int `yaml:"score"`
+	// BypassTLSEnforcer skips the TLSEnforcer check entirely for this rule's
+	// verdict (PHASE_875.md :180, :254).
+	BypassTLSEnforcer bool `yaml:"bypass_tls_enforcer"`
+}
+
+// policyRuleAllowedKeys is the phase-875b allowlist of keys accepted under a
+// rule. Anything else is rejected at load time.
+var policyRuleAllowedKeys = map[string]bool{
+	"name":                true,
+	"enabled":             true,
+	"mode":                true,
+	"match":               true,
+	"action":              true,
+	"score":               true,
+	"bypass_tls_enforcer": true,
+}
+
+// UnmarshalYAML implements strict decoding for a policy rule — unknown keys
+// and duplicate keys are rejected, and every value must decode into its
+// documented Go type.
+func (r *PolicyRuleConfig) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("policy rule: expected a mapping, got kind %d", value.Kind)
+	}
+	seen := make(map[string]bool, len(value.Content)/2)
+	for i := 0; i < len(value.Content); i += 2 {
+		key := value.Content[i].Value
+		if !policyRuleAllowedKeys[key] {
+			return fmt.Errorf("policy rule: unknown key %q (allowed: name, enabled, mode, match, action, score, bypass_tls_enforcer)", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("policy rule: duplicate key %q", key)
+		}
+		seen[key] = true
+	}
+	type plain PolicyRuleConfig
+	var v plain
+	if err := value.Decode(&v); err != nil {
+		return err
+	}
+	*r = PolicyRuleConfig(v)
+	return nil
+}
+
+// policyMaxMatchDepth is the maximum AST nesting depth (PHASE_875.md :218).
+const policyMaxMatchDepth = 4
+
+// policyStringList accepts either a scalar or a sequence YAML value for
+// predicate fields whose grammar is `string | []string` (PHASE_875.md
+// :198-212). Scalars are kept as the single element; sequences decode into
+// the slice. Semantic validation (version comparators, CIDR shape, hex
+// ciphers, alpha-2 codes) happens in validateConnectionPolicy, not here.
+type policyStringList []string
+
+// UnmarshalYAML implements yaml.Unmarshaler for policyStringList.
+func (l *policyStringList) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		// yaml.v3 resolves plain scalars (e.g. `1.3` → !!float) but keeps
+		// the raw text in value.Value, so a scalar is always taken verbatim.
+		*l = append(*l, value.Value)
+		return nil
+	case yaml.SequenceNode:
+		var items []string
+		if err := value.Decode(&items); err != nil {
+			return err
+		}
+		*l = items
+		return nil
+	default:
+		return fmt.Errorf("expected a string or a list of strings, got YAML kind %d", value.Kind)
+	}
+}
+
+// PolicyMatchYAML is the predicate tree of a rule. Every predicate is
+// optional; sibling keys present in one match map are AND-ed. Combinators:
+// `all` (list of match maps, all must match), `any` (at least one), `not`
+// (negation of one match map). Unknown and duplicate keys are rejected.
+//
+// Values accept both scalar and list forms where the grammar allows
+// (`string | []string`), via policyStringList.
+type PolicyMatchYAML struct {
+	TLSParsed             *bool             `yaml:"tls_parsed"`
+	TLSVersion            policyStringList  `yaml:"tls_version"`
+	LegacyTLSVersion      policyStringList  `yaml:"legacy_tls_version"`
+	SupportedVersionsHas  policyStringList  `yaml:"supported_versions_has"`
+	SupportedVersionsOnly policyStringList  `yaml:"supported_versions_only"`
+	HasWeakCipher         *bool             `yaml:"has_weak_cipher"`
+	CipherSuitesHas       policyStringList  `yaml:"cipher_suites_has"`
+	CipherSuitesOnly      policyStringList  `yaml:"cipher_suites_only"`
+	SNIPresent            *bool             `yaml:"sni_present"`
+	SNI                   policyStringList  `yaml:"sni"`
+	SNISuffix             policyStringList  `yaml:"sni_suffix"`
+	ALPN                  policyStringList  `yaml:"alpn"`
+	JA4                   policyStringList  `yaml:"ja4"`
+	JA4Prefix             policyStringList  `yaml:"ja4_prefix"`
+	CIDR                  policyStringList  `yaml:"cidr"`
+	CountryKnown          *bool             `yaml:"country_known"`
+	Country               []string          `yaml:"country"`
+	All                   []PolicyMatchYAML `yaml:"all"`
+	Any                   []PolicyMatchYAML `yaml:"any"`
+	Not                   *PolicyMatchYAML  `yaml:"not"`
+}
+
+// policyMatchAllowedKeys is the phase-875b allowlist of predicate and
+// combinator keys accepted inside a `match:` map (PHASE_875.md :195-213).
+// Anything else is rejected at load time.
+var policyMatchAllowedKeys = map[string]bool{
+	"tls_parsed":              true,
+	"tls_version":             true,
+	"legacy_tls_version":      true,
+	"supported_versions_has":  true,
+	"supported_versions_only": true,
+	"has_weak_cipher":         true,
+	"cipher_suites_has":       true,
+	"cipher_suites_only":      true,
+	"sni_present":             true,
+	"sni":                     true,
+	"sni_suffix":              true,
+	"alpn":                    true,
+	"ja4":                     true,
+	"ja4_prefix":              true,
+	"cidr":                    true,
+	"country_known":           true,
+	"country":                 true,
+	"all":                     true,
+	"any":                     true,
+	"not":                     true,
+}
+
+// UnmarshalYAML implements strict decoding for a `match:` map — unknown keys
+// and duplicate keys are rejected, and every value must decode into its
+// documented Go type. Nested `all`/`any`/`not` combinators recurse through
+// this same unmarshaler because the plain-alias decode retains field types
+// (and their methods).
+func (m *PolicyMatchYAML) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("policy match: expected a mapping, got kind %d", value.Kind)
+	}
+	seen := make(map[string]bool, len(value.Content)/2)
+	for i := 0; i < len(value.Content); i += 2 {
+		key := value.Content[i].Value
+		if !policyMatchAllowedKeys[key] {
+			return fmt.Errorf("policy match: unknown key %q (allowed: tls_parsed, tls_version, legacy_tls_version, supported_versions_has, supported_versions_only, has_weak_cipher, cipher_suites_has, cipher_suites_only, sni_present, sni, sni_suffix, alpn, ja4, ja4_prefix, cidr, country_known, country, all, any, not)", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("policy match: duplicate key %q", key)
+		}
+		seen[key] = true
+	}
+	type plain PolicyMatchYAML
+	var v plain
+	if err := value.Decode(&v); err != nil {
+		return err
+	}
+	*m = PolicyMatchYAML(v)
+	return nil
+}
+
+// ── Phase 875b: root near-miss detection ──────────────────────────────────
+
+// configRootKeys is the set of known top-level config keys, derived by
+// reflection from the Config struct's yaml tags so it can never drift from
+// the schema (PHASE_875.md :216). Built once at package init.
+var configRootKeys = buildConfigRootKeys()
+
+func buildConfigRootKeys() map[string]bool {
+	keys := make(map[string]bool)
+	t := reflect.TypeOf(Config{})
+	for i := 0; i < t.NumField(); i++ {
+		tag, ok := t.Field(i).Tag.Lookup("yaml")
+		if !ok {
+			continue
+		}
+		name := tag
+		if idx := strings.IndexByte(tag, ','); idx >= 0 {
+			name = tag[:idx]
+		}
+		if name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
+}
+
+// warnRootNearMisses WARNs when an unknown root-level config key is within
+// Levenshtein distance 2 of a known key — catching typos like
+// "connection_polcy" or "tls_enforser" that the decoder would silently
+// ignore (PHASE_875.md :216). Keys farther than 2 edits away stay silent,
+// preserving the unknown-keys-are-ignored contract (TestLoad_UnknownKeysIgnored).
+// Non-mapping roots (null/scalar/sequence documents) are skipped: scalar and
+// sequence roots already fail Decode earlier in Load.
+func warnRootNearMisses(root *yaml.Node) {
+	if root == nil || root.Kind != yaml.DocumentNode || len(root.Content) == 0 {
+		return
+	}
+	child := root.Content[0]
+	if child == nil || child.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i < len(child.Content); i += 2 {
+		key := child.Content[i].Value
+		if key == "" || configRootKeys[key] {
+			continue
+		}
+		best, bestDist := "", 0
+		for known := range configRootKeys {
+			d := levenshteinDistance(key, known)
+			if bestDist == 0 || d < bestDist {
+				best, bestDist = known, d
+			}
+		}
+		if bestDist <= 2 {
+			logrus.WithFields(logrus.Fields{
+				"key":     key,
+				"closest": best,
+			}).Warn("config: unknown top-level key — did you mean it? (silently ignored)")
+		}
+	}
+}
+
+// levenshteinDistance returns the edit distance between a and b. Both inputs
+// are short config keys; a simple two-row DP is sufficient.
+func levenshteinDistance(a, b string) int {
+	if a == b {
+		return 0
+	}
+	la, lb := len(a), len(b)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+	prev := make([]int, lb+1)
+	cur := make([]int, lb+1)
+	for j := 0; j <= lb; j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= la; i++ {
+		cur[0] = i
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1 // deletion
+			if v := prev[j-1] + cost; v < m {
+				m = v
+			} // substitution
+			if v := cur[j-1] + 1; v < m {
+				m = v
+			} // insertion
+			cur[j] = m
+		}
+		prev, cur = cur, prev
+	}
+	return prev[lb]
+}
+
+// ── Phase 875b: connection-policy normalization & validation ──────────────
+
+// policyNamePattern is the rule-name grammar: ^[a-z0-9][a-z0-9_-]{0,63}$
+// (PHASE_875.md :218).
+var policyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// policyVersionComparatorPattern matches a tls_version / legacy_tls_version
+// entry: a comparator (<, <=, =, >=, >) followed by a canonical version name
+// (PHASE_875.md :198-199).
+var policyVersionComparatorPattern = regexp.MustCompile(`^(<=|>=|=|<|>)(ssl3|1\.0|1\.1|1\.2|1\.3)$`)
+
+// policyCipherHexPattern matches a cipher_suites_has/only entry: hex 0xHHHH
+// (PHASE_875.md :203-204).
+var policyCipherHexPattern = regexp.MustCompile(`^0x[0-9a-fA-F]{4}$`)
+
+// policyAlpha2Pattern matches an ISO-3166 alpha-2 country code (PHASE_875.md :212).
+var policyAlpha2Pattern = regexp.MustCompile(`^[A-Za-z]{2}$`)
+
+// policyVersionNames is the accepted canonical version-name set for
+// supported_versions_has / supported_versions_only entries (PHASE_875.md :200-201).
+var policyVersionNames = map[string]bool{
+	"ssl3": true,
+	"1.0":  true,
+	"1.1":  true,
+	"1.2":  true,
+	"1.3":  true,
+}
+
+// policyClientControlledKeys are predicate keys whose values are fully
+// attacker-controlled (client-chosen bytes). A negative-score rule keyed ONLY
+// on these without a cidr/ja4 anchor is spoofable and gets a WARN
+// (PHASE_875.md :183). sni_suffix and legacy_tls_version are included as
+// members of the same spoofability class as the spec's alpn/sni/tls_version.
+var policyClientControlledKeys = map[string]bool{
+	"alpn":               true,
+	"sni":                true,
+	"sni_suffix":         true,
+	"tls_version":        true,
+	"legacy_tls_version": true,
+}
+
+// normalizeConnectionPolicy resolves every nil/empty field of the connection
+// policy to its documented default and fails open on garbage enum values
+// (PHASE_875.md :147-190). It never fails the load: invalid mode /
+// default_action values resolve to safe defaults with a WARN, mirroring the
+// tls_enforcer normalization pattern in Load.
+func normalizeConnectionPolicy(cfg *Config) {
+	cp := &cfg.ConnectionPolicy
+	if cp.Enabled == nil {
+		cp.Enabled = boolPtr(true)
+	}
+	switch cp.Mode {
+	case "":
+		cp.Mode = "enforce"
+	case "enforce", "shadow":
+	default:
+		logrus.WithField("value", cp.Mode).
+			Warn("config: unknown connection_policy.mode — defaulting to 'enforce' (fail-open)")
+		cp.Mode = "enforce"
+	}
+	switch cp.DefaultAction {
+	case "":
+		cp.DefaultAction = "pipeline"
+	case "pipeline", "allow", "block", "tarpit":
+	default:
+		logrus.WithField("value", cp.DefaultAction).
+			Warn("config: unknown connection_policy.default_action — defaulting to 'pipeline' (fail-open)")
+		cp.DefaultAction = "pipeline"
+	}
+	if cp.RequireGeoIPForCountryRules == nil {
+		cp.RequireGeoIPForCountryRules = boolPtr(true)
+	}
+	// PHASE_875.md :184 — default_action: allow under enforce bypasses
+	// scoring entirely; warn so the bypass is visible at startup/reload.
+	if cp.Mode == "enforce" && cp.DefaultAction == "allow" {
+		logrus.Warn("config: connection_policy.default_action: allow under mode: enforce — " +
+			"unmatched connections bypass scoring entirely (BypassReason \"policy:default_allow\")")
+	}
+	for i := range cp.Rules {
+		r := &cp.Rules[i]
+		if r.Enabled == nil {
+			r.Enabled = boolPtr(true)
+		}
+		switch r.Mode {
+		case "":
+			r.Mode = cp.Mode // inherit the top-level mode
+		case "enforce", "shadow":
+		default:
+			logrus.WithFields(logrus.Fields{"rule": r.Name, "value": r.Mode}).
+				Warn("config: unknown policy rule mode — inheriting policy mode (fail-open)")
+			r.Mode = cp.Mode
+		}
+	}
+}
+
+// validateConnectionPolicy enforces the PHASE_875.md :176-219 guardrails on a
+// normalized policy and returns a load/reload error on violations. It is a
+// no-op when the policy is disabled (an inert gate cannot misbehave).
+//
+// Guardrails enforced:
+//   - max 256 rules, AST depth <= 4, <= 1024 nodes, unique names matching
+//     ^[a-z0-9][a-z0-9_-]{0,63}$, non-empty predicates/combinators (:218);
+//   - enforce + default_action block|tarpit requires default_deny_acknowledged (:189);
+//   - score/flag rules under enforce + default block|tarpit require a terminal
+//     allow/pipeline rule, else every connection is denied before the
+//     non-terminal rules ever run (:190);
+//   - per-rule mode: shadow on allow/pipeline rules rejected when
+//     default_action is block|tarpit (:187);
+//   - not: { country: ... } rejected unless country_known: true in the negated
+//     match or allow_unknown_country: true at the top level (:212);
+//   - WARN when a negative-score rule matches only client-controlled bytes
+//     without cidr/ja4 (:183);
+//   - WARN when the worst-case cumulative negative score is below the -50
+//     runtime clamp (:183 — the evaluator clamps the live contribution).
+func validateConnectionPolicy(cfg *Config) error {
+	cp := &cfg.ConnectionPolicy
+	if cp.Enabled == nil || !*cp.Enabled {
+		return nil
+	}
+	if len(cp.Rules) > 256 {
+		return fmt.Errorf("connection_policy: %d rules exceeds the maximum of 256", len(cp.Rules))
+	}
+
+	totalNodes := 0
+	seenNames := make(map[string]bool, len(cp.Rules))
+	for i := range cp.Rules {
+		r := &cp.Rules[i]
+		if !policyNamePattern.MatchString(r.Name) {
+			return fmt.Errorf("connection_policy: rule %d: name %q must match ^[a-z0-9][a-z0-9_-]{0,63}$", i, r.Name)
+		}
+		if seenNames[r.Name] {
+			return fmt.Errorf("connection_policy: duplicate rule name %q", r.Name)
+		}
+		seenNames[r.Name] = true
+
+		switch r.Action {
+		case "allow", "pipeline", "block", "tarpit", "flag", "score":
+		default:
+			return fmt.Errorf("connection_policy: rule %q: unknown action %q (allowed: allow, pipeline, block, tarpit, flag, score)", r.Name, r.Action)
+		}
+		switch r.Action {
+		case "score":
+			if r.Score == 0 {
+				return fmt.Errorf("connection_policy: rule %q: action score requires a non-zero score", r.Name)
+			}
+			if r.Score < -100 || r.Score > 100 {
+				return fmt.Errorf("connection_policy: rule %q: score %d outside [-100, 100]", r.Name, r.Score)
+			}
+		case "flag":
+			if r.Score != 0 {
+				return fmt.Errorf("connection_policy: rule %q: action flag requires score: 0, got %d", r.Name, r.Score)
+			}
+		}
+		// PHASE_875.md :187 — per-rule shadow is meaningless for terminal
+		// pass-through rules when the default denies.
+		if r.Mode == "shadow" && (r.Action == "allow" || r.Action == "pipeline") &&
+			(cp.DefaultAction == "block" || cp.DefaultAction == "tarpit") {
+			return fmt.Errorf("connection_policy: rule %q: per-rule mode: shadow on an %s rule is rejected when default_action is %s",
+				r.Name, r.Action, cp.DefaultAction)
+		}
+
+		if err := validatePolicyMatch(&r.Match, 1, &totalNodes, cp); err != nil {
+			return fmt.Errorf("connection_policy: rule %q: %w", r.Name, err)
+		}
+	}
+	if totalNodes > 1024 {
+		return fmt.Errorf("connection_policy: %d match nodes exceeds the maximum of 1024", totalNodes)
+	}
+
+	// PHASE_875.md :189 — default deny under enforce requires acknowledgement.
+	if cp.Mode == "enforce" && (cp.DefaultAction == "block" || cp.DefaultAction == "tarpit") &&
+		!cp.DefaultDenyAcknowledged {
+		return fmt.Errorf("connection_policy: mode: enforce with default_action: %s requires default_deny_acknowledged: true",
+			cp.DefaultAction)
+	}
+
+	// PHASE_875.md :190 — under enforce + default deny, non-terminal-only rules
+	// never get a chance to run because every connection is denied at the gate.
+	if cp.Mode == "enforce" && (cp.DefaultAction == "block" || cp.DefaultAction == "tarpit") {
+		hasNonTerminal, hasTerminal := false, false
+		for i := range cp.Rules {
+			r := &cp.Rules[i]
+			if r.Enabled != nil && !*r.Enabled {
+				continue
+			}
+			switch r.Action {
+			case "score", "flag":
+				hasNonTerminal = true
+			case "allow", "pipeline":
+				hasTerminal = true
+			}
+		}
+		if hasNonTerminal && !hasTerminal {
+			return fmt.Errorf("connection_policy: score/flag rules under mode: enforce with default_action: %s require at least one terminal allow or pipeline rule (otherwise every connection is denied before the non-terminal rules can run)",
+				cp.DefaultAction)
+		}
+	}
+
+	// PHASE_875.md :183 — WARN on spoofable negative-score rules and on a
+	// worst-case cumulative negative score below the -50 runtime clamp.
+	totalNegative := 0
+	for i := range cp.Rules {
+		r := &cp.Rules[i]
+		if r.Enabled != nil && !*r.Enabled {
+			continue
+		}
+		if (r.Action == "score" || r.Action == "flag") && r.Score < 0 {
+			totalNegative += r.Score
+			if matchUsesOnlyClientControlledBytes(&r.Match) {
+				logrus.WithFields(logrus.Fields{"rule": r.Name, "score": r.Score}).
+					Warn("config: negative-score policy rule matches only client-controlled bytes (alpn/sni/tls_version family) without cidr/ja4 — the score is spoofable")
+			}
+		}
+	}
+	if totalNegative < -50 {
+		logrus.WithField("total", totalNegative).
+			Warn("config: cumulative negative policy score exceeds the -50 clamp — runtime contribution will be clamped to >= -50")
+	}
+	return nil
+}
+
+// validatePolicyMatch recursively validates one match map. depth is 1 for the
+// rule's top-level match and increments per all/any/not level (max
+// policyMaxMatchDepth, PHASE_875.md :218). totalNodes accumulates across all
+// rules for the 1024-node budget.
+func validatePolicyMatch(m *PolicyMatchYAML, depth int, totalNodes *int, cp *ConnectionPolicyConfig) error {
+	*totalNodes++
+	if depth > policyMaxMatchDepth {
+		return fmt.Errorf("match nesting depth %d exceeds the maximum of %d", depth, policyMaxMatchDepth)
+	}
+	present := 0
+	if m.TLSParsed != nil {
+		present++
+	}
+	if len(m.TLSVersion) > 0 {
+		present++
+		for _, v := range m.TLSVersion {
+			if !policyVersionComparatorPattern.MatchString(v) {
+				return fmt.Errorf("tls_version: %q must match <,<=,=,>=,> followed by ssl3, 1.0, 1.1, 1.2 or 1.3", v)
+			}
+		}
+	}
+	if len(m.LegacyTLSVersion) > 0 {
+		present++
+		for _, v := range m.LegacyTLSVersion {
+			if !policyVersionComparatorPattern.MatchString(v) {
+				return fmt.Errorf("legacy_tls_version: %q must match <,<=,=,>=,> followed by ssl3, 1.0, 1.1, 1.2 or 1.3", v)
+			}
+		}
+	}
+	if len(m.SupportedVersionsHas) > 0 || (m.SupportedVersionsHas != nil && len(m.SupportedVersionsHas) == 0) {
+		if len(m.SupportedVersionsHas) == 0 {
+			return fmt.Errorf("supported_versions_has: must contain at least one entry")
+		}
+		present++
+		for _, v := range m.SupportedVersionsHas {
+			if !policyVersionNames[v] {
+				return fmt.Errorf("supported_versions_has: %q must be one of ssl3, 1.0, 1.1, 1.2, 1.3", v)
+			}
+		}
+	}
+	if len(m.SupportedVersionsOnly) > 0 || (m.SupportedVersionsOnly != nil && len(m.SupportedVersionsOnly) == 0) {
+		if len(m.SupportedVersionsOnly) == 0 {
+			return fmt.Errorf("supported_versions_only: must contain at least one entry")
+		}
+		present++
+		for _, v := range m.SupportedVersionsOnly {
+			if !policyVersionNames[v] {
+				return fmt.Errorf("supported_versions_only: %q must be one of ssl3, 1.0, 1.1, 1.2, 1.3", v)
+			}
+		}
+	}
+	if m.HasWeakCipher != nil {
+		present++
+	}
+	if len(m.CipherSuitesHas) > 0 || (m.CipherSuitesHas != nil && len(m.CipherSuitesHas) == 0) {
+		if len(m.CipherSuitesHas) == 0 {
+			return fmt.Errorf("cipher_suites_has: must contain at least one entry")
+		}
+		present++
+		for _, v := range m.CipherSuitesHas {
+			if !policyCipherHexPattern.MatchString(v) {
+				return fmt.Errorf("cipher_suites_has: %q must be hex 0xHHHH", v)
+			}
+		}
+	}
+	if len(m.CipherSuitesOnly) > 0 || (m.CipherSuitesOnly != nil && len(m.CipherSuitesOnly) == 0) {
+		if len(m.CipherSuitesOnly) == 0 {
+			return fmt.Errorf("cipher_suites_only: must contain at least one entry")
+		}
+		present++
+		for _, v := range m.CipherSuitesOnly {
+			if !policyCipherHexPattern.MatchString(v) {
+				return fmt.Errorf("cipher_suites_only: %q must be hex 0xHHHH", v)
+			}
+		}
+	}
+	if m.SNIPresent != nil {
+		present++
+	}
+	if m.SNI != nil {
+		if len(m.SNI) == 0 {
+			return fmt.Errorf("sni: must contain at least one entry")
+		}
+		present++
+		if err := validatePolicyNonEmptyStrings("sni", m.SNI); err != nil {
+			return err
+		}
+	}
+	if m.SNISuffix != nil {
+		if len(m.SNISuffix) == 0 {
+			return fmt.Errorf("sni_suffix: must contain at least one entry")
+		}
+		present++
+		if err := validatePolicyNonEmptyStrings("sni_suffix", m.SNISuffix); err != nil {
+			return err
+		}
+	}
+	if m.ALPN != nil {
+		if len(m.ALPN) == 0 {
+			return fmt.Errorf("alpn: must contain at least one entry")
+		}
+		present++
+		if err := validatePolicyNonEmptyStrings("alpn", m.ALPN); err != nil {
+			return err
+		}
+	}
+	if m.JA4 != nil {
+		if len(m.JA4) == 0 {
+			return fmt.Errorf("ja4: must contain at least one entry")
+		}
+		present++
+		if err := validatePolicyNonEmptyStrings("ja4", m.JA4); err != nil {
+			return err
+		}
+	}
+	if m.JA4Prefix != nil {
+		if len(m.JA4Prefix) == 0 {
+			return fmt.Errorf("ja4_prefix: must contain at least one entry")
+		}
+		present++
+		if err := validatePolicyNonEmptyStrings("ja4_prefix", m.JA4Prefix); err != nil {
+			return err
+		}
+	}
+	if m.CIDR != nil {
+		if len(m.CIDR) == 0 {
+			return fmt.Errorf("cidr: must contain at least one entry")
+		}
+		present++
+		for _, v := range m.CIDR {
+			if err := validatePolicyCIDR(v); err != nil {
+				return err
+			}
+		}
+	}
+	if m.CountryKnown != nil {
+		present++
+	}
+	if m.Country != nil {
+		if len(m.Country) == 0 {
+			return fmt.Errorf("country: must contain at least one entry")
+		}
+		present++
+		for _, v := range m.Country {
+			if !policyAlpha2Pattern.MatchString(v) {
+				return fmt.Errorf("country: %q must be an ISO-3166 alpha-2 code", v)
+			}
+		}
+	}
+	if present == 0 && m.All == nil && m.Any == nil && m.Not == nil {
+		return fmt.Errorf("empty match: at least one predicate or combinator is required")
+	}
+	if m.All != nil {
+		if len(m.All) == 0 {
+			return fmt.Errorf("all: must contain at least one match")
+		}
+		for i := range m.All {
+			if err := validatePolicyMatch(&m.All[i], depth+1, totalNodes, cp); err != nil {
+				return fmt.Errorf("all[%d]: %w", i, err)
+			}
+		}
+	}
+	if m.Any != nil {
+		if len(m.Any) == 0 {
+			return fmt.Errorf("any: must contain at least one match")
+		}
+		for i := range m.Any {
+			if err := validatePolicyMatch(&m.Any[i], depth+1, totalNodes, cp); err != nil {
+				return fmt.Errorf("any[%d]: %w", i, err)
+			}
+		}
+	}
+	if m.Not != nil {
+		if err := validatePolicyMatch(m.Not, depth+1, totalNodes, cp); err != nil {
+			return fmt.Errorf("not: %w", err)
+		}
+		// PHASE_875.md :212 — negating a country predicate flips unknown-country
+		// connections into the rule (naive negation). Require either
+		// country_known: true inside the negated match or an explicit
+		// allow_unknown_country: true at the top level.
+		if matchContainsCountry(m.Not) && !cp.AllowUnknownCountry {
+			if m.Not.CountryKnown == nil || !*m.Not.CountryKnown {
+				return fmt.Errorf("not: negates a country predicate without country_known: true in the negated match or allow_unknown_country: true at the policy level — unknown-country connections would match the negation naively")
+			}
+		}
+	}
+	return nil
+}
+
+func validatePolicyNonEmptyStrings(field string, vals policyStringList) error {
+	for _, v := range vals {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s: empty entry", field)
+		}
+	}
+	return nil
+}
+
+// validatePolicyCIDR accepts a CIDR prefix or a bare IP and rejects v4-mapped
+// forms that overlap the unmapped client-address space (PHASE_875.md :210 —
+// "::ffff:0:0/96" is rejected in config).
+func validatePolicyCIDR(v string) error {
+	if p, err := netip.ParsePrefix(v); err == nil {
+		if p.Addr().Is4In6() && p.Bits() <= 96 {
+			return fmt.Errorf("cidr %q: v4-mapped range ::ffff:0:0/96 (or broader) is rejected — use the IPv4 form", v)
+		}
+		return nil
+	}
+	if a, err := netip.ParseAddr(v); err == nil {
+		if a.Is4In6() {
+			return fmt.Errorf("cidr %q: v4-mapped address — use the IPv4 form", v)
+		}
+		return nil
+	}
+	return fmt.Errorf("cidr %q: not a valid CIDR prefix or IP address", v)
+}
+
+// matchContainsCountry reports whether the match tree contains any country
+// predicate (including under combinators).
+func matchContainsCountry(m *PolicyMatchYAML) bool {
+	if m == nil {
+		return false
+	}
+	if len(m.Country) > 0 {
+		return true
+	}
+	for i := range m.All {
+		if matchContainsCountry(&m.All[i]) {
+			return true
+		}
+	}
+	for i := range m.Any {
+		if matchContainsCountry(&m.Any[i]) {
+			return true
+		}
+	}
+	return matchContainsCountry(m.Not)
+}
+
+// matchUsesOnlyClientControlledBytes reports whether every predicate in the
+// tree is drawn from the client-controlled key set (PHASE_875.md :183). An
+// empty tree or a tree mixing in cidr/ja4/country returns false.
+func matchUsesOnlyClientControlledBytes(m *PolicyMatchYAML) bool {
+	if m == nil {
+		return false
+	}
+	found := false
+	if len(m.ALPN) > 0 {
+		found = true
+	}
+	if len(m.SNI) > 0 {
+		found = true
+	}
+	if len(m.SNISuffix) > 0 {
+		found = true
+	}
+	if len(m.TLSVersion) > 0 {
+		found = true
+	}
+	if len(m.LegacyTLSVersion) > 0 {
+		found = true
+	}
+	// Any non-client-controlled predicate disqualifies the WARN.
+	if m.TLSParsed != nil || m.HasWeakCipher != nil || m.SNIPresent != nil ||
+		m.CountryKnown != nil || len(m.Country) > 0 || len(m.CIDR) > 0 ||
+		len(m.JA4) > 0 || len(m.JA4Prefix) > 0 ||
+		len(m.SupportedVersionsHas) > 0 || len(m.SupportedVersionsOnly) > 0 ||
+		len(m.CipherSuitesHas) > 0 || len(m.CipherSuitesOnly) > 0 {
+		return false
+	}
+	if !found {
+		return false
+	}
+	for i := range m.All {
+		if !matchUsesOnlyClientControlledBytes(&m.All[i]) {
+			return false
+		}
+	}
+	for i := range m.Any {
+		if !matchUsesOnlyClientControlledBytes(&m.Any[i]) {
+			return false
+		}
+	}
+	if m.Not != nil && !matchUsesOnlyClientControlledBytes(m.Not) {
+		return false
+	}
+	return true
 }
 
 // DecisionCacheConfig configures the in-process per-connection decision cache
@@ -1432,6 +2320,9 @@ func (c *Config) Validate() error {
 	}
 	if c.AbuseIPDB.WorkerCount < 0 {
 		return fmt.Errorf("abuseipdb worker_count must be >= 0, got %d", c.AbuseIPDB.WorkerCount)
+	}
+	if err := validateConnectionPolicy(c); err != nil {
+		return err
 	}
 	return nil
 }
