@@ -200,5 +200,6 @@ docs/reference/PROJECT_STATUS.md
 # public repo that ships a security product is a ready-made exploit kit.
 .pentest-range/
 
-# ignore the Anti-gravity session file
+# ignore the Anti-gravity and Opencode session files
 AGY.txt
+OC.txt
