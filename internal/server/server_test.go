@@ -309,6 +309,135 @@ func TestPopulateTLSFingerprints_DeepCopiesSlices(t *testing.T) {
 	}
 }
 
+// TestPopulateTLSFingerprints_DetachesAllSlices pins the phase-875b extension
+// of JA4PROXY-2026-0092: PopulateTLSFingerprints must detach every slice it
+// stores on the connection context from the pooled read buffer — not just the
+// slice headers, but the element CONTENTS too. The parser builds SNI and ALPN
+// entries with unsafeString, so those strings alias the pooled buffer; a
+// header-only copy of ALPNProtocols would keep aliasing it, and a later
+// BufferPool reuse would rewrite the contents under the escaped connCtx.
+// Unlike DeepCopiesSlices (which mutates the source struct in place), this test
+// parses a real ClientHello from raw bytes, populates, then overwrites the
+// ENTIRE buffer — the only way to observe content aliasing. ALPNProtocols is
+// the discriminating field.
+func TestPopulateTLSFingerprints_DetachesAllSlices(t *testing.T) {
+	buf := buildDetachesClientHello()
+	hello, err := tlsparse.ParseClientHello(buf)
+	if err != nil {
+		t.Fatalf("ParseClientHello: %v", err)
+	}
+	connCtx := &security.ConnectionContext{}
+	PopulateTLSFingerprints(connCtx, hello)
+
+	wantSNI := "alpha.example.com"
+	wantALPN := []string{"h3", "h2"}
+	wantCipher := []uint16{0x1301, 0x1302}
+	wantSV := []uint16{0x0304, 0x0303}
+
+	// Overwrite the ENTIRE buffer — every byte the parser may still alias.
+	for i := range buf {
+		buf[i] = 0xFF
+	}
+
+	if connCtx.SNI != wantSNI {
+		t.Errorf("SNI aliased: got %q, want %q", connCtx.SNI, wantSNI)
+	}
+	if connCtx.ALPN != "h3" {
+		t.Errorf("ALPN aliased: got %q, want h3", connCtx.ALPN)
+	}
+	if !slices.Equal(connCtx.ALPNProtocols, wantALPN) {
+		t.Errorf("ALPNProtocols aliased: got %v, want %v", connCtx.ALPNProtocols, wantALPN)
+	}
+	if !slices.Equal(connCtx.CipherSuites, wantCipher) {
+		t.Errorf("CipherSuites aliased: got %x, want %x", connCtx.CipherSuites, wantCipher)
+	}
+	if !slices.Equal(connCtx.SupportedVersions, wantSV) {
+		t.Errorf("SupportedVersions aliased: got %x, want %x", connCtx.SupportedVersions, wantSV)
+	}
+	if connCtx.TLSVersion != 0x0304 {
+		t.Errorf("TLSVersion: got %x, want 0x0304", connCtx.TLSVersion)
+	}
+}
+
+// buildDetachesClientHello constructs a single-record TLS ClientHello carrying
+// an SNI extension ("alpha.example.com"), an ALPN extension (["h3","h2"]), and a
+// supported_versions extension (TLS 1.3 + 1.2), using hand-written byte shifts
+// (no encoding/binary) so the test owns the exact buffer layout. Returned buffer
+// is the full TLS record; overwriting it in full exercises content aliasing.
+func buildDetachesClientHello() []byte {
+	sniName := "alpha.example.com" // 16 bytes
+
+	// SNI extension data (0x0000): server_name_list_len (uint16), then entries
+	// of [name_type uint8, name_len uint16, name_bytes]. This parser reads
+	// name_type as a single byte (parser.go parseSNI), not a uint16.
+	var sniData []byte
+	sniData = appendU16(sniData, 1+2+uint16(len(sniName))) // list length = type+namelen+name
+	sniData = append(sniData, 0x00)                        // name_type = host_name (uint8)
+	sniData = appendU16(sniData, uint16(len(sniName)))     // name length
+	sniData = append(sniData, sniName...)
+
+	// ALPN extension data (0x0010): alpn_list_len, then [len, name] entries.
+	var alpnBody []byte
+	for _, p := range []string{"h3", "h2"} {
+		alpnBody = append(alpnBody, byte(len(p)))
+		alpnBody = append(alpnBody, p...)
+	}
+	alpnData := appendU16(nil, uint16(len(alpnBody)))
+	alpnData = append(alpnData, alpnBody...)
+
+	// supported_versions extension data (0x002b): list_len (uint8) counting
+	// version bytes, then version values as uint16 pairs (parser.go
+	// parseSupportedVersions). TLS 1.3 (0x0304) + TLS 1.2 (0x0303).
+	svData := []byte{0x04, 0x03, 0x04, 0x03, 0x03}
+
+	// Assemble extensions.
+	var extBytes []byte
+	extBytes = appendExt(extBytes, 0x0000, sniData)
+	extBytes = appendExt(extBytes, 0x0010, alpnData)
+	extBytes = appendExt(extBytes, 0x002b, svData)
+
+	// Cipher suites.
+	var csBytes []byte
+	for _, c := range []uint16{0x1301, 0x1302} {
+		csBytes = appendU16(csBytes, c)
+	}
+
+	// ClientHello body.
+	var chBody []byte
+	chBody = appendU16(chBody, 0x0303)           // legacy_version
+	chBody = append(chBody, make([]byte, 32)...) // random
+	chBody = append(chBody, 0x00)                // session_id_len = 0
+	chBody = appendU16(chBody, uint16(len(csBytes)))
+	chBody = append(chBody, csBytes...)
+	chBody = append(chBody, 0x01, 0x00) // compression: 1 method (null)
+	chBody = appendU16(chBody, uint16(len(extBytes)))
+	chBody = append(chBody, extBytes...)
+
+	// Handshake header: type 0x01 + uint24 length + body.
+	var hs []byte
+	hs = append(hs, 0x01)
+	hs = append(hs, byte(len(chBody)>>16), byte(len(chBody)>>8), byte(len(chBody)))
+	hs = append(hs, chBody...)
+
+	// TLS record: 0x16 + version 0x0301 + uint16 length + handshake.
+	var rec []byte
+	rec = append(rec, 0x16, 0x03, 0x01)
+	rec = appendU16(rec, uint16(len(hs)))
+	rec = append(rec, hs...)
+
+	return rec
+}
+
+func appendU16(b []byte, v uint16) []byte {
+	return append(b, byte(v>>8), byte(v))
+}
+
+func appendExt(b []byte, extType uint16, data []byte) []byte {
+	b = appendU16(b, extType)
+	b = appendU16(b, uint16(len(data)))
+	return append(b, data...)
+}
+
 func TestReassembleClientHello(t *testing.T) {
 	s, _ := newTestServer(t)
 

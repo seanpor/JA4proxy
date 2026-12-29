@@ -1,0 +1,17 @@
+{
+  "status": "unavailable",
+  "reviewer": "ollama/deepseek-r1:14b",
+  "reviewer_family": "deepseek-r1",
+  "author_family": "qwen",
+  "paths": [
+    "internal/security/policy_engine.go",
+    "internal/security/policy_engine_test.go",
+    "internal/security/models.go",
+    "internal/security/pipeline.go",
+    "internal/config/loader.go",
+    "internal/server/pipeline_helpers.go",
+    "internal/server/server_test.go",
+    "internal/config/connection_policy_test.go"
+  ],
+  "error": "HTTP Error 400: Bad Request"
+}

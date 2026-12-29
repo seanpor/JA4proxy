@@ -90,17 +90,19 @@ func BuildPipelineConfig(cfg *config.Config) *security.PipelineConfig {
 		MinTLSVersionAcknowledged: cfg.TLSEnforcer.MinTLSVersionAcknowledged,
 		VersionMatchMode:          cfg.TLSEnforcer.VersionMatchMode,
 		BlockUnparsedTLS:          cfg.TLSEnforcer.BlockUnparsedTLS != nil && *cfg.TLSEnforcer.BlockUnparsedTLS,
-		MissingSNIEnabled:         cfg.SNIAnalyzer.MissingSNI.Enabled,
-		MissingSNIScore:           cfg.SNIAnalyzer.MissingSNI.Score,
-		IPLiteralSNIEnabled:       cfg.SNIAnalyzer.IPLiteralSNI.Enabled,
-		IPLiteralSNIScore:         cfg.SNIAnalyzer.IPLiteralSNI.Score,
-		DGAEnabled:                cfg.SNIAnalyzer.DGADetection.Enabled,
-		DGAScoreCap:               cfg.SNIAnalyzer.DGADetection.ScoreCap,
-		UnexpectedSNIEnabled:      cfg.SNIAnalyzer.UnexpectedSNI.Enabled,
-		UnexpectedSNIScore:        cfg.SNIAnalyzer.UnexpectedSNI.Score,
-		MaliciousSNIEnabled:       cfg.SNIAnalyzer.MaliciousSNI.Enabled,
-		MaliciousSNIScore:         cfg.SNIAnalyzer.MaliciousSNI.Score,
-		ExpectedHostnames:         expectedHostnames,
+		// Phase 875b: declarative connection policy.
+		ConnectionPolicy:     cfg.ConnectionPolicy,
+		MissingSNIEnabled:    cfg.SNIAnalyzer.MissingSNI.Enabled,
+		MissingSNIScore:      cfg.SNIAnalyzer.MissingSNI.Score,
+		IPLiteralSNIEnabled:  cfg.SNIAnalyzer.IPLiteralSNI.Enabled,
+		IPLiteralSNIScore:    cfg.SNIAnalyzer.IPLiteralSNI.Score,
+		DGAEnabled:           cfg.SNIAnalyzer.DGADetection.Enabled,
+		DGAScoreCap:          cfg.SNIAnalyzer.DGADetection.ScoreCap,
+		UnexpectedSNIEnabled: cfg.SNIAnalyzer.UnexpectedSNI.Enabled,
+		UnexpectedSNIScore:   cfg.SNIAnalyzer.UnexpectedSNI.Score,
+		MaliciousSNIEnabled:  cfg.SNIAnalyzer.MaliciousSNI.Enabled,
+		MaliciousSNIScore:    cfg.SNIAnalyzer.MaliciousSNI.Score,
+		ExpectedHostnames:    expectedHostnames,
 
 		RateLimiterEnabled: cfg.RateLimiter.Enabled,
 		RateLimiterByIP: security.StrategyConfig{
@@ -128,7 +130,7 @@ func BuildPipelineConfig(cfg *config.Config) *security.PipelineConfig {
 			TTL:        cfg.RateLimiter.ByIPJA4.TTL,
 		},
 
-		TCPAnalyzerEnabled:                   cfg.TCPAnalyzer.Enabled,
+		TCPAnalyzerEnabled:                  cfg.TCPAnalyzer.Enabled,
 		TCPAnalyzerSessionResumptionEnabled: cfg.TCPAnalyzer.SessionResumptionEnabled,
 		TCPAnalyzerMinConnectionsForSession: cfg.TCPAnalyzer.MinConnectionsForSessionCheck,
 		TCPAnalyzerShortLifespanEnabled:     cfg.TCPAnalyzer.ShortLifespanEnabled,
@@ -362,14 +364,20 @@ func cloneUint16Slice(src []uint16) []uint16 {
 	return out
 }
 
-// cloneStringSlice returns an owned copy of every element of src, or nil when
-// src is empty.
+// cloneStringSlice returns a fully owned copy of every element of src, or nil
+// when src is empty. Elements are content-copied (strings.Clone), not merely
+// header-copied: the parser builds ALPN entries with unsafeString, so the
+// source strings alias the pooled read buffer. A header copy would keep that
+// alias and a later BufferPool reuse would rewrite the contents under the
+// escaped connCtx (phase-875b, extending JA4PROXY-2026-0092).
 func cloneStringSlice(src []string) []string {
 	if len(src) == 0 {
 		return nil
 	}
 	out := make([]string, len(src))
-	copy(out, src)
+	for i := range src {
+		out[i] = strings.Clone(src[i])
+	}
 	return out
 }
 
@@ -452,4 +460,3 @@ func BuildStaticAllowlist(ips []config.StaticIPConfigYAML) map[string]bool {
 	}
 	return out
 }
-

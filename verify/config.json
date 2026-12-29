@@ -22,7 +22,7 @@
     "min_justification_len": 40,
     "calibration_min_n": 5,
     "calibration_min_precision": 0.7,
-    "review_timeout_s": 300,
+    "review_timeout_s": 2400,
     "ollama_url": "http://localhost:11434"
   }
 }

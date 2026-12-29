@@ -3,9 +3,9 @@
   "version": "deepseek-v4-flash-free-2026-08",
   "note": "Fleet churn: never leave this unpinned. Every artifact is attributed to (model, version).",
   "author": {
-    "model": "opencode/deepseek-v4-flash-free",
-    "family": "deepseek",
-    "version": "deepseek-v4-flash-free-2026-08",
+    "model": "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated",
+    "family": "qwen",
+    "version": "qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated",
     "note": "The model that authors the changes under review. The quality gate REJECTS a reviewer whose family equals this (correlated verification)."
   },
   "reviewer": {

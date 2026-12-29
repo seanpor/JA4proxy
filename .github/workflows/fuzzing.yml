@@ -72,6 +72,7 @@ jobs:
               FuzzEffectiveThresholdAndDecider
               FuzzRiskScorer
               FuzzPipelineBypassesAndHardBlocks
+              FuzzPolicyEngineEvaluate
           - pkg: "internal/redis"
             targets: >-
               FuzzVerifyPubSubHMAC

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"testing"
 
 	"github.com/sirupsen/logrus"
 	"go.yaml.in/yaml/v3"
@@ -266,9 +267,9 @@ func DefaultConfig() *Config {
 		SecurityPolicy: SecurityPolicyConfig{
 			FailOpen: boolPtr(true),
 			Subsystems: map[string]bool{
-				"redis_failure":          true,
-				"queue_saturation":       true,
-				"geo_enrichment_failure": true,
+				"redis_failure":           true,
+				"queue_saturation":        true,
+				"geo_enrichment_failure":  true,
 				"reputation_feed_failure": true,
 			},
 			CircuitBreaker: CircuitBreakerConfig{
@@ -891,19 +892,6 @@ var policyVersionNames = map[string]bool{
 	"1.3":  true,
 }
 
-// policyClientControlledKeys are predicate keys whose values are fully
-// attacker-controlled (client-chosen bytes). A negative-score rule keyed ONLY
-// on these without a cidr/ja4 anchor is spoofable and gets a WARN
-// (PHASE_875.md :183). sni_suffix and legacy_tls_version are included as
-// members of the same spoofability class as the spec's alpn/sni/tls_version.
-var policyClientControlledKeys = map[string]bool{
-	"alpn":               true,
-	"sni":                true,
-	"sni_suffix":         true,
-	"tls_version":        true,
-	"legacy_tls_version": true,
-}
-
 // normalizeConnectionPolicy resolves every nil/empty field of the connection
 // policy to its documented default and fails open on garbage enum values
 // (PHASE_875.md :147-190). It never fails the load: invalid mode /
@@ -1330,22 +1318,9 @@ func matchUsesOnlyClientControlledBytes(m *PolicyMatchYAML) bool {
 	if m == nil {
 		return false
 	}
-	found := false
-	if len(m.ALPN) > 0 {
-		found = true
-	}
-	if len(m.SNI) > 0 {
-		found = true
-	}
-	if len(m.SNISuffix) > 0 {
-		found = true
-	}
-	if len(m.TLSVersion) > 0 {
-		found = true
-	}
-	if len(m.LegacyTLSVersion) > 0 {
-		found = true
-	}
+	// At least one client-controlled predicate must be present.
+	found := len(m.ALPN) > 0 || len(m.SNI) > 0 || len(m.SNISuffix) > 0 ||
+		len(m.TLSVersion) > 0 || len(m.LegacyTLSVersion) > 0
 	// Any non-client-controlled predicate disqualifies the WARN.
 	if m.TLSParsed != nil || m.HasWeakCipher != nil || m.SNIPresent != nil ||
 		m.CountryKnown != nil || len(m.Country) > 0 || len(m.CIDR) > 0 ||
@@ -1997,12 +1972,12 @@ var ErrRedisAuthRequired = errors.New(
 // committedInsecureRedisPasswords contains known default passwords and placeholders
 // from quickstarts, documentation, and template environments.
 var committedInsecureRedisPasswords = map[string]struct{}{
-	"changeme":                         {},
+	"changeme":                        {},
 	"REPLACE_ME_SECURELY":             {},
 	"change_me_redis_strong_password": {},
-	"test-fixtures-pw":                 {},
-	"admin":                            {},
-	"password":                         {},
+	"test-fixtures-pw":                {},
+	"admin":                           {},
+	"password":                        {},
 }
 
 // ErrRedisCommittedDefaultPassword is returned by ValidateRedisAuth when a remote
@@ -2378,4 +2353,33 @@ func (c *Config) validateRateLimiterThresholds() error {
 		}
 	}
 	return nil
+}
+
+// LoadPolicyOnlyForTest loads a bare connection_policy body — the content of
+// a `connection_policy:` block WITHOUT the wrapper key (root keys like
+// `mode:`, `rules:` map directly onto ConnectionPolicyConfig) — through the
+// same strict decoding, normalization, and validation as Load. It exists so
+// tests in other packages (e.g. the internal/security policy-engine tests)
+// can exercise the config layer's guardrails without writing a temp file and
+// calling Load.
+//
+// Mirrors Load's policy half: expandEnvVars, strict yaml.Unmarshal (the
+// ConnectionPolicyConfig/PolicyRuleConfig UnmarshalYAML methods reject unknown
+// and duplicate keys), then normalizeConnectionPolicy +
+// validateConnectionPolicy. Errors are RETURNED, not t.Fatal'd — fuzz-style
+// callers treat err != nil as "invalid policy shape, rejected by the config
+// layer" and skip the input.
+func LoadPolicyOnlyForTest(t *testing.T, yamlBody string) (*ConnectionPolicyConfig, error) {
+	t.Helper()
+	expanded := expandEnvVars(yamlBody)
+	var cp ConnectionPolicyConfig
+	if err := yaml.Unmarshal([]byte(expanded), &cp); err != nil {
+		return nil, fmt.Errorf("connection_policy: %w", err)
+	}
+	cfg := Config{ConnectionPolicy: cp}
+	normalizeConnectionPolicy(&cfg)
+	if err := validateConnectionPolicy(&cfg); err != nil {
+		return nil, err
+	}
+	return &cfg.ConnectionPolicy, nil
 }

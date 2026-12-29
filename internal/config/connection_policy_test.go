@@ -181,8 +181,7 @@ func TestConnectionPolicy_RootNearMissWarns(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var warns string
-			warns = captureWarns(t, func() {
+			warns := captureWarns(t, func() {
 				_, err := loadFromString(tc.yaml)
 				if err != nil {
 					t.Fatalf("Load failed: %v", err)
