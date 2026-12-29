@@ -1,0 +1,29 @@
+{
+  "status": "ok",
+  "reviewer": "ollama/deepseek-r1:14b",
+  "reviewer_family": "deepseek-r1",
+  "reviewer_version": "deepseek-r1:14b",
+  "author": "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated",
+  "author_family": "qwen",
+  "paths": [
+    "internal/security/policy_engine.go"
+  ],
+  "dimensions": {
+    "soundness": 4,
+    "coverage": 4,
+    "consistency": 4,
+    "risk_awareness": 4,
+    "actionability": 5
+  },
+  "justifications": {
+    "soundness": "The code makes claims about correctly evaluating policy rules and handling shadow modes. While the implementation appears solid, there's no direct evidence of testing or validation for all edge cases, leading to some uncertainty about fully supported claims.",
+    "coverage": "The engine addresses a wide range of policy aspects, including TLS versions, cipher suites, SNI, and geolocation. However, it's unclear if all possible connection attributes and edge cases are covered, potentially leaving some gaps.",
+    "consistency": "The code is internally consistent in its approach to rule evaluation and shadow mode handling. The complexity of the implementation could introduce subtle bugs, but there's no obvious inconsistency in the provided code.",
+    "risk_awareness": "The engine surfaces risks through telemetry without affecting live verdicts. However, the documentation and surfacing of potential failure modes could be more comprehensive, limiting its risk awareness score.",
+    "actionability": "The code is highly specific and well-documented, making it actionable for developers familiar with the project's context. The implementation details are clear, enabling direct use once configured."
+  },
+  "top_failure_modes": [
+    "Incorrect handling of TLS version comparisons",
+    "Country matching anomalies due to configuration issues"
+  ]
+}

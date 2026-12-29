@@ -134,7 +134,11 @@ def _ollama_chat(url: str, model: str, prompt: str, timeout: int) -> str:
         "messages": [{"role": "user", "content": prompt}],
         "stream": False,
         "format": "json",
-        "options": {"temperature": 0.2, "num_ctx": 16384},
+        # num_ctx 32768: whole-file reviews of 60-90KB Go sources (e.g.
+        # internal/config/loader.go) overflow 16384 and Ollama answers HTTP
+        # 400 -> every artifact lands 'unavailable'. 32768 covers the largest
+        # single-file artifact with headroom; the R1:14b pin supports far more.
+        "options": {"temperature": 0.2, "num_ctx": 32768},
     }
     req = urllib.request.Request(
         _bounded_chat_url(url) + "/api/chat",

@@ -1,0 +1,11 @@
+{
+  "status": "unavailable",
+  "reviewer": "ollama/deepseek-r1:14b",
+  "reviewer_family": "deepseek-r1",
+  "author_family": "qwen",
+  "paths": [
+    "internal/security/policy_engine.go",
+    "internal/security/models.go"
+  ],
+  "error": "timed out"
+}

@@ -72,10 +72,13 @@ const (
 const tapEnforcedBanValuePrefix = "tap_enforce:"
 
 type PipelineSnapshot struct {
-	cfg            *PipelineConfig
-	scorer         *RiskScorer
-	decider        *ActionDecider
-	tlsEnforcer    *TLSEnforcer
+	cfg         *PipelineConfig
+	scorer      *RiskScorer
+	decider     *ActionDecider
+	tlsEnforcer *TLSEnforcer
+	// policyEngine is the compiled phase-875b connection policy (immutable;
+	// nil when connection_policy is disabled or failed to compile — fail-open).
+	policyEngine   *PolicyEngine
 	sniAnalyzer    *SNIAnalyzer
 	rateLimiter    *RateLimiter
 	tcpAnalyzer    *TCPAnalyzer
@@ -111,6 +114,7 @@ type Pipeline struct {
 	redis          RedisReader
 	log            *logrus.Logger
 	tlsEnforcer    *TLSEnforcer
+	policyEngine   *PolicyEngine // phase-875b: compiled connection policy (nil = disabled)
 	sniAnalyzer    *SNIAnalyzer
 	rateLimiter    *RateLimiter
 	tcpAnalyzer    *TCPAnalyzer
@@ -208,6 +212,12 @@ type PipelineConfig struct {
 	MinTLSVersionAcknowledged bool
 	VersionMatchMode          string
 	BlockUnparsedTLS          bool
+
+	// Phase 875b: declarative connection policy (connection_policy in
+	// proxy.yml). Normalized and validated by the config loader; the zero
+	// value is a disabled policy. Compiled into PolicyEngine by NewPipeline
+	// and ReplaceConfig.
+	ConnectionPolicy config.ConnectionPolicyConfig
 
 	// SNI analysis (Group 2)
 	MissingSNIEnabled    bool
@@ -359,6 +369,16 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 		workChan: make(chan *ConnectionContext, 20000),
 	}
 	p.tlsEnforcer = NewTLSEnforcer(buildTLSEnforcerConfig(cfg), log)
+	// Phase 875b: compile the declarative connection policy. Fail-open — a
+	// compile error (defensive only; the config layer rejects every shape that
+	// can fail here) disables the policy with a WARN rather than failing
+	// startup.
+	var policyErr error
+	p.policyEngine, policyErr = CompilePolicy(&cfg.ConnectionPolicy)
+	if policyErr != nil {
+		log.WithError(policyErr).Warn("connection policy failed to compile; policy disabled (fail-open)")
+		p.policyEngine = nil
+	}
 	p.sniAnalyzer = NewSNIAnalyzer(buildSNIAnalyzerConfig(cfg), log)
 	p.rateLimiter = NewRateLimiter(buildRateLimiterConfig(cfg), redis, log)
 	p.tcpAnalyzer = NewTCPAnalyzer(buildTCPAnalyzerConfig(cfg), redis, log)
@@ -397,6 +417,7 @@ func (p *Pipeline) newSnapshotLocked(cfg *PipelineConfig) *PipelineSnapshot {
 		scorer:         p.scorer,
 		decider:        p.decider,
 		tlsEnforcer:    p.tlsEnforcer,
+		policyEngine:   p.policyEngine,
 		sniAnalyzer:    p.sniAnalyzer,
 		rateLimiter:    p.rateLimiter,
 		tcpAnalyzer:    p.tcpAnalyzer,
@@ -438,6 +459,15 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	p.scorer = NewRiskScorer(cfg.Thresholds)
 	p.decider = NewActionDecider(cfg.Thresholds)
 	p.tlsEnforcer = NewTLSEnforcer(buildTLSEnforcerConfig(cfg), p.log)
+	// Phase 875b: rebuild the policy engine. On a compile error keep the OLD
+	// engine (fail-open — never drop a working policy on a bad reload); the
+	// config layer rejects every shape CompilePolicy can fail on, so this is
+	// defensive only.
+	if eng, err := CompilePolicy(&cfg.ConnectionPolicy); err == nil {
+		p.policyEngine = eng
+	} else {
+		p.log.WithError(err).Warn("connection policy failed to compile on reload; keeping previous policy (fail-open)")
+	}
 	p.sniAnalyzer = NewSNIAnalyzer(buildSNIAnalyzerConfig(cfg), p.log)
 	p.rateLimiter = NewRateLimiter(buildRateLimiterConfig(cfg), p.redis, p.log)
 	p.tcpAnalyzer = NewTCPAnalyzer(buildTCPAnalyzerConfig(cfg), p.redis, p.log)
@@ -775,6 +805,37 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		return result
 	}
 
+	// ── Phase 875b Step 5b: declarative connection policy ─────────────────
+	// Runs after the ban/blocklist hard blocks and before the TLS enforcer,
+	// so explicit operator blocks still beat the policy. Terminal verdicts
+	// (allow/pipeline/block/tarpit) short-circuit here; flag/score matches
+	// append risk signals that fold into the scorer in processInternalWithSnapshot.
+	// Interim limitation (fixed in 875c): the decision cache above is keyed
+	// pre-policy, so cached connections skip the policy — fail-open, and
+	// policy allow verdicts bypass the cache write below anyway.
+	var policyDec PolicyDecision
+	if snap != nil && snap.policyEngine != nil && !conn.policyEvaluated {
+		policyDec = snap.policyEngine.Evaluate(conn)
+	}
+	// Terminal block/tarpit verdicts — from an enforced rule match or from
+	// default_action — short-circuit before the TLS enforcer. Shadow-mode
+	// verdicts are counterfactual only and must not act.
+	if policyDec.Evaluated && !policyDec.Shadow &&
+		(policyDec.Action == "block" || policyDec.Action == "tarpit") {
+		reason := "policy:default"
+		if policyDec.RuleName != "" {
+			reason = "policy:" + policyDec.RuleName
+		}
+		result := &PipelineResult{
+			Action:       policyDec.Action,
+			Bypassed:     false,
+			BypassReason: reason,
+			Score:        100,
+		}
+		p.cacheResult(conn, result)
+		return result
+	}
+
 	// JA4PROXY-2026-0115: TLS version and cipher enforcement hard blocks.
 	// Evaluated synchronously before workChan enqueue so that legacy TLS versions
 	// (TLS 1.0/1.1) and prohibited weak ciphers cannot fail open to "allow" under queue saturation.
@@ -782,7 +843,10 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 	// min_tls_version, weak ciphers) — non-hard-block signals are stashed on
 	// the connection so the async worker never re-evaluates or double-counts
 	// shadow metrics (mirrors blocklistSignals, JA4PROXY-2026-0037 TOCTOU).
-	if snap != nil && snap.tlsEnforcer != nil {
+	// Phase 875b: skipped when the matched policy rule carries
+	// bypass_tls_enforcer: true (PHASE_875.md :180, :254). The enforcer's hard
+	// block still beats a policy allow unless the rule explicitly bypasses it.
+	if snap != nil && snap.tlsEnforcer != nil && !conn.policyBypassTLSEnforcer {
 		tlsSigs, hardBlock := snap.tlsEnforcer.CheckWithInfo(conn)
 		if hardBlock {
 			result := &PipelineResult{
@@ -797,6 +861,22 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		}
 		conn.tlsSignals = tlsSigs
 		conn.tlsEvaluated = true
+	}
+
+	// Phase 875b: policy allow fast-path. A terminal allow verdict (rule match
+	// or default_action: allow) returns allow WITHOUT caching, so ban:{ip} and
+	// feed refreshes take effect on the very next connection. Enforcer hard
+	// blocks above already won unless the matched rule set bypass_tls_enforcer.
+	if policyDec.Evaluated && !policyDec.Shadow && policyDec.Action == "allow" {
+		reason := "policy:default_allow"
+		if policyDec.RuleName != "" {
+			reason = "policy:" + policyDec.RuleName
+		}
+		return &PipelineResult{
+			Action:       "allow",
+			Bypassed:     true,
+			BypassReason: reason,
+		}
 	}
 
 	if p.Sync {
@@ -850,8 +930,6 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 	ja4tConsumer := snap.ja4tConsumer
 	offenseCounter := snap.offenseCounter
 	ja4xBlacklist := snap.ja4xBlacklist
-
-
 
 	// ── 1. HARD BLOCKS (Blacklists, etc.)
 	if block, reason := p.checkHardBlocksWithSnapshot(conn, snap); block {
@@ -932,6 +1010,15 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 		} else {
 			signals = append(signals, tlsSigs...)
 		}
+	}
+
+	// Phase 875b: policy flag/score signals (non-terminal Step 5b matches).
+	// Evaluate ran exactly once in Process() and appended them to conn's
+	// inline telemetry; fold them in here so the scorer sees each exactly
+	// once. PolicySignals() is zero-alloc on the common path (slices the
+	// inline array). Shadow mode appends nothing, so this is a no-op there.
+	if conn.policyEvaluated {
+		signals = append(signals, conn.PolicySignals()...)
 	}
 
 	// Phase 203b — JA4 prefix vs negotiated TLS version mismatch.
@@ -1108,7 +1195,6 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 		// Worker saturated — drop rather than block the pipeline (JA4PROXY-2026-0102)
 		metrics.BeaconingJobsDroppedTotal.Inc()
 	}
-
 
 	// phase-828a: compute counterfactuals at every dial, not only at dial 0.
 	//

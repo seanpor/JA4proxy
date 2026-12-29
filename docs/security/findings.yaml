@@ -4331,7 +4331,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/server_test.go::TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy
-  closed_commit: ''
+  closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   cvss_v3_1:
     score: 7.5
     vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
@@ -4369,7 +4369,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/tls_reassembly_test.go::TestReassembleClientHello_ProxyStripNoPrepend
-  closed_commit: ''
+  closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   cvss_v3_1:
     score: 7.5
     vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
@@ -4407,7 +4407,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/tls_version_bypass_test.go::TestCheckWithInfo_BlockUnparsedTLS
-  closed_commit: ''
+  closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   notes: 'Defect 3 of PHASE_875 Background. Fix in 875a: zero-alloc stack anomaly flags on ClientHelloInfo
     (preserving err == nil compatibility and the <= 8 alloc budget) + canonical rank table + block_unparsed_tls.
     Landed in 875a: anomaly flags wired through parser + PopulateTLSFingerprints + CheckWithInfo; canonical
@@ -4547,7 +4547,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_ShippedProxyYMLSectionParity
-  closed_commit: ''
+  closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   notes: 'Config defect from PHASE_875 Background (second bullet). Must land before strict tls_enforcer
     key checking so proxy.yml startup does not break. Landed in 875a - tcp_analyzer/mtls/asn_classifier
     unindented to column 0; regression test pins top-level binding and shipped TLS posture.'
@@ -4580,7 +4580,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_TLSEnforcer_AllKeysBind
-  closed_commit: ''
+  closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   notes: 'Config defect from PHASE_875 Background (first bullet). Fix in 875a alongside the strict parser
     and new keys. Landed in 875a - all 14 keys bound, strict UnmarshalYAML(*yaml.Node) rejects unknown and
     duplicate keys, fail-open normalization for every default. Regression suite
@@ -4614,7 +4614,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/tls_version_bypass_test.go::TestCheckWithInfo_WeakCipherEvaluatedAfterTLS10Signal
-  closed_commit: ''
+  closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   notes: Discovered during Phase 875 investigation; not covered by any numbered defect in PHASE_875 Background,
     but mandated by PHASE_875 line 52 (all applicable bugs must be logged). Landed in 875a - single-pass
     CheckWithInfo evaluates SSLv3, block_unparsed_tls, min_tls_version and block_weak_ciphers without early

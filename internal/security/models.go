@@ -132,6 +132,39 @@ type ConnectionContext struct {
 	// blocklistChecked pattern. Safe to mutate: same happens-before ordering
 	// as tlsSignals.
 	tlsEvaluated bool
+
+	// ------------------------------------------------------------------
+	// Phase 875b: declarative connection policy evaluation state.
+	// Written only by the policy engine (PolicyEngine.Evaluate) in Step 5b
+	// before the TLS enforcer check; read by process()/wiring to apply the
+	// decision and fold policy signals into the scorer.
+	// ------------------------------------------------------------------
+	// policyEvaluated guards against double evaluation on retry paths.
+	policyEvaluated bool
+	// policyAction is the verdict the engine reached: the matched rule's
+	// action, or the configured default_action on a default fallthrough.
+	policyAction string
+	// policyRuleName is the matched rule's name ("" on default fallthrough).
+	policyRuleName string
+	// policyMatchTag hashes (action, rule, bypass) so 875c's policy cache
+	// key never collides across different rule sets.
+	policyMatchTag uint64
+	// policyEpoch is the engine epoch the decision belongs to; 875c fences
+	// stale cached verdicts with SetIfEpoch.
+	policyEpoch uint64
+	// policyBypassTLSEnforcer skips the enforcer block when the matched rule
+	// set bypass_tls_enforcer: true.
+	policyBypassTLSEnforcer bool
+	// Inline telemetry storage for policy signals/shadow records. Beyond
+	// policyMaxInlineTelemetry entries the excess spills to the overflow
+	// slices; accessors merge inline+overflow with zero allocs on the common
+	// path. Written only by the engine's addPolicySignal/addPolicyShadow.
+	policySignalsInline   [policyMaxInlineTelemetry]RiskSignal
+	policySignalCount     int
+	policySignalsOverflow []RiskSignal
+	policyShadowsInline   [policyMaxInlineTelemetry]PolicyShadowRecord
+	policyShadowCount     int
+	policyShadowsOverflow []PolicyShadowRecord
 }
 
 // PipelineResult is the outcome of processing one connection.
