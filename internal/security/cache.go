@@ -6,6 +6,7 @@ package security
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,10 +30,15 @@ import (
 // controls (false negative). Callers MUST build the key with decisionCacheKey.
 type DecisionCache struct {
 	mu       sync.RWMutex
-	data     map[string]cacheEntry
+	data     map[policyCacheKey]cacheEntry
 	limit    int
 	allowTTL time.Duration
 	blockTTL time.Duration
+	// epoch fences stale async workers (phase-875c). Every reload that changes
+	// a decision-relevant surface calls Clear, which bumps this under the same
+	// lock hold; a worker that captured an old snapshot cannot cache its result
+	// afterwards because SetIfEpoch rejects the stale epoch.
+	epoch atomic.Uint64
 	// now is injectable for deterministic tests; defaults to time.Now.
 	now func() time.Time
 }
@@ -62,7 +68,7 @@ func NewDecisionCache(limit int, allowTTL, blockTTL time.Duration) *DecisionCach
 		blockTTL = defaultBlockTTL
 	}
 	return &DecisionCache{
-		data:     make(map[string]cacheEntry),
+		data:     make(map[policyCacheKey]cacheEntry),
 		limit:    limit,
 		allowTTL: allowTTL,
 		blockTTL: blockTTL,
@@ -72,8 +78,12 @@ func NewDecisionCache(limit int, allowTTL, blockTTL time.Duration) *DecisionCach
 
 // Get returns the cached decision for key, or (nil, false) on a miss. An entry
 // whose TTL has elapsed is treated as a miss and removed (expiry-on-read).
-func (c *DecisionCache) Get(key string) (*PipelineResult, bool) {
-	if key == "" {
+//
+// Phase 875c: the returned *PipelineResult is a shallow COPY of the stored
+// entry, never the shared pointer. Callers stamp res.Dial (and overlay fresh
+// shadow telemetry) on the copy without racing writers that hold the entry.
+func (c *DecisionCache) Get(key policyCacheKey) (*PipelineResult, bool) {
+	if key == (policyCacheKey{}) {
 		return nil, false
 	}
 	now := c.now()
@@ -92,14 +102,15 @@ func (c *DecisionCache) Get(key string) (*PipelineResult, bool) {
 		c.mu.Unlock()
 		return nil, false
 	}
-	return e.res, true
+	cp := *e.res
+	return &cp, true
 }
 
 // Set stores a decision under key. The TTL is chosen from res.Action: "allow"
 // uses the long ALLOW TTL; every other action uses the short BLOCK TTL
 // (ADR-003). Empty keys and nil results are ignored.
-func (c *DecisionCache) Set(key string, res *PipelineResult) {
-	if key == "" || res == nil {
+func (c *DecisionCache) Set(key policyCacheKey, res *PipelineResult) {
+	if key == (policyCacheKey{}) || res == nil {
 		return
 	}
 	ttl := c.blockTTL
@@ -157,10 +168,78 @@ func (c *DecisionCache) SetTTLs(allowTTL, blockTTL time.Duration) {
 	}
 }
 
-// decisionCacheKey builds the composite per-client cache key. It combines the
-// client IP and the JA4 so that neither a shared JA4 (many clients, one
-// fingerprint) nor a shared NAT egress IP (one address, many fingerprints)
-// causes one client's decision to be served to another. JA4PROXY-2026-0087.
-func decisionCacheKey(clientIP, ja4 string) string {
-	return clientIP + "|" + ja4
+// Epoch returns the current cache epoch.
+func (c *DecisionCache) Epoch() uint64 { return c.epoch.Load() }
+
+// Clear wipes all entries, atomically bumps the epoch, and returns the new
+// epoch. The wipe and the bump happen under one lock hold, so a concurrent
+// SetIfEpoch(oldEpoch) either lands before the bump (entry survives — it was
+// computed under the old config and is fenced from future hits by the epoch
+// in its key) or fails afterwards.
+func (c *DecisionCache) Clear() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.data = make(map[policyCacheKey]cacheEntry, len(c.data))
+	c.epoch.Add(1)
+	return c.epoch.Load()
+}
+
+// SetIfEpoch stores res only when the cache epoch still equals epoch — the
+// stale-worker fence. A worker that captured snapshot epoch E cannot cache a
+// result computed under a config the pipeline has since replaced. Returns
+// whether the write landed.
+func (c *DecisionCache) SetIfEpoch(key policyCacheKey, res *PipelineResult, epoch uint64) bool {
+	if key == (policyCacheKey{}) || res == nil {
+		return false
+	}
+	// Fast reject without taking the lock.
+	if c.epoch.Load() != epoch {
+		return false
+	}
+	ttl := c.blockTTL
+	if res.Action == "allow" {
+		ttl = c.allowTTL
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Authoritative re-check under the write lock: the epoch may have advanced
+	// between the load and the lock acquisition.
+	if c.epoch.Load() != epoch {
+		return false
+	}
+	if len(c.data) >= c.limit {
+		c.evictLocked(c.now())
+	}
+	c.data[key] = cacheEntry{res: res, expiresAt: c.now().Add(ttl)}
+	return true
+}
+
+// policyCacheKey is the epoch+policy-fenced composite cache key (phase-875c).
+//
+//   - Epoch fences stale async workers and post-reload readers: an entry
+//     written under a replaced config can never be served again.
+//   - Tag separates policy-matched entries from non-matched ones, so a
+//     policy-allow entry for (IP, JA4) never collides with a scored entry for
+//     the same (IP, JA4) — a rule whose action changes on reload invalidates
+//     every entry implicitly via Epoch.
+//   - IP + JA4 preserve per-client granularity (JA4PROXY-2026-0087).
+//
+// The struct is value-typed so building a key is allocation-free: the string
+// fields are reused from the connection/context, never concatenated.
+type policyCacheKey struct {
+	Epoch uint64
+	Tag   uint64
+	IP    string
+	JA4   string
+}
+
+// decisionCacheKey builds the legacy (epoch-0, tag-0) composite per-client
+// cache key. It combines the client IP and the JA4 so that neither a shared
+// JA4 (many clients, one fingerprint) nor a shared NAT egress IP (one address,
+// many fingerprints) causes one client's decision to be served to another.
+// JA4PROXY-2026-0087. Phase 875c: returns policyCacheKey — the 2-arg call
+// shape is preserved, and pipelines that have never reloaded (epoch 0, no
+// policy tag) hit entries written with this key.
+func decisionCacheKey(clientIP, ja4 string) policyCacheKey {
+	return policyCacheKey{IP: clientIP, JA4: ja4}
 }

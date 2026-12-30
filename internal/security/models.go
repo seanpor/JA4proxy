@@ -183,4 +183,13 @@ type PipelineResult struct {
 	// provisional; anything that treats it as a verdict is reading a
 	// placeholder as a finding.
 	Deferred bool
+
+	// Enrichment outcomes, phase-875c. The async scoring worker writes these
+	// HERE — never on the shared ConnectionContext — so HandleConn's event
+	// emission cannot race the worker (the former conn.JA4X/ASN/ASNOrg race).
+	// The synchronous path fills them the same way; the final event reads
+	// them from this result.
+	JA4X   string
+	ASN    uint32
+	ASNOrg string
 }
