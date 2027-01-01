@@ -28,7 +28,7 @@ import (
 // reachable directly.
 func fillWorkChan(p *Pipeline) {
 	for i := 0; i < cap(p.workChan); i++ {
-		p.workChan <- &ConnectionContext{}
+		p.workChan <- workItem{conn: &ConnectionContext{}}
 	}
 }
 

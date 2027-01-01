@@ -149,11 +149,13 @@ func TestClassify_WrapperMatchesClassifyAndLookup(t *testing.T) {
 	}
 }
 
-// The plumbing that actually matters: Process must leave the provenance on the
-// ConnectionContext, because that struct is what cmd/ja4pd marshals into the
-// ECS connection event. A classifier that resolves the ASN correctly is worth
-// nothing if the value never leaves the classifier — which was the bug.
-func TestPipeline_ProcessRecordsASNProvenanceOnContext(t *testing.T) {
+// The plumbing that actually matters: Process must surface the provenance on
+// the PipelineResult, because that is what the ECS connection event reads
+// (phase-875c: the async worker must never mutate conn fields — the old
+// conn.ASN write raced HandleConn's event emission). A classifier that
+// resolves the ASN correctly is worth nothing if the value never leaves the
+// classifier — which was the bug.
+func TestPipeline_ProcessRecordsASNProvenanceOnResult(t *testing.T) {
 	p := NewPipeline(&PipelineConfig{
 		Whitelist: map[string]bool{},
 		Blacklist: map[string]bool{},
@@ -168,13 +170,13 @@ func TestPipeline_ProcessRecordsASNProvenanceOnContext(t *testing.T) {
 		ClientIP: "86.40.7.11",
 		JA4:      "t13d1516h2_8daaf6152771_b0da82dd1658",
 	}
-	p.Process(context.Background(), conn)
+	res := p.Process(context.Background(), conn)
 
-	if conn.ASN != 15502 {
-		t.Errorf("conn.ASN = %d, want 15502 — the pipeline resolved it and "+
-			"dropped it, so the connection event carries no provenance", conn.ASN)
+	if res.ASN != 15502 {
+		t.Errorf("result.ASN = %d, want 15502 — the pipeline resolved it and "+
+			"dropped it, so the connection event carries no provenance", res.ASN)
 	}
-	if conn.ASNOrg != "Vodafone Ireland" {
-		t.Errorf("conn.ASNOrg = %q, want %q", conn.ASNOrg, "Vodafone Ireland")
+	if res.ASNOrg != "Vodafone Ireland" {
+		t.Errorf("result.ASNOrg = %q, want %q", res.ASNOrg, "Vodafone Ireland")
 	}
 }

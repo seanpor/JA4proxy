@@ -4441,15 +4441,18 @@ findings:
     config_sha256: 8ce10f3b2cfe28c4
     note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
   due: '2027-02-24'
-  status: IN_PROGRESS
+  status: FIXED
   supersedes: []
   depends_on: []
-  regression_test: ''
+  regression_test: internal/server/server_875c_wiring_test.go::TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent
   closed_commit: ''
   notes: 'Defect 4 of PHASE_875 Background. Cluster spanning internal/server/{server.go,health.go} (875a)
     and internal/security/pipeline.go wiring in internal/server (875c). 875a portion landed - GeoIP hoisted
     outside the parse-error branch under geoIPMu.RLock, ClientAddr normalized via Unmap, health.go presence
-    check guarded. 875c portion pending - StartBackgroundWorkers + OnScored wiring.'
+    check guarded. 875c portion landed - Serve calls Pipeline.StartBackgroundWorkers(ctx), NewWithConfigPath
+    registers OnScored emitting EventPhaseFinal (reading Cfg under Mu.RLock), HandleConn emits
+    EventPhaseProvisional iff Deferred. Regression tests: TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent,
+    TestNewWithConfigPath_WiresOnScoredFinalEvent, TestHandleConn_EventPhaseSplit.'
   github_issue: 809
 - id: JA4PROXY-2026-0138
   title: DecisionCache Dial data race and stale-snapshot unguarded cache writes
@@ -4477,16 +4480,20 @@ findings:
     config_sha256: 8ce10f3b2cfe28c4
     note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
   due: '2027-01-25'
-  status: OPEN
+  status: FIXED
   supersedes: []
   depends_on: []
-  regression_test: ''
+  regression_test: internal/security/pipeline_875c_test.go::TestWorkItem_StaleWorkerResurrectionRejected
   closed_commit: ''
   cvss_v3_1:
     score: 4.0
     vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:L
-  notes: 'Defect 5 of PHASE_875 Background. Fix in 875c: workItem{conn, snap} enqueue-time snapshot, epoch-fenced
-    DecisionCache (SetIfEpoch) + immutable copy-on-read Dial.'
+  notes: 'Defect 5 of PHASE_875 Background. Fixed in 875c: workItem{conn, snap} enqueue-time snapshot,
+    epoch-fenced DecisionCache (Clear/Epoch/SetIfEpoch, JA4 + policy-allow cache guards, feed-swap and
+    reload epoch bumps) + copy-on-read Get with private Dial stamp. Regression tests:
+    TestWorkItem_StaleWorkerResurrectionRejected (stale snapshot write rejected), TestStep6_CacheHitOverlaysFreshTelemetry
+    (copy-on-read, cached entry untouched), TestReplaceConfig_CacheInvalidation, TestFeedSwap_ClearsCacheEpoch,
+    TestConcurrent_ProcessReloadUpdateSets_875c.'
   github_issue: 810
 - id: JA4PROXY-2026-0139
   title: ConnectionContext telemetry fields mutated across workChan without synchronisation
@@ -4511,13 +4518,16 @@ findings:
     config_sha256: 8ce10f3b2cfe28c4
     note: Phase 875 investigation; latent TLS hot-path defect, fixes land in 875a/875c
   due: '2027-02-24'
-  status: OPEN
+  status: FIXED
   supersedes: []
   depends_on: []
-  regression_test: ''
+  regression_test: internal/security/asn_provenance_test.go::TestPipeline_ProcessRecordsASNProvenanceOnResult
   closed_commit: ''
-  notes: 'Defect 6 of PHASE_875 Background. Fix in 875c: copy-on-enqueue or worker-local telemetry writes
-    in internal/security/pipeline.go.'
+  notes: 'Defect 6 of PHASE_875 Background. Fixed in 875c: JA4X extraction moved synchronous before the
+    workChan hand-off; the async worker writes ASN/ASNOrg/JA4X to PipelineResult, never conn; EmitConnectionEvent
+    reads result provenance. Regression tests: TestPipeline_ProcessRecordsASNProvenanceOnResult,
+    TestNewWithConfigPath_WiresOnScoredFinalEvent (event carries result ASN/ASNOrg/JA4X), plus -race
+    TestConcurrent_ProcessReloadUpdateSets_875c.'
   github_issue: 811
 - id: JA4PROXY-2026-0140
   title: proxy.yml indents tcp_analyzer, mtls and asn_classifier under tls_enforcer
