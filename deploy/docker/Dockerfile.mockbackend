@@ -6,7 +6,7 @@ COPY internal/test/nullbackend/main.go .
 RUN go mod init nullbackend && go mod tidy
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /nullbackend main.go
 
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Non-root user (JA4PROXY DS-0002: containers must not run as root). It binds a
 # non-privileged port (8443) so it works under cap_drop=ALL in compose.
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates curl && \
