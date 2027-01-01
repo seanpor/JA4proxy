@@ -6,7 +6,7 @@
 # `apk upgrade` on alpine 3.24 clears musl-utils/zlib. The root `proxy.py` Python
 # prototype was archived in Phase 128 (5afeba2), so it is no longer copied and the
 # coverage target is the surviving `src/` package.
-FROM python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+FROM python:3.15.3-alpine3.24@sha256:8dd93c7c85ffa0a934cdbc771f47a0ed90866abb0a0a06ecc3a158764db1d9f1
 
 # Patch base OS packages to clear any pending CVEs.
 RUN apk upgrade --no-cache
