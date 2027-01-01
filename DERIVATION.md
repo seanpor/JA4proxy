@@ -250,3 +250,91 @@ the ALPN/SNI content-aliasing escape path discovered during wiring.
 
 - Author: `strata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated` (family `qwen`).
 - Reviewer (quality gate): `ollama/deepseek-r1:14b` (family `deepseek-r1`).
+
+---
+
+# 875c — Pipeline Integration, Epoch-Fenced Cache, Atomic Reload (2026-12-30)
+
+## What changed and why
+
+Sub-phase 875c of PHASE_875.md (flow :242–273, lifecycle :276–285). Branch
+`phase-875c-pipeline-integration`. Full implementation record:
+`docs/phases/PHASE_875_notes.md`.
+
+- `cache.go`: epoch-fenced `DecisionCache` — `policyCacheKey{Epoch,Tag,IP,JA4}`,
+  `Epoch()/Clear()/SetIfEpoch()`, copy-on-read `Get`. Kills the shared-pointer
+  `Dial` stamp race and post-reload stale-verdict resurrection.
+- `pipeline.go`: `process()` reordered to Steps 5a–9 (SSLv3 unconditional at
+  5a; policy terminal block/tarpit bypass queue AND cache; single-eval 5c;
+  epoch-fenced Step 6 cache Get with fresh-telemetry overlay; ban/blocklist at
+  Step 7 always beat allow; uncached policy-allow at Step 8; `workItem{conn,snap}`
+  at Step 9). JA4X extraction moved synchronous; ASN/ASNOrg/JA4X written to
+  `PipelineResult`, never `conn` (fixes HandleConn/worker race).
+  `ReplaceConfig` content-hashes policy/enforcer and clears the cache only on
+  change; feed-swap hook (`BlocklistManager.SetOnFeedSwap`) bumps the epoch.
+- `server.go`: `reloadMu` + compile/validate-before-mutate; GeoIP swap under
+  `geoIPMu.Lock` with close-after-swap + cache clear;
+  `require_geoip_for_country_rules` fail-closed at cold start and reload;
+  `Serve` starts `StartBackgroundWorkers` (production previously never started
+  scoring workers); `OnScored` wired (reads Cfg under Mu.RLock, emits Final);
+  `HandleConn` emits Provisional iff Deferred.
+- `events.go`: final event reads `result.ASN/ASNOrg/JA4X` (was connCtx — race).
+
+## Assumptions (checkable)
+
+1. `conn` writes in `process()` happen-before worker reads via the workChan
+   send/receive (Go memory model) and before HandleConn's post-Process reads
+   (same goroutine). JA4X/policy/tlsSignals stashes rely on this.
+2. `Get` returns a shallow copy: `Signals` backing array and `Counterfactuals`
+   map are shared with the cached entry — the overlay therefore allocates a
+   new slice and never mutates in place; nothing mutates Counterfactuals.
+3. `SetIfEpoch`'s authoritative epoch re-check under the write lock closes the
+   load-then-lock window; `Clear()` wipes+bumps under one lock hold.
+4. JSON marshaling of `ConnectionPolicyConfig`/`TLSEnforcerConfig` is
+   deterministic for equal values (plain structs, pointers by value, no maps
+   with unstable order) — equal configs hash equal.
+5. Policy `allow` never reads/writes the cache (Steps 6/7 guards + Step 8), so
+   a ban written after an allow blocks the next connection.
+6. SSLv3 at 5a precedes policy eval per spec :243–246/:179;
+   `bypass_tls_enforcer` gates only 5c (:254).
+7. `geoip2.Reader.Close` after the pointer swap is safe: LookupCountry reads
+   the pointer under geoIPMu.RLock, so no reader can hold the old pointer
+   after the swap+close under Lock.
+8. Terminal policy block/tarpit beating ban:{ip} is the spec's order (:249
+   returns before Step 7); ban still beats allow (:261).
+
+## Checks run
+
+- `go build ./...`, `go vet ./...` → clean.
+- `go test ./... -count=1` → full suite green.
+- `go test -race ./internal/security/ ./internal/server/ ./cmd/ja4pd/` → clean
+  (cmd/ja4pd exercises Serve+HandleConn+workers+OnScored end-to-end).
+- Named invariants green: TestOpenMetricsExpositionStandards,
+  TestDialZero_NonBlockingInvariantProof, TestProperty_HardBlockBannedIPInvariant.
+- `TestPolicyEvaluateZeroAlloc` + benchmarks: ~26 ns/op, 0 B/op, 0 allocs/op.
+- New 875c tests: stale-worker resurrection fence, Step 6 overlay (no stale
+  replay across SNIs, Dial copy, cached entry untouched), post-allow ban
+  non-bypass, bypass_tls_enforcer async, ReplaceConfig hash-gated invalidation,
+  feed-swap epoch bump, concurrent Process/UpdateSets/ReplaceConfig/Clear,
+  GeoIP fail-closed cold-start/reload + rollback + swap (hand-built minimal
+  MMDB in writeTestMMDB).
+- `make lint-go` → golangci-lint 0 issues, mod verify, govulncheck clean.
+- `make preflight` (lint + scan + scan-regression + test + test-race) → running.
+- Independent critic subagent was unavailable (harness token cap corrupted its
+  output — hallucinated findings in a nonexistent src/main.py); independence
+  via the pinned different-family Ollama reviewer (gates.py review).
+
+## Model
+
+- Author: `strata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated` (family `qwen`).
+- Reviewer (quality gate): `ollama/deepseek-r1:14b` (family `deepseek-r1`).
+
+## 875c supplement (2026-12-30)
+
+- Added `internal/server/server_875c_wiring_test.go` pinning JA4PROXY-2026-0137
+  (Serve starts background workers; NewWithConfigPath registers OnScored
+  emitting EventPhaseFinal with result provenance) and the HandleConn
+  Provisional/Final phase split. Updated `docs/security/findings.yaml`:
+  JA4PROXY-2026-0137/0138/0139 -> FIXED with regression_test entries
+  (`findings_register.py validate` OK). `go vet ./...` clean, gofmt clean on
+  touched files, targeted `-race` + full security/server tests green.

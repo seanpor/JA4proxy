@@ -39,6 +39,10 @@ type Server struct {
 	ActiveConns int64
 	Mu          sync.RWMutex
 
+	// reloadMu serialises Server.Reload (phase-875c): concurrent SIGHUP and
+	// pub-sub reloads must not interleave their compile/validate/swap steps.
+	reloadMu sync.Mutex
+
 	// geoIPMu guards GeoIP against concurrent Reload swaps (Phase 875).
 	// LookupCountry takes RLock; Reload takes Lock to swap the reader and
 	// safely close the old one.
@@ -55,11 +59,11 @@ type Server struct {
 
 	HealthState *health.State
 
-	StreamEventQueue chan []byte
-	StreamHMACSecret string
-	NodeID           string
-	ConnSeq              uint64
-	BuffersReturnedEarly int64
+	StreamEventQueue       chan []byte
+	StreamHMACSecret       string
+	NodeID                 string
+	ConnSeq                uint64
+	BuffersReturnedEarly   int64
 	lastAcceptOverflowNano int64
 
 	// Lowercase field aliases for backwards compatibility with tests in package main
@@ -127,6 +131,21 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	pipelineCfg := BuildPipelineConfig(cfg)
 	p := security.NewPipeline(pipelineCfg, rc, log)
 
+	// Phase 875c: open GeoIP and run the country-rule fail-closed check BEFORE
+	// spawning background work, so an aborted cold start leaks nothing.
+	var geoReader *geoip2.Reader
+	if cfg.GeoIP.DBPath != "" {
+		if reader, err := geoip2.Open(cfg.GeoIP.DBPath); err == nil {
+			geoReader = reader
+		} else if log != nil {
+			log.WithError(err).Warn("proxy: failed to open GeoIP DB; country lookup disabled")
+		}
+	}
+	if err := checkGeoIPForCountryRules(cfg, geoReader); err != nil {
+		_ = rc.Close()
+		return nil, err
+	}
+
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -182,6 +201,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		Log:              log,
 		Pipeline:         p,
 		Redis:            rc,
+		GeoIP:            geoReader,
 		Dispatcher:       disp,
 		AcceptSem:        make(chan struct{}, maxConns),
 		TarpitPerIP:      make(map[string]int),
@@ -197,6 +217,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		log:              log,
 		pipeline:         p,
 		redis:            rc,
+		geoIP:            geoReader,
 		dispatcher:       disp,
 		acceptSem:        make(chan struct{}, maxConns),
 		tarpitPerIP:      make(map[string]int),
@@ -213,13 +234,21 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		srv.ReloadTrustedCIDRs(ctx, cfg)
 	}()
 
-	if cfg.GeoIP.DBPath != "" {
-		if reader, err := geoip2.Open(cfg.GeoIP.DBPath); err == nil {
-			srv.GeoIP = reader
-			srv.geoIP = reader
-		} else if log != nil {
-			log.WithError(err).Warn("proxy: failed to open GeoIP DB; country lookup disabled")
+	// Phase 875c: the async scoring worker publishes the FINAL event here.
+	// HandleConn emits EventPhaseProvisional for Deferred results (the stub
+	// returned before scoring), so without this hook the real score, signals
+	// and provenance would never reach the SIEM. Read Cfg under Mu.RLock —
+	// Reload swaps the pointer. Must be registered before Serve starts the
+	// background workers.
+	p.OnScored = func(conn *security.ConnectionContext, result *security.PipelineResult) {
+		srv.Mu.RLock()
+		c := srv.Cfg
+		srv.Mu.RUnlock()
+		backend := ""
+		if c != nil {
+			backend = c.Proxy.BackendHost
 		}
+		srv.EmitConnectionEvent(conn, result, backend, EventPhaseFinal)
 	}
 
 	return srv, nil
@@ -231,6 +260,15 @@ func (s *Server) Start(ctx context.Context) error {
 }
 
 func (s *Server) Serve(ctx context.Context) {
+	// Phase 875c (PHASE_875.md :276): start the async scoring workers — and
+	// the bounded beaconing/audit/enrichment workers — bound to the serve
+	// context. OnScored was registered by NewWithConfigPath. Nothing else in
+	// production starts these: without this call queued connections were
+	// never scored and workChan eventually saturated to fail-open. Nil-guard
+	// for minimal test servers constructed without a pipeline.
+	if s.Pipeline != nil {
+		s.Pipeline.StartBackgroundWorkers(ctx)
+	}
 	s.StartStreamEventWorkers(ctx)
 	go s.StartIntegrityWorker(ctx)
 
@@ -361,8 +399,6 @@ func (s *Server) AdmitConn(conn net.Conn) bool {
 		return false
 	}
 }
-
-
 
 // LookupCountry resolves the ISO-3166 alpha-2 country code for ip using the
 // loaded GeoIP database. It takes geoIPMu.RLock so a concurrent Reload cannot
@@ -595,7 +631,15 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 			"src_port":    connCtx.ClientPort,
 		}).Info("proxy: connection decision")
 	}
-	s.EmitConnectionEvent(connCtx, result, cfg.Proxy.BackendHost, EventPhaseFinal)
+	// Phase 875c: a Deferred result is the pre-scoring stub — publish it as
+	// provisional; the worker's OnScored hook emits the final event with the
+	// real score. Everything else (cache hits, sync hard blocks, allow
+	// fast-paths) is already a verdict.
+	phase := EventPhaseFinal
+	if result.Deferred {
+		phase = EventPhaseProvisional
+	}
+	s.EmitConnectionEvent(connCtx, result, cfg.Proxy.BackendHost, phase)
 
 	switch result.Action {
 	case "allow", "flag", "rate_limit":
@@ -624,6 +668,12 @@ func (s *Server) Drain(timeoutSeconds int) {
 }
 
 func (s *Server) Reload() error {
+	// Phase 875c (PHASE_875.md :281-284): serialise reloads and compile /
+	// validate everything BEFORE mutating s.Pipeline or s.Cfg — a failed
+	// reload must leave the live configuration completely untouched.
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
 	cfgPath := s.CfgPath
 	if cfgPath == "" {
 		cfgPath = "config/proxy.yml"
@@ -633,6 +683,37 @@ func (s *Server) Reload() error {
 		metrics.ConfigReloadFailuresTotal.Inc()
 		return err
 	}
+	// config.Load already validated the TLS enforcer YAML (phase-875a);
+	// compile the connection policy here so a bad policy aborts the reload
+	// before any mutation (ReplaceConfig's keep-old-engine path remains as a
+	// defensive second layer).
+	if _, err := security.CompilePolicy(&newCfg.ConnectionPolicy); err != nil {
+		metrics.ConfigReloadFailuresTotal.Inc()
+		return fmt.Errorf("connection policy compile failed: %w", err)
+	}
+
+	// GeoIP: open the replacement reader before touching live state.
+	var newGeo *geoip2.Reader
+	if newCfg.GeoIP.DBPath != "" {
+		reader, openErr := geoip2.Open(newCfg.GeoIP.DBPath)
+		if openErr == nil {
+			newGeo = reader
+		} else if cerr := checkGeoIPForCountryRules(newCfg, nil); cerr != nil {
+			// Fail-CLOSED: country rules without a GeoIP DB would silently
+			// stop matching — abort the reload, keep the old config.
+			metrics.ConfigReloadFailuresTotal.Inc()
+			return fmt.Errorf("geoip open failed: %w (%v)", openErr, cerr)
+		} else if s.Log != nil {
+			// Fail-open: keep the previous reader rather than dropping
+			// country lookups on a transient file error.
+			s.Log.WithError(openErr).Warn("proxy: GeoIP reload failed; keeping previous reader")
+		}
+	}
+	if cerr := checkGeoIPForCountryRules(newCfg, newGeo); cerr != nil {
+		metrics.ConfigReloadFailuresTotal.Inc()
+		return cerr
+	}
+
 	pipelineCfg := BuildPipelineConfig(newCfg)
 	if s.Redis != nil && s.Redis.GetString(context.Background(), "attack_mode:escalate") == "1" {
 		pipelineCfg.AutoEscalate.Enabled = true
@@ -645,6 +726,29 @@ func (s *Server) Reload() error {
 			}
 		}
 	}
+
+	// GeoIP swap under geoIPMu.Lock, BEFORE ReplaceConfig, so the new
+	// policy's country rules never evaluate against the old DB. Close the
+	// old reader only after the swap — no LookupCountry can still hold it
+	// (readers take RLock and read the pointer inside the lock). A swap
+	// invalidates cached country-dependent verdicts: Clear() bumps the
+	// epoch, fencing stale workChan writes (PHASE_875.md :284).
+	s.geoIPMu.Lock()
+	oldGeo := s.GeoIP
+	swapped := false
+	if newGeo != nil || newCfg.GeoIP.DBPath == "" {
+		s.GeoIP = newGeo
+		s.geoIP = newGeo
+		swapped = oldGeo != newGeo
+	}
+	s.geoIPMu.Unlock()
+	if swapped {
+		if oldGeo != nil {
+			_ = oldGeo.Close()
+		}
+		s.Pipeline.ClearDecisionCache()
+	}
+
 	s.Pipeline.ReplaceConfig(pipelineCfg)
 	s.Mu.Lock()
 	s.Cfg = newCfg
@@ -715,4 +819,69 @@ func (s *Server) GetTrustedCIDRs() []string {
 	out := make([]string, len(s.TrustedCIDRs))
 	copy(out, s.TrustedCIDRs)
 	return out
+}
+
+// policyUsesCountry reports whether any enabled, enforced connection-policy
+// rule references country or country_known (phase-875c). Shadow rules and a
+// shadow-mode policy are counterfactual only and never need GeoIP.
+func policyUsesCountry(cp *config.ConnectionPolicyConfig) bool {
+	if cp == nil || (cp.Enabled != nil && !*cp.Enabled) || cp.Mode == "shadow" {
+		return false
+	}
+	for i := range cp.Rules {
+		r := &cp.Rules[i]
+		if r.Enabled != nil && !*r.Enabled {
+			continue
+		}
+		if r.Mode == "shadow" {
+			continue
+		}
+		if policyMatchUsesCountry(&r.Match) {
+			return true
+		}
+	}
+	return false
+}
+
+// policyMatchUsesCountry walks the predicate AST (all/any/not combinators)
+// looking for country / country_known references.
+func policyMatchUsesCountry(m *config.PolicyMatchYAML) bool {
+	if m == nil {
+		return false
+	}
+	if len(m.Country) > 0 || m.CountryKnown != nil {
+		return true
+	}
+	for i := range m.All {
+		if policyMatchUsesCountry(&m.All[i]) {
+			return true
+		}
+	}
+	for i := range m.Any {
+		if policyMatchUsesCountry(&m.Any[i]) {
+			return true
+		}
+	}
+	return policyMatchUsesCountry(m.Not)
+}
+
+// checkGeoIPForCountryRules enforces require_geoip_for_country_rules
+// (phase-875c, PHASE_875.md :279): an enabled enforced rule referencing
+// country/country_known aborts cold start or reload when the GeoIP DB is
+// unavailable. Fail-CLOSED deliberately — silently skipping country rules
+// would let exactly the traffic they target through. Operators must point
+// geoip.db_path at a valid .mmdb mounted in docker-compose.prod.yml before
+// enabling country rules.
+func checkGeoIPForCountryRules(cfg *config.Config, reader *geoip2.Reader) error {
+	if reader != nil || cfg == nil {
+		return nil
+	}
+	cp := &cfg.ConnectionPolicy
+	if cp.RequireGeoIPForCountryRules != nil && !*cp.RequireGeoIPForCountryRules {
+		return nil
+	}
+	if !policyUsesCountry(cp) {
+		return nil
+	}
+	return fmt.Errorf("connection_policy: an enabled enforced rule references country/country_known but the GeoIP DB is unavailable and require_geoip_for_country_rules is true — point geoip.db_path at a valid .mmdb (mounted in docker-compose.prod.yml) or disable the rule")
 }

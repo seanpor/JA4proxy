@@ -876,9 +876,11 @@ func newPolicyPipeline(t *testing.T, cp *config.ConnectionPolicyConfig, dial int
 	return p
 }
 
-// TestPolicyWiringTerminalBlockCached asserts an enforced terminal block
-// short-circuits with score 100 and writes the verdict to the decision cache.
-func TestPolicyWiringTerminalBlockCached(t *testing.T) {
+// TestPolicyWiringTerminalBlockUncached asserts an enforced terminal block
+// short-circuits with score 100 and bypasses BOTH the queue and the cache
+// (PHASE_875.md :249): the zero-alloc engine re-evaluates every connection,
+// so removing the rule takes effect on the very next one.
+func TestPolicyWiringTerminalBlockUncached(t *testing.T) {
 	cp := policyConfig([]config.PolicyRuleConfig{
 		{Name: "block-ru", Action: "block", Match: config.PolicyMatchYAML{Country: policyStringList{"RU"}}},
 	})
@@ -891,15 +893,22 @@ func TestPolicyWiringTerminalBlockCached(t *testing.T) {
 	if res.Action != "block" || res.BypassReason != "policy:block-ru" || res.Score != 100 || res.Bypassed {
 		t.Fatalf("result = %+v", res)
 	}
-	key := decisionCacheKey(conn.ClientAddr.String(), conn.JA4)
-	if _, ok := p.cache.Get(key); !ok {
-		t.Fatal("block verdict not cached")
+	key := decisionCacheKey(conn.ClientIP, conn.JA4)
+	key.Tag = conn.policyMatchTag
+	if _, ok := p.cache.Get(key); ok {
+		t.Fatal("terminal block must bypass the cache (PHASE_875.md :249)")
+	}
+	p.cache.mu.RLock()
+	n := len(p.cache.data)
+	p.cache.mu.RUnlock()
+	if n != 0 {
+		t.Fatalf("terminal block must not write any cache entry, got %d", n)
 	}
 }
 
-// TestPolicyWiringTerminalTarpitCached asserts an enforced terminal tarpit
-// behaves identically to block for caching purposes.
-func TestPolicyWiringTerminalTarpitCached(t *testing.T) {
+// TestPolicyWiringTerminalTarpitUncached asserts an enforced terminal tarpit
+// behaves identically to block: immediate verdict, no cache write.
+func TestPolicyWiringTerminalTarpitUncached(t *testing.T) {
 	cp := policyConfig([]config.PolicyRuleConfig{
 		{Name: "tarpit-bot", Action: "tarpit", Match: config.PolicyMatchYAML{JA4Prefix: policyStringList{"t13d"}}},
 	})
@@ -911,9 +920,16 @@ func TestPolicyWiringTerminalTarpitCached(t *testing.T) {
 	if res.Action != "tarpit" || res.BypassReason != "policy:tarpit-bot" || res.Score != 100 || res.Bypassed {
 		t.Fatalf("result = %+v", res)
 	}
-	key := decisionCacheKey(conn.ClientAddr.String(), conn.JA4)
-	if _, ok := p.cache.Get(key); !ok {
-		t.Fatal("tarpit verdict not cached")
+	key := decisionCacheKey(conn.ClientIP, conn.JA4)
+	key.Tag = conn.policyMatchTag
+	if _, ok := p.cache.Get(key); ok {
+		t.Fatal("terminal tarpit must bypass the cache (PHASE_875.md :249)")
+	}
+	p.cache.mu.RLock()
+	n := len(p.cache.data)
+	p.cache.mu.RUnlock()
+	if n != 0 {
+		t.Fatalf("terminal tarpit must not write any cache entry, got %d", n)
 	}
 }
 
@@ -983,37 +999,58 @@ func TestPolicyWiringShadowNoAction(t *testing.T) {
 }
 
 // TestPolicyWiringBypassTLSEnforcer asserts a policy rule with
-// bypass_tls_enforcer lets an SSLv3 connection through without the enforcer's
-// hard block.
+// bypass_tls_enforcer lets a TLS 1.0 connection through without the enforcer's
+// hard block. Phase 875c: SSLv3 is dropped unconditionally at Step 5a BEFORE
+// policy evaluation (PHASE_875.md :243-246), so the bypass case uses a
+// TLS 1.0 + BlockTLS10 enforcer violation — bypass_tls_enforcer gates only
+// Step 5c (:254). The third case pins the SSLv3 ordering: even a bypass rule
+// cannot save an SSLv3 connection.
 func TestPolicyWiringBypassTLSEnforcer(t *testing.T) {
 	cp := policyConfig([]config.PolicyRuleConfig{
 		{Name: "by", Action: "allow", BypassTLSEnforcer: true, Match: config.PolicyMatchYAML{SNI: policyStringList{"bypass"}}},
 	})
 	p := newPolicyPipeline(t, cp, 0)
+	p.cfg.TLSVersionBypassEnabled = true
+	p.cfg.BlockTLS10 = true
+	p.tlsEnforcer = NewTLSEnforcer(buildTLSEnforcerConfig(p.cfg), p.log)
+	p.snapshot.Store(p.newSnapshotLocked(p.cfg))
 
 	conn := policyTestConn()
 	conn.SNI = "bypass"
 	conn.SNIValid = true
 	conn.JA4 = "bybypass"
-	conn.TLSVersion = 0x0300 // SSLv3: unconditional hard block without bypass
-	conn.SupportedVersionsAnomaly = true
+	conn.TLSVersion = 0x0301 // TLS 1.0: enforcer hard block without bypass
 	res := p.Process(context.Background(), conn)
 	if res.Action == "block" {
 		t.Fatalf("bypass_tls_enforcer must skip the enforcer: %+v", res)
 	}
 
-	// Control: same connection without the bypass rule blocks on SSLv3.
+	// Control: same connection without the bypass rule blocks at Step 5c.
 	cp2 := policyConfig(nil)
 	p2 := newPolicyPipeline(t, cp2, 0)
+	p2.cfg.TLSVersionBypassEnabled = true
+	p2.cfg.BlockTLS10 = true
+	p2.tlsEnforcer = NewTLSEnforcer(buildTLSEnforcerConfig(p2.cfg), p2.log)
+	p2.snapshot.Store(p2.newSnapshotLocked(p2.cfg))
 	conn2 := policyTestConn()
 	conn2.SNI = "bypass"
 	conn2.SNIValid = true
 	conn2.JA4 = "nobypass"
-	conn2.TLSVersion = 0x0300
-	conn2.SupportedVersionsAnomaly = true
+	conn2.TLSVersion = 0x0301
 	res2 := p2.Process(context.Background(), conn2)
 	if res2.Action != "block" || res2.BypassReason != "tls_enforcement" {
-		t.Fatalf("control: SSLv3 must hard-block, got %+v", res2)
+		t.Fatalf("control: TLS 1.0 must hard-block, got %+v", res2)
+	}
+
+	// SSLv3 ordering: the bypass rule matches, but Step 5a drops SSLv3 first.
+	conn3 := policyTestConn()
+	conn3.SNI = "bypass"
+	conn3.SNIValid = true
+	conn3.JA4 = "sslv3bypass"
+	conn3.TLSVersion = 0x0300
+	res3 := p.Process(context.Background(), conn3)
+	if res3.Action != "block" || res3.BypassReason != "sslv3" {
+		t.Fatalf("SSLv3 must hard-block at Step 5a despite bypass_tls_enforcer, got %+v", res3)
 	}
 }
 

@@ -2,6 +2,9 @@ package security
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
@@ -101,33 +104,61 @@ type PipelineSnapshot struct {
 
 	// Phase 843: Reference to active circuit breaker
 	circuitBreaker *CircuitBreaker
+
+	// Phase 875c: epoch-fenced decision-cache identity. cacheEpoch is the
+	// DecisionCache epoch captured when this snapshot was built; every cache
+	// key and SetIfEpoch write on this snapshot is fenced by it, so a worker
+	// holding a pre-Clear() snapshot can never resurrect a stale verdict.
+	// policyEpoch/policyHash/tlsEnforcerHash identify the compiled policy and
+	// TLS enforcer this snapshot carries (ReplaceConfig clears the cache when
+	// either hash changes).
+	cacheEpoch      uint64
+	policyEpoch     uint64
+	policyHash      string
+	tlsEnforcerHash string
+}
+
+// workItem (phase-875c) pairs a queued connection with the immutable snapshot
+// it was admitted under. The async worker scores against item.snap — never a
+// freshly loaded snapshot — so a Reload between enqueue and scoring cannot
+// mix one connection's decision across two policy epochs, and the cache write
+// is fenced by the same epoch the synchronous checks ran under.
+type workItem struct {
+	conn *ConnectionContext
+	snap *PipelineSnapshot
 }
 
 type Pipeline struct {
-	snapshot       atomic.Pointer[PipelineSnapshot]
-	cfg            *PipelineConfig
-	cache          *DecisionCache
-	workChan       chan *ConnectionContext
-	Sync           bool
-	scorer         *RiskScorer
-	decider        *ActionDecider
-	redis          RedisReader
-	log            *logrus.Logger
-	tlsEnforcer    *TLSEnforcer
-	policyEngine   *PolicyEngine // phase-875b: compiled connection policy (nil = disabled)
-	sniAnalyzer    *SNIAnalyzer
-	rateLimiter    *RateLimiter
-	tcpAnalyzer    *TCPAnalyzer
-	asnClassifier  *ASNClassifier
-	dnsEnrichment  *DNSEnrichment
-	blocklists     *BlocklistManager
-	feedDownloader *FeedDownloader
-	beaconing      *BeaconingDetector
-	abuseipdb      *AbuseIPDB
-	rdap           *RDAPEnricher
-	tapConsumer    *TapConsumer    // phase-203a
-	ja4tConsumer   *JA4TConsumer   // phase-316c
-	offenseCounter *OffenseCounter // phase-248
+	snapshot     atomic.Pointer[PipelineSnapshot]
+	cfg          *PipelineConfig
+	cache        *DecisionCache
+	workChan     chan workItem
+	Sync         bool
+	scorer       *RiskScorer
+	decider      *ActionDecider
+	redis        RedisReader
+	log          *logrus.Logger
+	tlsEnforcer  *TLSEnforcer
+	policyEngine *PolicyEngine // phase-875b: compiled connection policy (nil = disabled)
+	// Phase 875c: identity of the compiled policy / TLS enforcer, propagated
+	// into every snapshot. policyHash/tlsEnforcerHash are content hashes of
+	// the configs; ReplaceConfig clears the decision cache when they change.
+	policyEpoch     uint64
+	policyHash      string
+	tlsEnforcerHash string
+	sniAnalyzer     *SNIAnalyzer
+	rateLimiter     *RateLimiter
+	tcpAnalyzer     *TCPAnalyzer
+	asnClassifier   *ASNClassifier
+	dnsEnrichment   *DNSEnrichment
+	blocklists      *BlocklistManager
+	feedDownloader  *FeedDownloader
+	beaconing       *BeaconingDetector
+	abuseipdb       *AbuseIPDB
+	rdap            *RDAPEnricher
+	tapConsumer     *TapConsumer    // phase-203a
+	ja4tConsumer    *JA4TConsumer   // phase-316c
+	offenseCounter  *OffenseCounter // phase-248
 
 	// OnScored (phase-828) is invoked by the async scoring worker once a
 	// connection has been fully scored, with the result the caller never saw.
@@ -366,9 +397,11 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 		// phase-306 (from PR #95): deeper async-scoring queue so accept bursts
 		// are absorbed rather than dropped/blocked. Drained by a fixed pool of
 		// scoring workers (see StartBackgroundWorkers).
-		workChan: make(chan *ConnectionContext, 20000),
+		workChan: make(chan workItem, 20000),
 	}
-	p.tlsEnforcer = NewTLSEnforcer(buildTLSEnforcerConfig(cfg), log)
+	tlsCfg := buildTLSEnforcerConfig(cfg)
+	p.tlsEnforcer = NewTLSEnforcer(tlsCfg, log)
+	p.tlsEnforcerHash = configContentHash(tlsCfg)
 	// Phase 875b: compile the declarative connection policy. Fail-open — a
 	// compile error (defensive only; the config layer rejects every shape that
 	// can fail here) disables the policy with a WARN rather than failing
@@ -379,12 +412,19 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 		log.WithError(policyErr).Warn("connection policy failed to compile; policy disabled (fail-open)")
 		p.policyEngine = nil
 	}
+	if p.policyEngine != nil {
+		p.policyEpoch = p.policyEngine.epoch
+	}
+	p.policyHash = configContentHash(&cfg.ConnectionPolicy)
 	p.sniAnalyzer = NewSNIAnalyzer(buildSNIAnalyzerConfig(cfg), log)
 	p.rateLimiter = NewRateLimiter(buildRateLimiterConfig(cfg), redis, log)
 	p.tcpAnalyzer = NewTCPAnalyzer(buildTCPAnalyzerConfig(cfg), redis, log)
 	p.asnClassifier = NewASNClassifier(buildASNClassifierConfig(cfg), log)
 	p.dnsEnrichment = NewDNSEnrichment(buildDNSEnrichmentConfig(cfg), redis, log)
 	p.blocklists = NewBlocklistManager(buildBlocklistConfig(cfg), log)
+	// Phase 875c: a feed swap invalidates cached blocklist verdicts — fence
+	// them by bumping the cache epoch (PHASE_875.md :284).
+	p.blocklists.SetOnFeedSwap(func() { p.cache.Clear() })
 	p.feedDownloader = NewFeedDownloader(cfg.BlocklistFeeds, p.blocklists, log)
 	p.beaconing = NewBeaconingDetector(buildBeaconingConfig(cfg), redis, log)
 	p.abuseipdb = NewAbuseIPDB(buildAbuseIPDBConfig(cfg), redis, log)
@@ -436,6 +476,38 @@ func (p *Pipeline) newSnapshotLocked(cfg *PipelineConfig) *PipelineSnapshot {
 		ja4xWhitelist:  p.JA4XWhitelist,
 		ja4xBlacklist:  p.JA4XBlacklist,
 		circuitBreaker: p.circuitBreaker,
+		// Phase 875c: capture the live cache epoch so every key built from
+		// this snapshot is fenced against post-Clear() stale writes.
+		cacheEpoch:      p.cache.Epoch(),
+		policyEpoch:     p.policyEpoch,
+		policyHash:      p.policyHash,
+		tlsEnforcerHash: p.tlsEnforcerHash,
+	}
+}
+
+// configContentHash returns a deterministic content hash of a config value
+// (phase-875c). JSON encoding is deterministic for these plain structs —
+// fixed field order, pointers marshalled by value, no address-dependent
+// output — so equal configs hash equal and a reload that does not touch the
+// policy/enforcer keeps the warm cache. On the defensive marshal-error path
+// the unique fallback forces a cache clear, which is always the safe
+// direction.
+func configContentHash(v any) string {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("unhashable-%p", v)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// ClearDecisionCache wipes every cached verdict and atomically bumps the
+// cache epoch (phase-875c). Called by Server.Reload on a GeoIP swap and by
+// the feed-swap hook; snapshots built afterwards carry the new epoch, and
+// SetIfEpoch rejects writes from workers still holding older snapshots.
+func (p *Pipeline) ClearDecisionCache() {
+	if p.cache != nil {
+		p.cache.Clear()
 	}
 }
 
@@ -458,16 +530,35 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	}
 	p.scorer = NewRiskScorer(cfg.Thresholds)
 	p.decider = NewActionDecider(cfg.Thresholds)
-	p.tlsEnforcer = NewTLSEnforcer(buildTLSEnforcerConfig(cfg), p.log)
+	newTLSCfg := buildTLSEnforcerConfig(cfg)
+	newTLSEnforcer := NewTLSEnforcer(newTLSCfg, p.log)
+	newTLSHash := configContentHash(newTLSCfg)
 	// Phase 875b: rebuild the policy engine. On a compile error keep the OLD
 	// engine (fail-open — never drop a working policy on a bad reload); the
 	// config layer rejects every shape CompilePolicy can fail on, so this is
 	// defensive only.
+	newPolicyHash := p.policyHash
 	if eng, err := CompilePolicy(&cfg.ConnectionPolicy); err == nil {
 		p.policyEngine = eng
+		if eng != nil {
+			p.policyEpoch = eng.epoch
+		} else {
+			p.policyEpoch = 0
+		}
+		newPolicyHash = configContentHash(&cfg.ConnectionPolicy)
 	} else {
 		p.log.WithError(err).Warn("connection policy failed to compile on reload; keeping previous policy (fail-open)")
 	}
+	// Phase 875c: policy/enforcer content changes invalidate cached verdicts.
+	// Clear() wipes them and bumps the epoch so stale workChan workers cannot
+	// resurrect them via SetIfEpoch (PHASE_875.md :284). Unchanged hashes keep
+	// the warm cache across unrelated reloads.
+	if newPolicyHash != p.policyHash || newTLSHash != p.tlsEnforcerHash {
+		p.cache.Clear()
+	}
+	p.tlsEnforcer = newTLSEnforcer
+	p.tlsEnforcerHash = newTLSHash
+	p.policyHash = newPolicyHash
 	p.sniAnalyzer = NewSNIAnalyzer(buildSNIAnalyzerConfig(cfg), p.log)
 	p.rateLimiter = NewRateLimiter(buildRateLimiterConfig(cfg), p.redis, p.log)
 	p.tcpAnalyzer = NewTCPAnalyzer(buildTCPAnalyzerConfig(cfg), p.redis, p.log)
@@ -491,6 +582,8 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	}
 
 	p.blocklists = NewBlocklistManager(buildBlocklistConfig(cfg), p.log)
+	// Phase 875c: re-wire the feed-swap cache fence on the new manager.
+	p.blocklists.SetOnFeedSwap(func() { p.cache.Clear() })
 
 	if p.feedCancel != nil {
 		p.feedCancel()
@@ -727,36 +820,122 @@ func (p *Pipeline) Process(ctx context.Context, conn *ConnectionContext) *Pipeli
 	if res != nil && res.Dial == 0 && p.redis != nil {
 		res.Dial = p.redis.GetDial(ctx)
 	}
+	// Phase 875c: stamp JA4X on early-return results (hard blocks, bypasses,
+	// policy fast-paths) the same way Dial is stamped — the full-scoring path
+	// sets it explicitly, but the nine early returns would otherwise drop the
+	// fingerprint the synchronous extraction already resolved.
+	if res != nil && res.JA4X == "" {
+		res.JA4X = conn.JA4X
+	}
 	return res
 }
 
 func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *PipelineResult {
 	snap := p.snapshot.Load()
 
-	// Phase 515 (JA4PROXY-2026-0087): consult the cache under the composite
-	// per-client key so a decision for one client is never served to another
-	// client that merely shares its JA4 fingerprint.
-	if conn.JA4 != "" {
-		if res, hit := p.cache.Get(decisionCacheKey(conn.ClientIP, conn.JA4)); hit {
-			return res
-		}
+	// Phase 875c: extract JA4X synchronously — before the hard-block checks
+	// and before the workChan hand-off. The write happens-before both the
+	// channel send and Process's return (same goroutine), so the async worker
+	// and HandleConn's telemetry reads can never race it; the old extraction
+	// inside processInternalWithSnapshot raced HandleConn's conn.JA4X read.
+	if conn.JA4X == "" && len(conn.ClientCertificate) > 0 {
+		conn.JA4X = ja4tls.ExtractJA4X(conn.ClientCertificate)
 	}
+
+	// ── Step 5a: stateless incident hard blocks + unconditional SSLv3 ─────
 	if block, reason := p.checkHardBlocksWithSnapshot(conn, snap); block {
 		return &PipelineResult{Action: "block", Score: 100, BypassReason: reason}
 	}
 
+	// ── Step 5b: declarative connection policy (phase-875b/875c) ──────────
+	// Evaluate is lock-free and zero-alloc; it populates policyAction,
+	// policyBypassTLSEnforcer, policyMatchTag, policyEpoch and the inline
+	// policy telemetry on conn synchronously, BEFORE the workChan hand-off.
+	var policyDec PolicyDecision
+	if snap != nil && snap.policyEngine != nil && !conn.policyEvaluated {
+		policyDec = snap.policyEngine.Evaluate(conn)
+	}
+	// Enforced terminal block/tarpit verdicts — from a rule match or from
+	// default_action — return immediately, bypassing BOTH the queue and the
+	// cache (PHASE_875.md :249). Shadow-mode verdicts are counterfactual only
+	// and must not act.
+	if policyDec.Evaluated && !policyDec.Shadow &&
+		(policyDec.Action == "block" || policyDec.Action == "tarpit") {
+		reason := "policy:default"
+		if policyDec.RuleName != "" {
+			reason = "policy:" + policyDec.RuleName
+		}
+		return &PipelineResult{
+			Action:       policyDec.Action,
+			Bypassed:     false,
+			BypassReason: reason,
+			Score:        100,
+		}
+	}
+
+	// ── Step 5c: single-eval TLS enforcement (JA4PROXY-2026-0115) ─────────
+	// Evaluated synchronously before workChan enqueue so legacy TLS versions
+	// (TLS 1.0/1.1) and prohibited weak ciphers cannot fail open to "allow"
+	// under queue saturation. CheckWithInfo runs exactly once; non-hard-block
+	// signals are stashed on conn.tlsSignals so the async worker never
+	// re-evaluates or double-counts shadow metrics (JA4PROXY-2026-0037
+	// TOCTOU). Skipped ONLY when the matched policy rule carries
+	// bypass_tls_enforcer: true (PHASE_875.md :180, :254).
+	if snap != nil && snap.tlsEnforcer != nil && !conn.policyBypassTLSEnforcer {
+		tlsSigs, hardBlock := snap.tlsEnforcer.CheckWithInfo(conn)
+		if hardBlock {
+			result := &PipelineResult{
+				Action:       "block",
+				Bypassed:     false,
+				BypassReason: "tls_enforcement",
+				Score:        100,
+				Signals:      tlsSigs,
+			}
+			p.cacheResultWithSnapshot(conn, snap, result)
+			return result
+		}
+		conn.tlsSignals = tlsSigs
+		conn.tlsEvaluated = true
+	}
+
+	// ── Step 6: epoch-fenced decision cache lookup ────────────────────────
+	// Skipped for policy allow verdicts — allow never reads or writes the
+	// cache, so ban:{ip} and feed updates apply on the very next connection —
+	// and when no JA4 was parsed. The key carries the snapshot's cache epoch
+	// and the policy match tag, so a verdict cached under a different policy
+	// or before a Clear() can never be served (PHASE_875.md :257-260).
+	if conn.JA4 != "" && conn.policyAction != "allow" {
+		key := decisionCacheKey(conn.ClientIP, conn.JA4)
+		if snap != nil {
+			key.Epoch = snap.cacheEpoch
+		}
+		key.Tag = conn.policyMatchTag
+		if res, hit := p.cache.Get(key); hit {
+			// Get returns a private copy (copy-on-read). Overlay THIS
+			// connection's fresh Step 5b/5c telemetry so a hit never replays
+			// another connection's stale policy/TLS signals, refresh the
+			// per-connection JA4X, and update Dial on the copy — the old
+			// in-place stamp on the shared cached pointer was a data race.
+			res.Signals = overlayFreshTelemetry(res.Signals, conn)
+			res.JA4X = conn.JA4X
+			if p.redis != nil {
+				res.Dial = p.redis.GetDial(ctx)
+			}
+			return res
+		}
+	}
+
+	// ── Step 7: stateful incident hard blocks — ALWAYS beat allow ─────────
 	// JA4PROXY-2026-0094 (phase-520): the operator manual ban and the
 	// Spamhaus-style blocklist are hard blocks, but used to be evaluated only
-	// inside processInternal (the async path, reached via the workChan select
-	// below). Under scoring-queue saturation the select fell through to
-	// `default` and Process returned "allow" *without ever reaching
-	// processInternal* — a banned or blocklisted IP was forwarded to the
-	// backend. Both checks now run here, synchronously, before the async
-	// enqueue, so they take effect on every connection regardless of queue
-	// state. This must NOT change fail-open behaviour for *scoring*: a
-	// connection that clears these two checks still gets "allow" below when
-	// the queue is full — only these two explicit-block decisions become
-	// unconditional.
+	// inside processInternal (the async path). Under scoring-queue saturation
+	// the select fell through to `default` and Process returned "allow"
+	// *without ever reaching processInternal* — a banned or blocklisted IP
+	// was forwarded to the backend. Both checks run here, synchronously, on
+	// every cache miss regardless of queue state, and AFTER the policy eval
+	// so they still beat a policy allow (PHASE_875.md :261). This must NOT
+	// change fail-open behaviour for *scoring*: a connection that clears
+	// these two checks still gets "allow" below when the queue is full.
 	if p.redis != nil && conn.ClientIP != "" {
 		cb := snap.circuitBreaker
 		if cb == nil || cb.AllowExecution() {
@@ -770,7 +949,7 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 					reason = "tap_enforce_ban"
 				}
 				result := &PipelineResult{Action: "block", Score: 100, BypassReason: reason}
-				p.cacheResult(conn, result)
+				p.cacheResultWithSnapshot(conn, snap, result)
 				return result
 			}
 		} else {
@@ -801,72 +980,16 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 	conn.blocklistSignals = blSigs
 	if blHardBlock {
 		result := &PipelineResult{Action: "block", Score: 100, BypassReason: "blocklist"}
-		p.cacheResult(conn, result)
+		p.cacheResultWithSnapshot(conn, snap, result)
 		return result
 	}
 
-	// ── Phase 875b Step 5b: declarative connection policy ─────────────────
-	// Runs after the ban/blocklist hard blocks and before the TLS enforcer,
-	// so explicit operator blocks still beat the policy. Terminal verdicts
-	// (allow/pipeline/block/tarpit) short-circuit here; flag/score matches
-	// append risk signals that fold into the scorer in processInternalWithSnapshot.
-	// Interim limitation (fixed in 875c): the decision cache above is keyed
-	// pre-policy, so cached connections skip the policy — fail-open, and
-	// policy allow verdicts bypass the cache write below anyway.
-	var policyDec PolicyDecision
-	if snap != nil && snap.policyEngine != nil && !conn.policyEvaluated {
-		policyDec = snap.policyEngine.Evaluate(conn)
-	}
-	// Terminal block/tarpit verdicts — from an enforced rule match or from
-	// default_action — short-circuit before the TLS enforcer. Shadow-mode
-	// verdicts are counterfactual only and must not act.
-	if policyDec.Evaluated && !policyDec.Shadow &&
-		(policyDec.Action == "block" || policyDec.Action == "tarpit") {
-		reason := "policy:default"
-		if policyDec.RuleName != "" {
-			reason = "policy:" + policyDec.RuleName
-		}
-		result := &PipelineResult{
-			Action:       policyDec.Action,
-			Bypassed:     false,
-			BypassReason: reason,
-			Score:        100,
-		}
-		p.cacheResult(conn, result)
-		return result
-	}
-
-	// JA4PROXY-2026-0115: TLS version and cipher enforcement hard blocks.
-	// Evaluated synchronously before workChan enqueue so that legacy TLS versions
-	// (TLS 1.0/1.1) and prohibited weak ciphers cannot fail open to "allow" under queue saturation.
-	// Phase 875a: single-pass CheckWithInfo (SSLv3, block_unparsed_tls,
-	// min_tls_version, weak ciphers) — non-hard-block signals are stashed on
-	// the connection so the async worker never re-evaluates or double-counts
-	// shadow metrics (mirrors blocklistSignals, JA4PROXY-2026-0037 TOCTOU).
-	// Phase 875b: skipped when the matched policy rule carries
-	// bypass_tls_enforcer: true (PHASE_875.md :180, :254). The enforcer's hard
-	// block still beats a policy allow unless the rule explicitly bypasses it.
-	if snap != nil && snap.tlsEnforcer != nil && !conn.policyBypassTLSEnforcer {
-		tlsSigs, hardBlock := snap.tlsEnforcer.CheckWithInfo(conn)
-		if hardBlock {
-			result := &PipelineResult{
-				Action:       "block",
-				Bypassed:     false,
-				BypassReason: "tls_enforcement",
-				Score:        100,
-				Signals:      tlsSigs,
-			}
-			p.cacheResult(conn, result)
-			return result
-		}
-		conn.tlsSignals = tlsSigs
-		conn.tlsEvaluated = true
-	}
-
-	// Phase 875b: policy allow fast-path. A terminal allow verdict (rule match
-	// or default_action: allow) returns allow WITHOUT caching, so ban:{ip} and
-	// feed refreshes take effect on the very next connection. Enforcer hard
-	// blocks above already won unless the matched rule set bypass_tls_enforcer.
+	// ── Step 8: enforced policy allow fast-path (UNCACHED) ────────────────
+	// A terminal allow verdict (rule match or default_action: allow) returns
+	// allow WITHOUT touching the cache, so ban:{ip} and feed refreshes take
+	// effect on the very next connection (PHASE_875.md :265-267). The Step 7
+	// hard blocks above already ran — they always beat allow — and the Step 5c
+	// enforcer hard block won unless the rule set bypass_tls_enforcer.
 	if policyDec.Evaluated && !policyDec.Shadow && policyDec.Action == "allow" {
 		reason := "policy:default_allow"
 		if policyDec.RuleName != "" {
@@ -879,11 +1002,12 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		}
 	}
 
+	// ── Step 9: scoring hand-off ──────────────────────────────────────────
 	if p.Sync {
 		return p.processInternalWithSnapshot(ctx, conn, snap)
 	}
 	select {
-	case p.workChan <- conn:
+	case p.workChan <- workItem{conn: conn, snap: snap}:
 	default:
 		// JA4PROXY-2026-0073: track workChan saturation for operational visibility.
 		metrics.WorkChanDroppedTotal.Inc()
@@ -895,7 +1019,7 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 				BypassReason: "queue_saturation_fail_closed",
 				Score:        100,
 			}
-			p.cacheResult(conn, result)
+			p.cacheResultWithSnapshot(conn, snap, result)
 			return result
 		}
 		metrics.FailOpenEventsTotal.WithLabelValues("queue_saturation").Inc()
@@ -948,10 +1072,10 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 		}
 	}
 
-	// Extract JA4X from client certificate if not already set
-	if conn.JA4X == "" && len(conn.ClientCertificate) > 0 {
-		conn.JA4X = ja4tls.ExtractJA4X(conn.ClientCertificate)
-	}
+	// Phase 875c: JA4X extraction moved to process() (synchronous, before the
+	// workChan hand-off) — the async path must never mutate conn fields.
+	// conn.JA4X is already populated here when a client certificate was
+	// presented; the whitelist bypass and blacklist signal below read it.
 
 	// ── 1b. BLOCKLIST + MANUAL BAN (phase-231a / JA4PROXY-2026-0094) ─────────
 	// Both hard blocks were evaluated here in earlier revisions. Phase 520
@@ -1099,9 +1223,10 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 	// ClassifyAndLookup rather than Classify: the same traversal also yields
 	// the ASN and organisation, which the connection event carries downstream
 	// (phase-827). No extra DB read.
+	// Phase 875c: provenance goes on the PipelineResult, NEVER on conn — the
+	// async worker writing conn.ASN raced HandleConn's provisional-event read.
 	asnSignals, asnNum, asnOrg := asnClassifier.ClassifyAndLookup(conn.ClientIP)
 	signals = append(signals, asnSignals...)
-	conn.ASN, conn.ASNOrg = asnNum, asnOrg
 	p.measure("asn", startASN)
 
 	// Datacenter policy enforcement (Phase 249) — runs immediately after ASN classification.
@@ -1226,6 +1351,11 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 		Signals:         assessment.Signals,
 		Dial:            dial,
 		Counterfactuals: counterfactuals,
+		// Phase 875c: per-connection provenance lives on the result, not on
+		// conn — the async path never mutates conn fields.
+		JA4X:   conn.JA4X,
+		ASN:    asnNum,
+		ASNOrg: asnOrg,
 	}
 }
 
@@ -1330,6 +1460,13 @@ func (p *Pipeline) CheckHardBlocks(conn *ConnectionContext) (bool, string) {
 func (p *Pipeline) checkHardBlocksWithSnapshot(conn *ConnectionContext, snap *PipelineSnapshot) (bool, string) {
 	if snap == nil || snap.cfg == nil {
 		return false, ""
+	}
+	// Phase 875c (PHASE_875.md :243-246): unconditional SSLv3 drop at Step 5a,
+	// before policy evaluation — no bypass toggle, and bypass_tls_enforcer
+	// gates only Step 5c, never this check. Either the effective version or
+	// the raw legacy_version being 0x0300 is sufficient.
+	if conn.TLSVersion == 0x0300 || conn.LegacyTLSVersion == 0x0300 {
+		return true, "sslv3"
 	}
 	// JA4 blacklist
 	if snap.cfg.JA4BlockingEnabled && conn.JA4 != "" && snap.blacklist[conn.JA4] {
@@ -1518,17 +1655,56 @@ func (p *Pipeline) measure(name string, start time.Time) {
 	metrics.SignalLatencySeconds.WithLabelValues(name).Observe(time.Since(start).Seconds())
 }
 
-// cacheResult stores a synchronous hard-block decision under the composite
-// per-client cache key (JA4PROXY-2026-0094, phase-520), mirroring what
-// runAsyncScoringLoop does for decisions computed on the async path. Without
-// this, the manual-ban and blocklist checks that Process now performs
-// synchronously would never populate the decision cache, and every
-// subsequent connection from the same already-banned/blocklisted client
-// would re-pay the Redis/trie lookup instead of getting a cache hit.
-func (p *Pipeline) cacheResult(conn *ConnectionContext, result *PipelineResult) {
-	if conn.JA4 != "" {
-		p.cache.Set(decisionCacheKey(conn.ClientIP, conn.JA4), result)
+// cacheResultWithSnapshot stores a synchronous hard-block decision under the
+// epoch-fenced, policy-tagged per-client key (phase-875c, replacing
+// cacheResult; JA4PROXY-2026-0094, phase-520). SetIfEpoch rejects the write
+// when a Clear() has bumped the epoch since snap was built, so a decision
+// computed under a superseded config can never resurrect. Policy allow
+// verdicts are never cached (PHASE_875.md :264, :267) so ban:{ip} and feed
+// updates apply on the very next connection.
+func (p *Pipeline) cacheResultWithSnapshot(conn *ConnectionContext, snap *PipelineSnapshot, result *PipelineResult) {
+	if conn.JA4 == "" || conn.policyAction == "allow" {
+		return
 	}
+	key := decisionCacheKey(conn.ClientIP, conn.JA4)
+	if snap != nil {
+		key.Epoch = snap.cacheEpoch
+	}
+	key.Tag = conn.policyMatchTag
+	p.cache.SetIfEpoch(key, result, key.Epoch)
+}
+
+// overlayFreshTelemetry refreshes the Step 5b/5c-derived signals on a cached
+// result with this connection's fresh telemetry (phase-875c). The cached
+// decision (Action/Score) is reused, but policy and TLS-enforcer signals are
+// recomputed synchronously for every connection — replaying the cached ones
+// would publish another connection's stale rule matches and shadow telemetry
+// (PHASE_875.md :259, "no stale replay across SNIs"). The returned slice is
+// freshly allocated; the cached entry's backing array is never mutated.
+func overlayFreshTelemetry(cached []RiskSignal, conn *ConnectionContext) []RiskSignal {
+	out := make([]RiskSignal, 0, len(cached)+len(conn.tlsSignals)+policyMaxInlineTelemetry)
+	for _, s := range cached {
+		if strings.HasPrefix(s.Name, "policy:") || isTLSEnforcerSignalName(s.Name) {
+			continue
+		}
+		out = append(out, s)
+	}
+	out = append(out, conn.tlsSignals...)
+	if conn.policyEvaluated {
+		out = append(out, conn.PolicySignals()...)
+	}
+	return out
+}
+
+// isTLSEnforcerSignalName reports whether a signal name is emitted by
+// TLSEnforcer.CheckWithInfo (Step 5c) and must therefore be refreshed from
+// conn.tlsSignals on a cache hit.
+func isTLSEnforcerSignalName(name string) bool {
+	switch name {
+	case "tls_version", "tls_12", "weak_cipher":
+		return true
+	}
+	return false
 }
 
 func (p *Pipeline) auditDecision(ctx context.Context, ip string, currentScore int) {
@@ -1562,20 +1738,35 @@ func (p *Pipeline) runAsyncScoringLoop(ctx context.Context) {
 		case <-ctx.Done():
 			for {
 				select {
-				case conn := <-p.workChan:
-					result := p.processInternal(ctx, conn)
-					p.cache.Set(decisionCacheKey(conn.ClientIP, conn.JA4), result)
-					p.notifyScored(conn, result)
+				case item := <-p.workChan:
+					p.scoreWorkItem(ctx, item)
 				default:
 					return
 				}
 			}
-		case conn := <-p.workChan:
-			result := p.processInternal(ctx, conn)
-			p.cache.Set(decisionCacheKey(conn.ClientIP, conn.JA4), result)
-			p.notifyScored(conn, result)
+		case item := <-p.workChan:
+			p.scoreWorkItem(ctx, item)
 		}
 	}
+}
+
+// scoreWorkItem scores one queued connection against the snapshot it was
+// admitted under (phase-875c). The cache write is fenced by that snapshot's
+// epoch: a Reload/GeoIP-swap/feed-swap Clear() between enqueue and scoring
+// bumps the epoch and SetIfEpoch rejects the stale verdict — no resurrection.
+func (p *Pipeline) scoreWorkItem(ctx context.Context, item workItem) {
+	snap := item.snap
+	if snap == nil {
+		snap = p.snapshot.Load()
+	}
+	result := p.processInternalWithSnapshot(ctx, item.conn, snap)
+	if item.conn.JA4 != "" && snap != nil {
+		key := decisionCacheKey(item.conn.ClientIP, item.conn.JA4)
+		key.Epoch = snap.cacheEpoch
+		key.Tag = item.conn.policyMatchTag
+		p.cache.SetIfEpoch(key, result, snap.cacheEpoch)
+	}
+	p.notifyScored(item.conn, result)
 }
 
 // SetASNClassifierForTest replaces the ASNClassifier and rebuilds the snapshot.

@@ -1,0 +1,29 @@
+{
+  "status": "ok",
+  "reviewer": "ollama/deepseek-r1:14b",
+  "reviewer_family": "deepseek-r1",
+  "reviewer_version": "deepseek-r1:14b",
+  "author": "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated",
+  "author_family": "qwen",
+  "paths": [
+    "internal/security/cache.go"
+  ],
+  "dimensions": {
+    "soundness": 5,
+    "coverage": 5,
+    "consistency": 5,
+    "risk_awareness": 4,
+    "actionability": 5
+  },
+  "justifications": {
+    "soundness": "The code supports claims from ADR-003 and JA4PROXY-2026-0087 by implementing asymmetric TTLs and correct keying. The comments and code align well with the referenced issues and decisions.",
+    "coverage": "The artifact fully addresses the problem by correctly handling cache keys, TTLs, and epoch fencing, with no apparent gaps.",
+    "consistency": "The code is internally consistent, with proper use of locks, TTL management, and epoch handling without contradictions.",
+    "risk_awareness": "The code handles risks like stale data and memory issues but lacks explicit documentation or logging about these mechanisms, slightly reducing its risk awareness score.",
+    "actionability": "The code is specific and actionable, with clear structs and functions, making it easy to integrate and use without ambiguity."
+  },
+  "top_failure_modes": [
+    "cache key collisions",
+    "epoch mechanism failure"
+  ]
+}

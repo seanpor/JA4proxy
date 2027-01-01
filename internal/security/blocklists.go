@@ -54,7 +54,15 @@ type blocklistFeed struct {
 type BlocklistManager struct {
 	feeds []*blocklistFeed
 	log   *logrus.Logger
+	// onFeedSwap (phase-875c) is invoked after a successful ReplaceFeed so the
+	// pipeline can fence cached verdicts computed against the old trie
+	// (PHASE_875.md :284). Set before the feed downloader starts; runs on the
+	// downloader goroutine.
+	onFeedSwap func()
 }
+
+// SetOnFeedSwap registers the post-swap cache-fence hook (phase-875c).
+func (m *BlocklistManager) SetOnFeedSwap(fn func()) { m.onFeedSwap = fn }
 
 // NewBlocklistManager creates a manager with one entry per enabled feed. Each
 // feed starts with an empty trie; if a warm-start cache file exists at Path it
@@ -176,6 +184,9 @@ func (m *BlocklistManager) ReplaceFeed(name string, ranger cidranger.Ranger) boo
 	for _, feed := range m.feeds {
 		if feed.name == name {
 			feed.ranger.Store(&rangerBox{ranger: ranger})
+			if m.onFeedSwap != nil {
+				m.onFeedSwap()
+			}
 			return true
 		}
 	}

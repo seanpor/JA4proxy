@@ -24,7 +24,7 @@ func (b *isoBanRedis) GetString(_ context.Context, key string) string {
 // waitForCache polls the decision cache until key is present or the deadline
 // elapses. The production pipeline scores asynchronously, so the caching side
 // effect is not visible synchronously after Process returns.
-func waitForCache(c *DecisionCache, key string) bool {
+func waitForCache(c *DecisionCache, key policyCacheKey) bool {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, ok := c.Get(key); ok {
@@ -60,13 +60,15 @@ func TestPipeline_CacheDoesNotLeakAcrossClients(t *testing.T) {
 	defer cancel()
 	p.StartBackgroundWorkers(ctx)
 
-	// 1. Banned client connects. Async returns allow immediately; the real
-	//    decision (block, manual_ban) is scored in the background and cached
-	//    under the banned client's composite key.
-	p.Process(ctx, &ConnectionContext{
+	// 1. Banned client connects. The ban hard block fires synchronously
+	//    (Step 7) and caches under the banned client's epoch+policy-tagged
+	//    composite key.
+	bannedConn := &ConnectionContext{
 		ClientIP: bannedIP, ParsedIP: net.ParseIP(bannedIP), JA4: sharedJA4,
-	})
+	}
+	p.Process(ctx, bannedConn)
 	bannedKey := decisionCacheKey(bannedIP, sharedJA4)
+	bannedKey.Tag = bannedConn.policyMatchTag
 	if !waitForCache(p.cache, bannedKey) {
 		t.Fatal("banned client's decision was never cached")
 	}
@@ -76,15 +78,17 @@ func TestPipeline_CacheDoesNotLeakAcrossClients(t *testing.T) {
 
 	// 2. An innocent client sharing the same JA4 must not be blocked by the
 	//    banned client's cached decision.
-	res := p.Process(ctx, &ConnectionContext{
+	innocentConn := &ConnectionContext{
 		ClientIP: innocentIP, ParsedIP: net.ParseIP(innocentIP), JA4: sharedJA4,
-	})
+	}
+	res := p.Process(ctx, innocentConn)
 	if res.Action == "block" || res.Action == "ban" {
 		t.Fatalf("innocent client sharing JA4 wrongly got %q from another client's cached decision", res.Action)
 	}
 
 	// And its own (allow) decision must cache under its own key, never colliding.
 	innocentKey := decisionCacheKey(innocentIP, sharedJA4)
+	innocentKey.Tag = innocentConn.policyMatchTag
 	if !waitForCache(p.cache, innocentKey) {
 		t.Fatal("innocent client's own decision was never cached")
 	}

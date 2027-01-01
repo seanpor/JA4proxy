@@ -17,21 +17,21 @@ func TestDecisionCache_AsymmetricTTL(t *testing.T) {
 	c := NewDecisionCache(100, 30*time.Minute, 30*time.Second)
 	c.now = fixedClock(&now)
 
-	c.Set("client-a|ja4", &PipelineResult{Action: "allow"})
-	c.Set("client-b|ja4", &PipelineResult{Action: "block"})
+	c.Set(decisionCacheKey("client-a", "ja4"), &PipelineResult{Action: "allow"})
+	c.Set(decisionCacheKey("client-b", "ja4"), &PipelineResult{Action: "block"})
 
 	// 45s later: the block has expired, the allow has not.
 	now = now.Add(45 * time.Second)
-	if _, ok := c.Get("client-b|ja4"); ok {
+	if _, ok := c.Get(decisionCacheKey("client-b", "ja4")); ok {
 		t.Error("block entry should have expired after 30s block TTL")
 	}
-	if _, ok := c.Get("client-a|ja4"); !ok {
+	if _, ok := c.Get(decisionCacheKey("client-a", "ja4")); !ok {
 		t.Error("allow entry should still be live 45s in (30m allow TTL)")
 	}
 
 	// Past the allow TTL: the allow expires too.
 	now = now.Add(31 * time.Minute)
-	if _, ok := c.Get("client-a|ja4"); ok {
+	if _, ok := c.Get(decisionCacheKey("client-a", "ja4")); ok {
 		t.Error("allow entry should have expired after 30m allow TTL")
 	}
 }
@@ -43,9 +43,9 @@ func TestDecisionCache_NonAllowUsesBlockTTL(t *testing.T) {
 		now := time.Unix(2_000_000, 0)
 		c := NewDecisionCache(100, 30*time.Minute, 30*time.Second)
 		c.now = fixedClock(&now)
-		c.Set("k|ja4", &PipelineResult{Action: action})
+		c.Set(decisionCacheKey("k", "ja4"), &PipelineResult{Action: action})
 		now = now.Add(31 * time.Second)
-		if _, ok := c.Get("k|ja4"); ok {
+		if _, ok := c.Get(decisionCacheKey("k", "ja4")); ok {
 			t.Errorf("action %q should use the short block TTL and be expired after 31s", action)
 		}
 	}
@@ -57,24 +57,25 @@ func TestDecisionCache_ExpiryOnReadRemovesEntry(t *testing.T) {
 	now := time.Unix(3_000_000, 0)
 	c := NewDecisionCache(100, time.Minute, time.Second)
 	c.now = fixedClock(&now)
-	c.Set("k|ja4", &PipelineResult{Action: "block"})
+	c.Set(decisionCacheKey("k", "ja4"), &PipelineResult{Action: "block"})
 	now = now.Add(2 * time.Second)
-	if _, ok := c.Get("k|ja4"); ok {
+	if _, ok := c.Get(decisionCacheKey("k", "ja4")); ok {
 		t.Fatal("expected expired miss")
 	}
 	c.mu.RLock()
-	_, present := c.data["k|ja4"]
+	_, present := c.data[decisionCacheKey("k", "ja4")]
 	c.mu.RUnlock()
 	if present {
 		t.Error("expired entry should be removed from the map on read")
 	}
 }
 
-// TestDecisionCache_EmptyKeyGuard: Set("") is a no-op and Get("") is a miss.
+// TestDecisionCache_EmptyKeyGuard: Set with the zero key is a no-op and Get
+// with the zero key is a miss.
 func TestDecisionCache_EmptyKeyGuard(t *testing.T) {
 	c := NewDecisionCache(100, time.Minute, time.Second)
-	c.Set("", &PipelineResult{Action: "block"})
-	if _, ok := c.Get(""); ok {
+	c.Set(policyCacheKey{}, &PipelineResult{Action: "block"})
+	if _, ok := c.Get(policyCacheKey{}); ok {
 		t.Error("empty key must never be a hit")
 	}
 	if len(c.data) != 0 {
@@ -85,8 +86,8 @@ func TestDecisionCache_EmptyKeyGuard(t *testing.T) {
 // TestDecisionCache_NilResultGuard: Set with a nil result is a no-op.
 func TestDecisionCache_NilResultGuard(t *testing.T) {
 	c := NewDecisionCache(100, time.Minute, time.Second)
-	c.Set("k|ja4", nil)
-	if _, ok := c.Get("k|ja4"); ok {
+	c.Set(decisionCacheKey("k", "ja4"), nil)
+	if _, ok := c.Get(decisionCacheKey("k", "ja4")); ok {
 		t.Error("nil result must not be cached")
 	}
 }
@@ -99,7 +100,7 @@ func TestDecisionCache_EvictionBounded(t *testing.T) {
 	c := NewDecisionCache(limit, 30*time.Minute, 30*time.Second)
 	c.now = fixedClock(&now)
 	for i := 0; i < limit*4; i++ {
-		c.Set(itoa(int64(i))+"|ja4", &PipelineResult{Action: "allow"})
+		c.Set(decisionCacheKey(itoa(int64(i)), "ja4"), &PipelineResult{Action: "allow"})
 	}
 	c.mu.RLock()
 	n := len(c.data)
@@ -131,7 +132,7 @@ func TestDecisionCacheKey_IncludesClientIP(t *testing.T) {
 	same := decisionCacheKey("1.1.1.1", "ja4v")
 	other := decisionCacheKey("2.2.2.2", "ja4v")
 	if same == other {
-		t.Fatalf("clients sharing a JA4 must not share a cache key: %q == %q", same, other)
+		t.Fatalf("clients sharing a JA4 must not share a cache key: %+v == %+v", same, other)
 	}
 	if decisionCacheKey("1.1.1.1", "ja4v") != same {
 		t.Error("key must be deterministic for the same (ip, ja4)")
