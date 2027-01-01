@@ -81,7 +81,7 @@ def iter_env_entries(compose: dict) -> list[tuple[str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# 89a — Python base image must be patch-pinned 3.15.2 (slim or alpine)
+# 89a — Python base image must be patch-pinned 3.15.x (slim or alpine)
 # ---------------------------------------------------------------------------
 
 
@@ -90,15 +90,18 @@ class TestPythonBaseImage:
 
     Two bases are allowed:
 
-    * ``python:3.15.2-slim`` (Debian) — tests and tools containers;
-    * ``python:3.15.2-alpine3.24`` (digest-pinned) — management, analytics, tarpit,
-      test, trafficgen. Phase 861 upgraded all runtime images to Python 3.15.2.
+    * ``python:3.15.<patch>-slim`` (Debian) — tests and tools containers;
+    * ``python:3.15.<patch>-alpine3.24`` (digest-pinned) — management, analytics,
+      tarpit, test, trafficgen. Phase 861 moved all runtime images to Python 3.15.
 
     The invariant that still matters is the **patch pin** — floating tags like
     ``3.15-slim`` or ``3.15-alpine`` (without a patch version) remain rejected.
+    Patch updates such as 3.15.2 -> 3.15.3 are allowed without editing this test.
     """
 
-    _ALLOWED = ("python:3.15.2-slim", "python:3.15.2-alpine3.24")
+    _ALLOWED_RE = re.compile(
+        r"^python:3\.15\.\d+-(?:slim|alpine3\.24)(?:@sha256:[a-f0-9]{64})?$"
+    )
 
     @pytest.mark.parametrize("df_path,lines", collect_dockerfiles())
     def test_python_tag_is_pinned(self, df_path: Path, lines: list[str]):
@@ -106,9 +109,10 @@ class TestPythonBaseImage:
         for lineno, image_ref in collect_from_lines(lines):
             if not image_ref.startswith("python:"):
                 continue
-            assert image_ref.startswith(self._ALLOWED), (
+            assert self._ALLOWED_RE.match(image_ref), (
                 f"{df_path}:{lineno} — "
-                f"expected FROM python:3.15.2-slim or python:3.15.2-alpine3.24, "
+                f"expected FROM python:3.15.<patch>-slim or "
+                f"python:3.15.<patch>-alpine3.24, "
                 f"got FROM {image_ref}. Floating tags like '3.15-slim' (without "
                 f"patch version) are rejected."
             )
