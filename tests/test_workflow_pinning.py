@@ -93,6 +93,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
         "v7.0.0": "5fda3b95a4ea91299a34e894583c3862153e4b97",  # PR #379
     },
     "trufflesecurity/trufflehog": {
+        "v3.101.0": "3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47",  # phase-812-autofix (PR #824)
         "v3.100.1": "4ef51f69ca6347aaa76a5e64a87eac9c0c909f71",  # phase-812-autofix (PR #743)
         "v3.99.7": "31ce31ee1abbcc7dc8eee5764c17121c3044c8b2",  # phase-812-autofix (PR #681)
         "v3.97.9": "4dd8831c5f12599465d4d45c3c447b4018a34c85",  # phase-812-autofix (PR #523)
@@ -127,6 +128,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
     },
     # release-cli.yml — verified upstream during Phase 61 review-fix.
     "crazy-max/ghaction-import-gpg": {
+        "v7.1.0": "a5df6135843fedd691afbe38f541d68ee155b7fb",  # phase-812-autofix (PR #824)
         "v6.2.0": "cb9bde2e2525e640591a934b1fd28eef1dcaf5e5",
         "v7.0.0": "2dc316deee8e90f13e1a351ab510b4d5bc0c82cd",
     },
@@ -179,6 +181,7 @@ KNOWN_ACTION_SHAS: dict[str, dict[str, str]] = {
     },
     # phase-202d — Go proxy image CI workflow (go-proxy-image.yml)
     "sigstore/cosign-installer": {
+        "v4.1.4": "881c63bd87e38389154debd8331404ce7ca8a3ab",  # phase-812-autofix (PR #824)
         "v4.1.3": "756fe2d284c7292c4e9b62c8a28f1e5629c59532",  # phase-812-autofix (PR #743)
         "v3.7.0": "dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da",
         "v4.1.1": "cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003",
