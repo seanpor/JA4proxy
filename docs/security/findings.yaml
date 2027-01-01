@@ -4445,7 +4445,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/server_875c_wiring_test.go::TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent
-  closed_commit: ''
+  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
   notes: 'Defect 4 of PHASE_875 Background. Cluster spanning internal/server/{server.go,health.go} (875a)
     and internal/security/pipeline.go wiring in internal/server (875c). 875a portion landed - GeoIP hoisted
     outside the parse-error branch under geoIPMu.RLock, ClientAddr normalized via Unmap, health.go presence
@@ -4484,7 +4484,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/pipeline_875c_test.go::TestWorkItem_StaleWorkerResurrectionRejected
-  closed_commit: ''
+  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
   cvss_v3_1:
     score: 4.0
     vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:L
@@ -4522,7 +4522,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/asn_provenance_test.go::TestPipeline_ProcessRecordsASNProvenanceOnResult
-  closed_commit: ''
+  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
   notes: 'Defect 6 of PHASE_875 Background. Fixed in 875c: JA4X extraction moved synchronous before the
     workChan hand-off; the async worker writes ASN/ASNOrg/JA4X to PipelineResult, never conn; EmitConnectionEvent
     reads result provenance. Regression tests: TestPipeline_ProcessRecordsASNProvenanceOnResult,
