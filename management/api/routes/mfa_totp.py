@@ -37,6 +37,7 @@ import qrcode
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
+from qrcode.image.pure import PyPNGImage
 
 from ..auth import get_current_user, mfa_session_key
 from ..models import Role
@@ -132,9 +133,9 @@ async def totp_setup(
         name=user_id,
         issuer_name=issuer,
     )
-    qr_img = qrcode.make(totp_uri)
+    qr_img = qrcode.make(totp_uri, image_factory=PyPNGImage)
     buf = io.BytesIO()
-    qr_img.save(buf, format="PNG")
+    qr_img.save(buf)
     qr_b64 = base64.b64encode(buf.getvalue()).decode()
 
     logger.info(
