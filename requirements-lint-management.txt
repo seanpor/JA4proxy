@@ -11,6 +11,6 @@ webauthn>=3.1.0
 python3-saml>=1.16
 authlib>=1.10.0
 pyotp>=2.10.0
-qrcode[pil]>=8.3.1
+qrcode[png]>=8.3.1
 jinja2>=3.1.6
 

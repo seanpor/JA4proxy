@@ -27,7 +27,7 @@ pytest-asyncio==1.5.0
 fakeredis[aioredis]==2.42.0
 bcrypt==5.1.0              # phase-79: bearer token hashing
 pyotp==2.12.5               # phase-79: TOTP MFA
-qrcode[pil]==8.3.1         # phase-79: TOTP setup QR codes
+qrcode[png]==8.3.1         # phase-79: TOTP setup QR codes (pure-Python pypng; no Pillow)
 cryptography==51.0.1       # phase-79: Fernet encryption for TOTP secrets; phase-860: bumped to 50.0.2
 webauthn==3.1.0            # phase-79: WebAuthn/FIDO2 hardware key MFA
 python3-saml==1.16.0       # phase-79: SAML 2.0 SSO (requires xmlsec1 system package)
