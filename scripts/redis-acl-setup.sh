@@ -77,6 +77,7 @@ redis-cli -h "$HOST" -p "$PORT" -a "$ADMIN_PASS" ACL SETUSER proxy on \
   "~ratelimit:*" \
   "~ban:*" \
   "~ban_cidr:*" \
+  "~ja4proxy:ban_cidrs" \
   "~beacon:*" \
   "~dns:*" \
   "~abuseipdb:*" \

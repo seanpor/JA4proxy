@@ -21,9 +21,12 @@ Complete census of all environment variables consumed by JA4proxy components.
 | `CONFIG_PATH` | `cmd/ja4pd/main.go` | `config/proxy.yml` | Path to main configuration file | 🔧 |
 | `ENVIRONMENT` | `cmd/ja4pd/main.go` | `""` (empty=off) | Deployment environment (enables structured logging when set) | 📝 |
 | `EXCLUDE_IPS` | `cmd/ja4-tap/main.go` | `""` | Comma-separated CIDRs/IPs to exclude from TAP processing | 🔧 |
+| `GDPR_ERASURE_PEPPER` | `internal/backup/restore.go` | `""` | ⚠️ HMAC-SHA256 pepper used to verify GDPR Art. 17 erasure tombstones during restore | ⚠️ |
+| `GDPR_ERASURE_PEPPER_FILE` | `internal/backup/restore.go` | `""` | ⚠️ Path to file containing `GDPR_ERASURE_PEPPER` secret | ⚠️ |
 | `JA4PROXY_ALLOW_UNAUTH_METRICS` | `internal/config/loader.go` | `""` | ⚠️ Bypass metrics auth validation (any non-"1" = enforced) | ⚠️ |
 | `JA4PROXY_ALLOW_UNAUTH_REDIS` | `internal/config/loader.go` | `""` | ⚠️ Bypass Redis auth validation (any non-"1" = enforced) | ⚠️ |
 | `JA4PROXY_BACKUP_KEY` | `cmd/ja4p/backup.go` | `""` | ⚠️ Encryption key for backup data at rest | ⚠️ |
+| `JA4PROXY_ENABLE_SYNC` | `internal/server/server.go` | `""` (`"true"` enables) | Enable cross-datacenter Redis Stream replication (`ja4proxy:dc:<dcid>:sync:out`) | 🔧 |
 | `JA4PROXY_FORENSIC` | `internal/server/forward.go` | `""` (empty=false) | Enable forensic trace logging | 🔧 |
 | `JA4PROXY_OUTPUT` | `internal/cli/engine/root.go` | `""` (falls to `"table"`) | CLI output format (table, json, yaml) | 📝 |
 | `JA4PROXY_SECURITY_POLICY_FAIL_OPEN` | `internal/config/loader.go` | `""` | ⚠️ Emergency fail-open override for security policy errors | ⚠️ |
@@ -33,6 +36,8 @@ Complete census of all environment variables consumed by JA4proxy components.
 | `JA4PROXY_TOKEN` | `internal/cli/auth/auth.go` | `""` | Authentication token for Management API | ⚠️ |
 | `JA4PROXY_URL` | `internal/cli/auth/auth.go` | `""` | Management API base URL | 🔧 |
 | `JA4T_BLOCKLIST` | `cmd/ja4-tap/main.go` | `""` | Path to static JA4T blocklist file | 🔧 |
+| `LOG_HMAC_KEY` | `internal/logging/redactor.go` | `""` | ⚠️ Secret key used to HMAC-pseudonymize client IPs/PII in logs | ⚠️ |
+| `LOG_PSEUDONYMIZE_ALLOW_PII` | `internal/logging/redactor.go` | `""` (`"true"` enables) | ⚠️ Pseudonymize PII fields with `LOG_HMAC_KEY` instead of stripping (fails closed to `<redacted-pii>` if key unset) | ⚠️ |
 | `NO_COLOR` | `internal/wizard/output.go` | presence-based | Disable color output in CLI | 📝 |
 | `QUIC_SECRET_LOG` | `internal/quic/keylog.go` | `""` | ⚠️ Path to TLS keylog file for QUIC decryption | ⚠️ |
 | `REDIS_PASSWORD` | `cmd/ja4-tap/main.go` | `""` | ⚠️ Redis authentication password for TAP sensor | ⚠️ |

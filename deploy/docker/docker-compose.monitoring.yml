@@ -212,8 +212,9 @@ services:
   # JA4PROXY-2026-0017 — tecnativa/docker-socket-proxy exposes a
   # whitelisted subset of the Docker API over TCP so promtail can do
   # container service-discovery without a raw /var/run/docker.sock
-  # mount. Only CONTAINERS=1 is enabled; every other Docker API domain
-  # (IMAGES, VOLUMES, EXEC, NETWORKS, SWARM, SYSTEM, ...) stays denied.
+  # mount. CONTAINERS=0 (Phase 882e, JA4PROXY-2027-0174 / SEC-08: prevents
+  # GET /containers/{id}/json Config.Env secret leak); only NETWORKS=1 is enabled.
+  # Every other Docker API domain (IMAGES, VOLUMES, EXEC, SWARM, SYSTEM, ...) stays denied.
   # Even if promtail is compromised, the attacker cannot enumerate
   # images, read env vars outside the discovery scope, or exec into
   # other containers.

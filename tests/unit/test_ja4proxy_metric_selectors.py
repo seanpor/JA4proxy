@@ -74,7 +74,7 @@ def _emitted() -> set[str]:
     names: set[str] = set()
     for root in ("internal", "cmd", "src", "management", "scripts"):
         out = subprocess.run(
-            ["grep", "-rhoE", r"ja4proxy_[a-z0-9_]+", str(REPO / root)],
+            ["grep", "-rhoE", "--exclude-dir=smoke", r"ja4proxy_[a-z0-9_]+", str(REPO / root)],
             capture_output=True, text=True,
         ).stdout
         names |= set(out.split())
