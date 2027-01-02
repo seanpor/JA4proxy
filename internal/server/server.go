@@ -112,6 +112,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	redisCfg := redisclient.Config{
 		Host:             cfg.Redis.Host,
 		Port:             cfg.Redis.Port.Int(),
+		UnixSocketPath:   cfg.Redis.UnixSocketPath,
 		MasterName:       cfg.Redis.MasterName,
 		Sentinels:        cfg.Redis.Sentinels,
 		DB:               cfg.Redis.DB,
@@ -135,7 +136,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	// spawning background work, so an aborted cold start leaks nothing.
 	var geoReader *geoip2.Reader
 	if cfg.GeoIP.DBPath != "" {
-		if reader, err := geoip2.Open(cfg.GeoIP.DBPath); err == nil {
+		if reader, err := OpenGeoIPDatabase(cfg.GeoIP.DBPath, log); err == nil {
 			geoReader = reader
 		} else if log != nil {
 			log.WithError(err).Warn("proxy: failed to open GeoIP DB; country lookup disabled")
@@ -195,6 +196,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	hostname, _ := os.Hostname()
 	derivedID := DeriveNodeID(hostname)
 
+	initialTrusted := config.BuildTrustedCIDRs(cfg)
 	srv := &Server{
 		Cfg:              cfg,
 		CfgPath:          cfgPath,
@@ -205,7 +207,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		Dispatcher:       disp,
 		AcceptSem:        make(chan struct{}, maxConns),
 		TarpitPerIP:      make(map[string]int),
-		TrustedCIDRs:     cfg.TrustedUpstreamSources.StaticCIDRs,
+		TrustedCIDRs:     initialTrusted,
 		HealthState:      health.New(health.Config{FailThreshold: 3}),
 		StreamEventQueue: eventQueue,
 		StreamHMACSecret: cfg.Webhooks.StreamHMACSecret,
@@ -221,7 +223,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		dispatcher:       disp,
 		acceptSem:        make(chan struct{}, maxConns),
 		tarpitPerIP:      make(map[string]int),
-		trustedCIDRs:     cfg.TrustedUpstreamSources.StaticCIDRs,
+		trustedCIDRs:     initialTrusted,
 		healthState:      health.New(health.Config{FailThreshold: 3}),
 		streamEventQueue: eventQueue,
 		streamHMACSecret: cfg.Webhooks.StreamHMACSecret,
@@ -461,14 +463,19 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 	if cfg.Proxy.ProxyProtocol {
 		data = s.ReassembleProxyHeader(clientConn, data, buf)
 		socketIP, _ := RemoteIP(clientConn)
-		trusted := proxypkg.IsTrustedProxySourceCIDRs(socketIP, s.GetTrustedCIDRs())
+		trusted := cfg.UpstreamTrustEnabled() && proxypkg.IsTrustedProxySourceCIDRs(socketIP, s.GetTrustedCIDRs())
 		stripped := false
 		if realIP, ok, hdrLen := proxypkg.ReadProxyProtocolV2WithLength(data); ok {
 			if trusted && realIP != "" {
 				connCtx.ClientIP = realIP
 				connCtx.ParsedIP = net.ParseIP(realIP)
+			} else if !trusted {
+				metrics.ProxyProtocolUntrustedTotal.Inc()
+				metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
+				if s.Log != nil {
+					s.Log.WithField("remote", socketIP).Warn("proxy: untrusted PROXY v2 header stripped")
+				}
 			}
-			metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
 			// JA4PROXY-2026-0135: compact the remainder back to buf[0] so the
 			// stripped header bytes are not re-prepended by downstream
 			// buf-offset arithmetic (ReassembleClientHello reads into
@@ -480,8 +487,13 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 			if trusted && realIP != "" {
 				connCtx.ClientIP = realIP
 				connCtx.ParsedIP = net.ParseIP(realIP)
+			} else if !trusted {
+				metrics.ProxyProtocolUntrustedTotal.Inc()
+				metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
+				if s.Log != nil {
+					s.Log.WithField("remote", socketIP).Warn("proxy: untrusted PROXY v1 header stripped")
+				}
 			}
-			metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
 			if idx := strings.Index(string(data), "\r\n"); idx != -1 {
 				// JA4PROXY-2026-0135: compact the remainder back to buf[0]
 				// (same rationale as the v2 strip above).
@@ -595,6 +607,21 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 		}
 	}
 
+	// Phase 878a: track TCPAnalyzer lifecycle counters in Redis (concurrent,
+	// session resumption, return visitor) using the immutable post-PROXY IP so
+	// panics or early returns always decrement concurrent:<ip>.
+	connStart := time.Now()
+	trackedIP := connCtx.ClientIP
+	recordSession := cfg.TCPAnalyzer.Enabled && cfg.TCPAnalyzer.SessionResumptionEnabled
+	recordRV := cfg.TCPAnalyzer.Enabled && cfg.TCPAnalyzer.ReturnVisitorEnabled
+	connAllowed := false
+	if s.Redis != nil && trackedIP != "" && (cfg.TCPAnalyzer.Enabled || cfg.TCPAnalyzer.ConcurrencyEnabled) {
+		s.Redis.RecordConnOpen(ctx, trackedIP)
+		defer func() {
+			s.Redis.RecordConnClose(context.Background(), trackedIP, recordSession, connCtx.SessionResumed, recordRV, connAllowed)
+		}()
+	}
+
 	// JA4PROXY-2026-0114: Deep-copy initialData and return 32KB buffer to BufferPool early.
 	// Prevents holding bp across the entire lifespan of forwarded connections (Forward's wg.Wait).
 	initialData := append([]byte(nil), data...)
@@ -605,6 +632,8 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 	startPipeline := time.Now()
 	result := s.Pipeline.Process(ctx, connCtx)
 	metrics.PipelineDurationSeconds.Observe(time.Since(startPipeline).Seconds())
+	connAllowed = result.Action == "allow" || result.Action == "flag"
+	_ = connStart
 
 	metrics.ConnectionsTotal.WithLabelValues(result.Action).Inc()
 	metrics.RiskScore.Observe(float64(result.Score))
@@ -683,6 +712,10 @@ func (s *Server) Reload() error {
 		metrics.ConfigReloadFailuresTotal.Inc()
 		return err
 	}
+	if err := newCfg.Validate(); err != nil {
+		metrics.ConfigReloadFailuresTotal.Inc()
+		return fmt.Errorf("config validation failed: %w", err)
+	}
 	// config.Load already validated the TLS enforcer YAML (phase-875a);
 	// compile the connection policy here so a bad policy aborts the reload
 	// before any mutation (ReplaceConfig's keep-old-engine path remains as a
@@ -695,7 +728,7 @@ func (s *Server) Reload() error {
 	// GeoIP: open the replacement reader before touching live state.
 	var newGeo *geoip2.Reader
 	if newCfg.GeoIP.DBPath != "" {
-		reader, openErr := geoip2.Open(newCfg.GeoIP.DBPath)
+		reader, openErr := OpenGeoIPDatabase(newCfg.GeoIP.DBPath, s.Log)
 		if openErr == nil {
 			newGeo = reader
 		} else if cerr := checkGeoIPForCountryRules(newCfg, nil); cerr != nil {
@@ -767,9 +800,17 @@ func (s *Server) Reload() error {
 }
 
 func (s *Server) ReloadTrustedCIDRs(ctx context.Context, cfg *config.Config) {
+	if cfg == nil || !cfg.UpstreamTrustEnabled() {
+		s.SetTrustedCIDRs(nil)
+		if s.Log != nil {
+			s.Log.Debug("upstream_trust: disabled; trusted CIDRs cleared")
+		}
+		return
+	}
+	baseCIDRs := config.BuildTrustedCIDRs(cfg)
 	sources := cfg.TrustedUpstreamSources
 	if !sources.NetBox.Enabled {
-		s.SetTrustedCIDRs(sources.StaticCIDRs)
+		s.SetTrustedCIDRs(baseCIDRs)
 		if s.Log != nil {
 			s.Log.Debug("netbox: disabled; using static CIDRs only")
 		}
@@ -782,7 +823,7 @@ func (s *Server) ReloadTrustedCIDRs(ctx context.Context, cfg *config.Config) {
 			s.Log.WithError(err).Warn("netbox: LoadTrustedCIDRsFromNetBox returned error")
 		}
 		metrics.NetBoxCIDRsLoaded.WithLabelValues("error").Inc()
-		s.SetTrustedCIDRs(sources.StaticCIDRs)
+		s.SetTrustedCIDRs(baseCIDRs)
 		return
 	}
 
@@ -791,17 +832,17 @@ func (s *Server) ReloadTrustedCIDRs(ctx context.Context, cfg *config.Config) {
 			s.Log.Warn("netbox: returned zero CIDRs; using static CIDRs only")
 		}
 		metrics.NetBoxCIDRsLoaded.WithLabelValues("error").Inc()
-		s.SetTrustedCIDRs(sources.StaticCIDRs)
+		s.SetTrustedCIDRs(baseCIDRs)
 		return
 	}
 
-	merged := DedupStrings(append(sources.StaticCIDRs, netboxCIDRs...))
+	merged := DedupStrings(append(baseCIDRs, netboxCIDRs...))
 	s.SetTrustedCIDRs(merged)
 	metrics.NetBoxCIDRsLoaded.WithLabelValues("ok").Inc()
 
 	if s.Log != nil {
 		s.Log.WithFields(logrus.Fields{
-			"static": len(sources.StaticCIDRs),
+			"static": len(baseCIDRs),
 			"netbox": len(netboxCIDRs),
 			"total":  len(merged),
 		}).Info("netbox: trusted CIDRs reloaded successfully")

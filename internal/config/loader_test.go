@@ -303,9 +303,13 @@ func TestLoad_TrustedUpstreamSourcesFromProxyYML(t *testing.T) {
 	if cfg.TrustedUpstreamSources.NetBox.Enabled {
 		t.Error("NetBox should be disabled by default")
 	}
-	// static_cidrs should have at least one entry
-	if len(cfg.TrustedUpstreamSources.StaticCIDRs) == 0 {
-		t.Error("expected non-empty static_cidrs from proxy.yml")
+	// Zero-trust default (Phase 878c): upstream_trust is disabled and
+	// static_cidrs is empty until operators opt in with exact LB /32 CIDRs.
+	if cfg.UpstreamTrustEnabled() {
+		t.Error("expected upstream_trust to default to disabled")
+	}
+	if len(cfg.TrustedUpstreamSources.StaticCIDRs) != 0 {
+		t.Errorf("expected empty static_cidrs by default, got %v", cfg.TrustedUpstreamSources.StaticCIDRs)
 	}
 	if cfg.TrustedUpstreamSources.NetBox.Tag != "ja4proxy-trusted" {
 		t.Errorf("NetBox tag: got %q, want %q", cfg.TrustedUpstreamSources.NetBox.Tag, "ja4proxy-trusted")

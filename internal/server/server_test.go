@@ -675,6 +675,7 @@ func TestStreamEventQueueAndDrops(t *testing.T) {
 
 func TestReloadTrustedCIDRs(t *testing.T) {
 	s, cfg := newTestServer(t)
+	cfg.UpstreamTrust.Enabled = true
 	cfg.TrustedUpstreamSources.StaticCIDRs = []string{"10.0.0.0/8", "192.168.0.0/16"}
 	cfg.TrustedUpstreamSources.NetBox.Enabled = false
 
@@ -682,6 +683,13 @@ func TestReloadTrustedCIDRs(t *testing.T) {
 	trusted := s.GetTrustedCIDRs()
 	if len(trusted) != 2 {
 		t.Fatalf("expected 2 trusted CIDRs, got %d", len(trusted))
+	}
+
+	// Zero-trust gate (Phase 878c): disabling upstream_trust clears CIDRs.
+	cfg.UpstreamTrust.Enabled = false
+	s.ReloadTrustedCIDRs(context.Background(), cfg)
+	if got := s.GetTrustedCIDRs(); len(got) != 0 {
+		t.Fatalf("expected 0 trusted CIDRs when upstream_trust disabled, got %v", got)
 	}
 }
 
@@ -873,6 +881,7 @@ func TestServerReloadAndTrustedCIDRs(t *testing.T) {
 	}
 
 	// Test ReloadTrustedCIDRs with NetBox disabled
+	cfg.UpstreamTrust.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.Enabled = false
 	cfg.TrustedUpstreamSources.StaticCIDRs = []string{"172.16.0.0/12"}
 	s.ReloadTrustedCIDRs(context.Background(), cfg)

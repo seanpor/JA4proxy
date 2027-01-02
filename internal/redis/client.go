@@ -39,8 +39,9 @@ type Client struct {
 // Config holds the Redis connection parameters.
 type Config struct {
 	// Single node (legacy/standalone)
-	Host string
-	Port int
+	Host           string
+	Port           int
+	UnixSocketPath string // Phase 878b: optional Unix domain socket (overrides Host:Port)
 
 	// Sentinel (High Availability)
 	MasterName string
@@ -56,8 +57,15 @@ type Config struct {
 
 // buildStandaloneOptions builds goredis.Options for single-node mode. phase-201a.
 func buildStandaloneOptions(cfg Config) *goredis.Options {
+	network := "tcp"
+	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	if strings.TrimSpace(cfg.UnixSocketPath) != "" {
+		network = "unix"
+		addr = strings.TrimSpace(cfg.UnixSocketPath)
+	}
 	opts := &goredis.Options{
-		Addr:         fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Network:      network,
+		Addr:         addr,
 		Username:     cfg.Username,
 		Password:     cfg.Password,
 		DB:           cfg.DB,
@@ -661,4 +669,72 @@ func (c *Client) Expire(ctx context.Context, key string, ttl time.Duration) erro
 	}
 	observeOp("expire", "ok")
 	return nil
+}
+
+// RecordConnOpen increments the per-IP concurrent connection counter with a
+// safety TTL so crashed workers never leak counters indefinitely (Phase 878a).
+// Fail-open with a bounded 50ms timeout.
+func (c *Client) RecordConnOpen(ctx context.Context, ip string) {
+	if c == nil || c.rdb == nil || ip == "" {
+		return
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	key := "concurrent:" + ip
+	pipe := c.rdb.Pipeline()
+	pipe.Incr(opCtx, key)
+	pipe.Expire(opCtx, key, 5*time.Minute)
+	if _, err := pipe.Exec(opCtx); err != nil {
+		observeOp("pipeline", "error")
+		return
+	}
+	observeOp("pipeline", "ok")
+}
+
+// RecordConnClose decrements concurrent:<ip> (clamped at 0 / deleted) and
+// optionally updates session:<ip> and return_visitor:<ip> hashes (Phase 878a).
+// Fail-open with a bounded 50ms timeout.
+func (c *Client) RecordConnClose(ctx context.Context, ip string, recordSession, resumed, recordReturnVisitor, allowed bool) {
+	if c == nil || c.rdb == nil || ip == "" {
+		return
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+
+	concKey := "concurrent:" + ip
+	if n, err := c.rdb.Decr(opCtx, concKey).Result(); err == nil {
+		observeOp("decr", "ok")
+		if n <= 0 {
+			_ = c.rdb.Del(opCtx, concKey).Err()
+		}
+	} else {
+		observeOp("decr", "error")
+	}
+
+	if !recordSession && !recordReturnVisitor {
+		return
+	}
+	pipe := c.rdb.Pipeline()
+	if recordSession {
+		sessKey := "session:" + ip
+		pipe.HIncrBy(opCtx, sessKey, "total", 1)
+		if resumed {
+			pipe.HIncrBy(opCtx, sessKey, "resumed", 1)
+		}
+		pipe.Expire(opCtx, sessKey, time.Hour)
+	}
+	if recordReturnVisitor {
+		rvKey := "return_visitor:" + ip
+		pipe.HSetNX(opCtx, rvKey, "first_seen", fmt.Sprintf("%d", time.Now().Unix()))
+		pipe.HIncrBy(opCtx, rvKey, "total", 1)
+		if allowed {
+			pipe.HIncrBy(opCtx, rvKey, "allowed", 1)
+		}
+		pipe.Expire(opCtx, rvKey, 90*24*time.Hour)
+	}
+	if _, err := pipe.Exec(opCtx); err != nil {
+		observeOp("pipeline", "error")
+		return
+	}
+	observeOp("pipeline", "ok")
 }

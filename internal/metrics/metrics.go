@@ -486,6 +486,24 @@ var (
 		},
 		[]string{"version", "mode", "action"},
 	)
+
+	// Phase 878b ([SEC-01]): GeoIP DB load/format errors (e.g. IP2Location .BIN
+	// supplied to the MaxMind .mmdb reader).
+	GeoIPLoadErrorsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_geoip_load_errors_total",
+			Help: "GeoIP database load and format validation errors (e.g. non-MaxMind .BIN file).",
+		},
+	)
+
+	// Phase 878c ([SEC-02]): PROXY protocol v1/v2 preambles received from
+	// untrusted peers (or while upstream_trust.enabled is false).
+	ProxyProtocolUntrustedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_proxy_protocol_untrusted_total",
+			Help: "PROXY protocol headers received from untrusted peers or while upstream_trust is disabled.",
+		},
+	)
 )
 
 // Collectors returns all proxy prometheus collectors.
@@ -543,6 +561,9 @@ func Collectors() []prometheus.Collector {
 		DatacenterPolicyActionsTotal,
 		// phase-875a: TLS version policy events
 		TLSVersPolicyEventsTotal,
+		// phase-878b/c
+		GeoIPLoadErrorsTotal,
+		ProxyProtocolUntrustedTotal,
 	}
 }
 

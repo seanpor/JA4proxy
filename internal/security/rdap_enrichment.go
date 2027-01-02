@@ -129,7 +129,7 @@ func (r *RDAPEnricher) worker(ctx context.Context) {
 // GetSignals returns RDAP-based risk signals from cached data.
 // Enqueues a lookup if the score is above the trigger threshold.
 func (r *RDAPEnricher) GetSignals(ctx context.Context, conn *ConnectionContext, triggerScore int) []RiskSignal {
-	if !r.cfg.Enabled {
+	if !r.cfg.Enabled || r.redis == nil {
 		return nil
 	}
 	// Python uses rdap:ip:{ip}, Go used rdap:{ip}. Aligning to Python.

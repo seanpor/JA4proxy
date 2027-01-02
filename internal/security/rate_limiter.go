@@ -74,7 +74,7 @@ func NewRateLimiter(cfg *RateLimiterConfig, redis RedisReader, log *logrus.Logge
 // Check records this connection and returns a risk signal if thresholds are exceeded.
 // Returns nil slice if rate limiting is disabled or no threshold reached.
 func (r *RateLimiter) Check(ctx context.Context, clientIP, ja4 string) []RiskSignal {
-	if !r.cfg.Enabled {
+	if !r.cfg.Enabled || r.redis == nil {
 		return nil
 	}
 

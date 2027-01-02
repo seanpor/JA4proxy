@@ -102,13 +102,13 @@ get forgotten.
 
 ## Register snapshot (2027-01-02)
 
-**Total:** 146 canonical finding(s).
+**Total:** 149 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 17 | OPEN | 0 |
+| CRITICAL | 20 | OPEN | 0 |
 | HIGH | 45 | IN_PROGRESS | 0 |
-| MEDIUM | 56 | FIXED | 81 |
+| MEDIUM | 56 | FIXED | 84 |
 | LOW | 28 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
@@ -395,5 +395,8 @@ get forgotten.
 | JA4PROXY-2027-0146 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Declarative PolicyEngine drops sibling leaf predicates on combinator nodes and enforces inverted De Morgan country negation |
 | JA4PROXY-2027-0147 | HIGH | FIXED | go-proxy | 2027-02-01 | Cross-component TLS parser differentials between ja4pd, ja4-tap, and SNIAnalyzer (0x0304, >16 KiB PQ ClientHellos, IPv6/FQDN/SRV SNIs) |
 | JA4PROXY-2027-0148 | HIGH | FIXED | go-proxy | 2027-02-01 | QUIC Initial decryption and ComputeJA4Q violate RFC 9001 and FoxIO JA4 specification and allow 4096-packet UDP table exhaustion |
+| JA4PROXY-2027-0149 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Truncated BuildPipelineConfig wiring, proxy.yml schema split-brain, and GeoIP .BIN/.mmdb mismatch |
+| JA4PROXY-2027-0150 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Unconditional PROXY protocol trust on 10.0.0.0/8 ignoring upstream_trust.enabled and missing HAProxy send-proxy-v2 |
+| JA4PROXY-2027-0151 | CRITICAL | FIXED | go-proxy | 2027-01-09 | DecisionCache evaluated ahead of ban/blocklist checks and bypassing SNI, rate limiter, and beaconing |
 
 <!-- END GENERATED -->

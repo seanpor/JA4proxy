@@ -23,9 +23,10 @@ import (
 	"github.com/seanpor/ja4proxy/internal/server"
 )
 
-
-
 func RunDaemon(ctx context.Context, cfg *config.Config, cfgPath string, log *logrus.Logger) error {
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
 	srv, err := server.NewWithConfigPath(cfg, cfgPath, log)
 	if err != nil {
 		return fmt.Errorf("failed to initialise proxy: %w", err)
@@ -79,6 +80,10 @@ func main() {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		os.Exit(1)
+	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid config: %v\n", err)
 		os.Exit(1)
 	}
 

@@ -53,7 +53,7 @@ func TestStartStreamEventWorkers_NilQueue(t *testing.T) {
 func TestStartStreamEventWorkers_DefaultWorkers(t *testing.T) {
 	p, _ := minimalProxy(t)
 	p.streamEventQueue = make(chan []byte, 8)
-	p.cfg.Webhooks.StreamWorkers = 0 // triggers default
+	p.cfg.Webhooks.StreamWorkers = 0             // triggers default
 	p.cfg.Webhooks.StreamWriteTimeoutSeconds = 0 // triggers default 2s
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -197,6 +197,7 @@ func TestReloadTrustedCIDRs_StaticOnly(t *testing.T) {
 	ensureMetricsRegistered()
 
 	cfg := &config.Config{}
+	cfg.UpstreamTrust.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.Enabled = false
 	cfg.TrustedUpstreamSources.StaticCIDRs = []string{"10.0.0.0/8", "192.168.0.0/16"}
 
@@ -219,6 +220,7 @@ func TestReloadTrustedCIDRs_NetBoxServerError(t *testing.T) {
 	defer srv.Close()
 
 	cfg := &config.Config{}
+	cfg.UpstreamTrust.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.URL = srv.URL
 	cfg.TrustedUpstreamSources.NetBox.Token = "tok"
@@ -247,6 +249,7 @@ func TestReloadTrustedCIDRs_NetBoxZeroCIDRs(t *testing.T) {
 	defer srv.Close()
 
 	cfg := &config.Config{}
+	cfg.UpstreamTrust.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.URL = srv.URL
 	cfg.TrustedUpstreamSources.NetBox.Token = "tok"

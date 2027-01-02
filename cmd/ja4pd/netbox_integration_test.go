@@ -31,6 +31,7 @@ func TestReloadTrustedCIDRs_NetBoxEnabled(t *testing.T) {
 
 	// 2. Setup Proxy
 	cfg := &config.Config{}
+	cfg.UpstreamTrust.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.URL = srv.URL
 	cfg.TrustedUpstreamSources.NetBox.Token = "test"
@@ -54,6 +55,7 @@ func TestReloadTrustedCIDRs_NetBoxEnabled(t *testing.T) {
 
 func TestReloadTrustedCIDRs_NetBoxDisabled(t *testing.T) {
 	cfg := &config.Config{}
+	cfg.UpstreamTrust.Enabled = true
 	cfg.TrustedUpstreamSources.NetBox.Enabled = false
 	cfg.TrustedUpstreamSources.StaticCIDRs = []string{"1.1.1.1/32"}
 

@@ -86,27 +86,24 @@ func buildProxyV2(srcIP net.IP, srcPort int, dstIP net.IP, dstPort int) []byte {
 }
 
 // IsTrustedProxySource returns true if the peer IP is allowed to provide
-// PROXY protocol headers. Controlled by proxy.upstream_trust:
+// PROXY protocol headers. Controlled by top-level upstream_trust (or legacy
+// proxy.upstream_trust):
 //   - enabled: must be true to trust any header
-//   - trusted_cidrs: list of CIDRs allowed to provide headers
+//   - trusted_cidrs / trusted_upstream_sources.static_cidrs: explicit CIDRs
 //
 // Fail-open: nil config, disabled, empty CIDRs, or invalid IP all return false.
-// Parity with Python proxy.py _is_trusted_proxy_source() (Phase 200a).
+// Parity with Python proxy.py _is_trusted_proxy_source() (Phase 200a / 878c).
 func IsTrustedProxySource(ip string, cfg *config.Config) bool {
-	if cfg == nil {
+	if cfg == nil || !cfg.UpstreamTrustEnabled() {
 		return false
 	}
 
-	trust := cfg.Proxy.UpstreamTrust
-	if !trust.Enabled {
+	cidrs := config.BuildTrustedCIDRs(cfg)
+	if len(cidrs) == 0 {
 		return false
 	}
 
-	if len(trust.TrustedCIDRs) == 0 {
-		return false
-	}
-
-	return isTrustedIP(ip, trust.TrustedCIDRs)
+	return isTrustedIP(ip, cidrs)
 }
 
 // IsTrustedProxySourceCIDRs returns true if the peer IP is within any of the

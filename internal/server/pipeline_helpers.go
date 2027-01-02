@@ -1,15 +1,19 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/oschwald/geoip2-golang"
 	"github.com/sirupsen/logrus"
 
 	"github.com/seanpor/ja4proxy/internal/config"
@@ -73,7 +77,7 @@ func BuildPipelineConfig(cfg *config.Config) *security.PipelineConfig {
 		JA4WhitelistBypass:          cfg.SecurityPolicy.JA4WhitelistBypass.Enabled,
 		JA4BlockingEnabled:          cfg.SecurityPolicy.JA4BlockingEnabled.Enabled,
 		MTLSBypass:                  cfg.SecurityPolicy.MTLSBypass.Enabled,
-		CountryBlockingEnabled:      cfg.SecurityPolicy.CountryBlockingEnabled.Enabled,
+		CountryBlockingEnabled:      cfg.SecurityPolicy.CountryBlockingEnabled.Enabled && cfg.GeoIP.CountryBlacklistEnabled,
 		Whitelist:                   whitelist,
 		WhitelistSuffs:              cfg.Security.WhitelistPatterns,
 		Blacklist:                   blacklist,
@@ -130,18 +134,196 @@ func BuildPipelineConfig(cfg *config.Config) *security.PipelineConfig {
 			TTL:        cfg.RateLimiter.ByIPJA4.TTL,
 		},
 
-		TCPAnalyzerEnabled:                  cfg.TCPAnalyzer.Enabled,
-		TCPAnalyzerSessionResumptionEnabled: cfg.TCPAnalyzer.SessionResumptionEnabled,
-		TCPAnalyzerMinConnectionsForSession: cfg.TCPAnalyzer.MinConnectionsForSessionCheck,
-		TCPAnalyzerShortLifespanEnabled:     cfg.TCPAnalyzer.ShortLifespanEnabled,
-		TCPAnalyzerShortLifespanThresholdMS: cfg.TCPAnalyzer.ShortLifespanThresholdMS,
-		TCPAnalyzerConcurrencyEnabled:       cfg.TCPAnalyzer.ConcurrencyEnabled,
-		TCPAnalyzerConcurrencyModerate:      cfg.TCPAnalyzer.ConcurrencyModerate,
-		TCPAnalyzerConcurrencyHigh:          cfg.TCPAnalyzer.ConcurrencyHigh,
-		TCPAnalyzerConcurrencySevere:        cfg.TCPAnalyzer.ConcurrencySevere,
-		TCPAnalyzerReturnVisitorEnabled:     cfg.TCPAnalyzer.ReturnVisitorEnabled,
-		TCPAnalyzerReturnVisitorMinDays:     cfg.TCPAnalyzer.ReturnVisitorMinDays,
+		TCPAnalyzerEnabled:                   cfg.TCPAnalyzer.Enabled,
+		TCPAnalyzerSessionResumptionEnabled:  cfg.TCPAnalyzer.SessionResumptionEnabled,
+		TCPAnalyzerMinConnectionsForSession:  cfg.TCPAnalyzer.MinConnectionsForSessionCheck,
+		TCPAnalyzerShortLifespanEnabled:      cfg.TCPAnalyzer.ShortLifespanEnabled,
+		TCPAnalyzerShortLifespanThresholdMS:  cfg.TCPAnalyzer.ShortLifespanThresholdMS,
+		TCPAnalyzerConcurrencyEnabled:        cfg.TCPAnalyzer.ConcurrencyEnabled,
+		TCPAnalyzerConcurrencyModerate:       cfg.TCPAnalyzer.ConcurrencyModerate,
+		TCPAnalyzerConcurrencyHigh:           cfg.TCPAnalyzer.ConcurrencyHigh,
+		TCPAnalyzerConcurrencySevere:         cfg.TCPAnalyzer.ConcurrencySevere,
+		TCPAnalyzerReturnVisitorEnabled:      cfg.TCPAnalyzer.ReturnVisitorEnabled,
+		TCPAnalyzerReturnVisitorMinDays:      cfg.TCPAnalyzer.ReturnVisitorMinDays,
+		TCPAnalyzerReturnVisitorMinAllowRate: cfg.TCPAnalyzer.ReturnVisitorMinAllowRate,
+
+		// ASN classifier (Group 4)
+		ASNClassifierEnabled:            cfg.ASNClassifier.Enabled,
+		ASNDBPath:                       firstNonEmpty(cfg.ASNClassifier.MaxMindDBPath, cfg.GeoIP.ASNDBPath),
+		TorExitListPath:                 cfg.ASNClassifier.TorExitListPath,
+		ASNClassifierDatacenterListPath: cfg.ASNClassifier.DatacenterListPath,
+		DatacenterScore:                 cfg.ASNClassifier.RiskContributions.Datacenter,
+		TorScore:                        cfg.ASNClassifier.RiskContributions.Tor,
+		VPNScore:                        cfg.ASNClassifier.RiskContributions.VPN,
+		UnknownScore:                    cfg.ASNClassifier.RiskContributions.Unknown,
+		DatacenterASNs:                  uintSliceToSet(cfg.ASNClassifier.DatacenterASNs),
+		DatacenterOrgs:                  cfg.ASNClassifier.DatacenterOrgs,
+
+		// DNS enrichment (Group 4)
+		DNSEnrichmentEnabled: cfg.DNSEnrichment.Enabled && cfg.DNSEnrichment.FCrDNS.Enabled,
+		DNSEnrichmentWorkers: cfg.DNSEnrichment.WorkerCount,
+		DNSNoPTRScore:        cfg.DNSEnrichment.FCrDNS.NoPTRScore,
+		DNSFCrDNSFailedScore: cfg.DNSEnrichment.FCrDNS.FCrDNSFailedScore,
+		DNSResidentialScore:  cfg.DNSEnrichment.FCrDNS.ResidentialScoreReduction,
+		DNSTTL:               firstPositiveInt(cfg.DNSEnrichment.FCrDNS.CacheTTLSeconds, cfg.DNSEnrichment.TTLSeconds),
+
+		// Blocklists (Group 4)
+		BlocklistFeeds: BuildBlocklistFeeds(cfg.Blocklists.Feeds),
+
+		// Beaconing detector (Group 5)
+		BeaconingEnabled:         cfg.Beaconing.Enabled,
+		BeaconingScoreCap:        cfg.Beaconing.Score,
+		BeaconingMinObservations: cfg.Beaconing.MinObservations,
+		BeaconingShortWindowSec:  float64(cfg.Beaconing.ObservationWindowSeconds),
+		BeaconingLongWindowSec:   longWindowSec(cfg.Beaconing.LongWindow.Enabled, cfg.Beaconing.LongWindow.WindowSeconds),
+
+		// AbuseIPDB (Group 5)
+		AbuseIPDBEnabled:           cfg.AbuseIPDB.Enabled,
+		AbuseIPDBAPIKey:            cfg.AbuseIPDB.APIKey,
+		AbuseIPDBScoreCap:          cfg.AbuseIPDB.ScoreCap,
+		AbuseIPDBSharedIPThreshold: cfg.AbuseIPDB.SharedIPThreshold,
+		AbuseIPDBLocalCacheSize:    firstPositiveInt(cfg.AbuseIPDB.LocalCacheSize, cfg.LocalCache.AbuseIPDBScores.MaxSize),
+		AbuseIPDBWorkers:           cfg.AbuseIPDB.WorkerCount,
+		AbuseIPDBAPIURL:            cfg.AbuseIPDB.APIURL,
+
+		// RDAP enrichment (Group 5)
+		RDAPEnabled:               cfg.RDAPEnrichment.Enabled,
+		RDAPMinTriggerScore:       cfg.RDAPEnrichment.MinEnqueueScore,
+		RDAPNewNetblockMaxAgeDays: cfg.RDAPEnrichment.NewNetblockFlagging.MaxAgeDays,
+		RDAPNewNetblockScore:      cfg.RDAPEnrichment.NewNetblockFlagging.Score,
+		RDAPKnownBadOrgScore:      cfg.RDAPEnrichment.OrgReputation.Score,
+		RDAPRequireKnownBadOrg:    cfg.RDAPEnrichment.BlockExpansion.RequireKnownBadOrg,
+		RDAPBlockExpansionEnabled: cfg.RDAPEnrichment.BlockExpansion.Enabled,
+		RDAPKnownBadOrgsPath:      cfg.RDAPEnrichment.KnownBadOrgsPath,
+
+		// Static IP allowlist (Group 6)
+		StaticIPAllowlistEnabled: cfg.SecurityPolicy.StaticIPAllowlist.Enabled && cfg.StaticAllowlist.Enabled,
+		StaticIPAllowlist:        BuildStaticAllowlist(cfg.StaticAllowlist.IPs),
+
+		// Country blacklist (Group 6) — gated on geoip.country_blacklist_enabled
+		// so shipped proxy.yml (enabled: false with [KP,RU,CN,IR]) never blocks
+		// until the operator enables it explicitly.
+		CountryBlacklist: StringSliceToSet(cfg.GeoIP.CountryBlacklist),
+
+		// JA4X configuration (Group 6)
+		JA4XEnabled:         cfg.Fingerprinting.JA4X.Enabled,
+		JA4XWhitelistBypass: cfg.SecurityPolicy.JA4WhitelistBypass.Enabled && cfg.Fingerprinting.JA4X.Enabled,
+		JA4XBlockingEnabled: cfg.SecurityPolicy.JA4BlockingEnabled.Enabled && cfg.Fingerprinting.JA4X.Enabled,
+		JA4XBlacklistScore:  cfg.Fingerprinting.JA4X.BlacklistScore,
+
+		// Phase 203a — TAP JA4T OS mismatch consumer
+		TapConsumerEnabled:          cfg.TapConsumer.Enabled,
+		TapConsumerScore:            cfg.TapConsumer.SignalScore,
+		TapConsumerRedisTimeout:     cfg.TapConsumer.RedisTimeoutMs,
+		TapConsumerCacheTTL:         cfg.TapConsumer.CacheTTLSeconds,
+		TapConsumerMaxAge:           cfg.TapConsumer.MaxAgeSeconds,
+		TapConsumerNegativeCacheTTL: cfg.TapConsumer.NegativeCacheTTLSeconds,
+
+		// Phase 316c — TAP JA4T blocklist consumer
+		JA4TConsumerEnabled:          cfg.JA4TConsumer.Enabled,
+		JA4TConsumerScore:            cfg.JA4TConsumer.SignalScore,
+		JA4TConsumerRedisTimeout:     cfg.JA4TConsumer.RedisTimeoutMs,
+		JA4TConsumerCacheTTL:         cfg.JA4TConsumer.CacheTTLSeconds,
+		JA4TConsumerNegativeCacheTTL: cfg.JA4TConsumer.NegativeCacheTTLSeconds,
+		JA4TBlocklist:                cfg.JA4TConsumer.Blocklist,
+
+		// Phase 248 / 249 / 515
+		AutoEscalate:                 cfg.AutoEscalate,
+		DatacenterPolicy:             cfg.DatacenterPolicy,
+		DecisionCacheAllowTTLSeconds: cfg.DecisionCache.AllowTTLSeconds,
+		DecisionCacheBlockTTLSeconds: cfg.DecisionCache.BlockTTLSeconds,
+		DecisionCacheMaxEntries:      cfg.DecisionCache.MaxEntries,
 	}
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func firstPositiveInt(a, b int) int {
+	if a > 0 {
+		return a
+	}
+	return b
+}
+
+func longWindowSec(enabled bool, sec int) float64 {
+	if !enabled {
+		return 0
+	}
+	return float64(sec)
+}
+
+func uintSliceToSet(in []uint) map[uint]bool {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[uint]bool, len(in))
+	for _, v := range in {
+		out[v] = true
+	}
+	return out
+}
+
+var maxMindMetadataMarker = []byte("\xab\xcd\xefMaxMind.com")
+
+// OpenGeoIPDatabase validates that path is a MaxMind .mmdb database (rejecting
+// IP2Location .BIN files early with an explicit error and metric) before
+// opening it via geoip2.Open (Phase 878b, [SEC-01]).
+func OpenGeoIPDatabase(path string, log *logrus.Logger) (*geoip2.Reader, error) {
+	if strings.HasSuffix(strings.ToLower(path), ".bin") {
+		metrics.GeoIPLoadErrorsTotal.Inc()
+		err := fmt.Errorf("geoip: %q appears to be an IP2Location .BIN file, which is incompatible with the MaxMind .mmdb reader; supply GeoLite2-Country.mmdb", path)
+		if log != nil {
+			log.WithError(err).Error("geoip: unsupported database format")
+		}
+		return nil, err
+	}
+	f, err := os.Open(path) // #nosec G304 -- operator-configured GeoIP path
+	if err != nil {
+		metrics.GeoIPLoadErrorsTotal.Inc()
+		return nil, err
+	}
+	stat, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		metrics.GeoIPLoadErrorsTotal.Inc()
+		return nil, statErr
+	}
+	// MaxMind metadata marker sits in the final 128 KiB of valid .mmdb files.
+	const tailWindow int64 = 128 * 1024
+	offset := stat.Size() - tailWindow
+	if offset < 0 {
+		offset = 0
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		_ = f.Close()
+		metrics.GeoIPLoadErrorsTotal.Inc()
+		return nil, err
+	}
+	tail, err := io.ReadAll(io.LimitReader(f, tailWindow))
+	_ = f.Close()
+	if err != nil {
+		metrics.GeoIPLoadErrorsTotal.Inc()
+		return nil, err
+	}
+	if !bytes.Contains(tail, maxMindMetadataMarker) {
+		metrics.GeoIPLoadErrorsTotal.Inc()
+		err := fmt.Errorf("geoip: %q is missing MaxMind .mmdb metadata marker (IP2Location .BIN or corrupt file is not supported)", path)
+		if log != nil {
+			log.WithError(err).Error("geoip: invalid database magic")
+		}
+		return nil, err
+	}
+	reader, err := geoip2.Open(path)
+	if err != nil {
+		metrics.GeoIPLoadErrorsTotal.Inc()
+		return nil, err
+	}
+	return reader, nil
 }
 
 func SeedSecurityLists(ctx context.Context, rc *redisclient.Client, cfg *config.Config) {
@@ -429,6 +611,7 @@ func PopulateTLSFingerprints(connCtx *security.ConnectionContext, hello *tlspars
 	connCtx.SupportedVersions = cloneUint16Slice(hello.SupportedVersions)
 	connCtx.FilteredSupportedVersions = tlsparse.FilteredSupportedVersions(hello)
 	connCtx.SupportedVersionsAnomaly = hello.SupportedVersionsMalformed || hello.DuplicateSupportedVersions
+	connCtx.SessionResumed = hello.SessionResumed
 }
 
 func BuildBlocklistFeeds(feeds []config.BlocklistFeedConfigYAML) []security.BlocklistFeedConfig {

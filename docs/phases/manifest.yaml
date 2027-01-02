@@ -6719,32 +6719,36 @@ phases:
     summary: '[TLS-05] Implement RFC 9001 DCID-derived Initial decryption with header protection removal, compute GREASE-filtered canonical q13 JA4 without raw SNI, and add LRU eviction at MaxActive.'
   878a:
     name: Complete BuildPipelineConfig Wiring, TCPAnalyzer Hooks & Reflection Guard
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_878.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_878.md
     dependencies:
     - 875
     size: SMALL
     summary: '[SEC-01, TEST-01] Wire all Group 4-6 config fields, BuildBlocklistFeeds, and BuildStaticAllowlist in BuildPipelineConfig, hook TCPAnalyzer open/close lifecycle in HandleConn, and add a reflect-based zero-dropped-field guard test.'
   878b:
     name: Reconcile proxy.yml Schema, GeoIP .mmdb Validation, UnixSocketPath & Startup Validate()
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_878.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_878.md
     dependencies:
     - 878a
     size: SMALL
     summary: '[SEC-01, SEC-08, TEST-01] Align config/proxy.yml with loader.go under KnownFields(true), add REDIS_UNIX_SOCKET_PATH support, validate MaxMind .mmdb magic bytes against IP2Location .BIN, and call cfg.Validate() on startup and reload.'
   878c:
     name: Gate PROXY Protocol Trust on upstream_trust.enabled & Align HAProxy send-proxy-v2
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_878.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_878.md
     dependencies:
     - 878b
     size: SMALL
     summary: '[SEC-02] Return nil trusted CIDRs when upstream_trust.enabled is false, default static_cidrs to empty, enforce proxy.IsTrustedProxySource with telemetry, and add send-proxy-v2 to config/haproxy.cfg.'
   878d:
     name: Re-Architect DecisionCache Behind Live Ban/Blocklist & Per-Connection Evaluators
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_878.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_878.md
     dependencies:
     - 878c
     size: SMALL

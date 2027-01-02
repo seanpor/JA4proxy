@@ -150,7 +150,7 @@ func (d *DNSEnrichment) enrich(ctx context.Context, clientIP string) {
 // If no cached result, enqueues a lookup and returns nil.
 // Never blocks; browser traffic (h2/h1) is never enqueued.
 func (d *DNSEnrichment) GetSignal(ctx context.Context, conn *ConnectionContext) *RiskSignal {
-	if !d.cfg.Enabled {
+	if !d.cfg.Enabled || d.redis == nil {
 		return nil
 	}
 

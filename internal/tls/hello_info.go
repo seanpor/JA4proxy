@@ -76,6 +76,11 @@ type ClientHelloInfo struct {
 	// Protocols are still populated (fail-open).
 	ALPNMalformed bool
 
+	// SessionResumed is true when the ClientHello advertises a legacy
+	// session_id or a non-empty session_ticket (0x0023) / pre_shared_key (0x0029)
+	// extension (Phase 878a, TCPAnalyzer session-resumption tracking).
+	SessionResumed bool
+
 	// Inline backing arrays (JA4PROXY-2027-0145 / [TLS-02]): keep
 	// ParseClientHello well within its allocation budget even after removing
 	// unsafe.String and detaching CompressionMethods from caller buffers.

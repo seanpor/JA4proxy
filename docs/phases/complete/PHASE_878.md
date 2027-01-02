@@ -30,14 +30,14 @@ flowchart TD
 ## Sub-Phase 878a: Complete `BuildPipelineConfig` Group 4–6 Wiring, `TCPAnalyzer` Hooks & Reflection Guard (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-01]` (Critical — wiring portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
-- **`[TEST-01]` (Critical — reflection guard portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-01]` (Critical — wiring portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TEST-01]` (Critical — reflection guard portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (configured security modules must actually run), Observable Graceful Degradation.
 
 ### Files & Symbols Touch List
-- Modify: [pipeline_helpers.go](../../internal/server/pipeline_helpers.go#L50-L146), [pipeline_helpers.go](../../internal/server/pipeline_helpers.go#L434-L462) (`BuildPipelineConfig`, `BuildBlocklistFeeds`, `BuildStaticAllowlist`)
-- Modify: [server.go](../../internal/server/server.go) (`HandleConn` hooks for `TCPAnalyzer`)
-- Modify: [pipeline.go](../../internal/security/pipeline.go#L269-L356) (`PipelineConfig`)
+- Modify: [pipeline_helpers.go](../../../internal/server/pipeline_helpers.go#L50-L146), [pipeline_helpers.go](../../../internal/server/pipeline_helpers.go#L434-L462) (`BuildPipelineConfig`, `BuildBlocklistFeeds`, `BuildStaticAllowlist`)
+- Modify: [server.go](../../../internal/server/server.go) (`HandleConn` hooks for `TCPAnalyzer`)
+- Modify: [pipeline.go](../../../internal/security/pipeline.go#L269-L356) (`PipelineConfig`)
 - Create: `internal/server/pipeline_wiring_test.go`
 
 ### Root Cause Walk-Through
@@ -89,16 +89,16 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/s
 ## Sub-Phase 878b: Reconcile `config/proxy.yml` & `loader.go` Schemas, GeoIP `.mmdb` Validation & Startup `cfg.Validate()` (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-01]` (Critical — schema & GeoIP portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
-- **`[SEC-08]` (High — `UnixSocketPath` portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
-- **`[TEST-01]` (Critical — uncalled `cfg.Validate()`)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-01]` (Critical — schema & GeoIP portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-08]` (High — `UnixSocketPath` portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TEST-01]` (Critical — uncalled `cfg.Validate()`)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Observable Graceful Degradation (fail fast on bad config, never silently ignore YAML typos or wrong GeoIP binary formats).
 
 ### Files & Symbols Touch List
-- Modify: [loader.go](../../internal/config/loader.go#L222-L508), [loader.go](../../internal/config/loader.go#L1475), [loader.go](../../internal/config/loader.go#L1966)
-- Modify: [proxy.yml](../../config/proxy.yml#L105-L156), [proxy.yml](../../config/proxy.yml#L219), [proxy.yml](../../config/proxy.yml#L513-L539)
+- Modify: [loader.go](../../../internal/config/loader.go#L222-L508), [loader.go](../../../internal/config/loader.go#L1475), [loader.go](../../../internal/config/loader.go#L1966)
+- Modify: [proxy.yml](../../../config/proxy.yml#L105-L156), [proxy.yml](../../../config/proxy.yml#L219), [proxy.yml](../../../config/proxy.yml#L513-L539)
 - Modify: `cmd/ja4pd/main.go` (call `cfg.Validate()`)
-- Modify: [client.go](../../internal/redis/client.go) (support `UnixSocketPath`)
+- Modify: [client.go](../../../internal/redis/client.go) (support `UnixSocketPath`)
 - Create: `internal/config/proxy_yml_parity_test.go`
 
 ### Root Cause Walk-Through
@@ -154,15 +154,15 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/c
 ## Sub-Phase 878c: Gate PROXY Protocol Trust on `upstream_trust.enabled` & Align HAProxy `send-proxy-v2` (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-02]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-02]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (never attribute attacker-spoofed IPs to innocent victims), Security Boundary Integrity.
 
 ### Files & Symbols Touch List
-- Modify: [server.go](../../internal/server/server.go#L199), [server.go](../../internal/server/server.go#L464-L500) (`HandleConn`)
-- Modify: [proxy_protocol.go](../../internal/proxy/proxy_protocol.go#L93-L109) (`IsTrustedProxySource`)
-- Modify: [loader.go](../../internal/config/loader.go) (`BuildTrustedCIDRs`)
-- Modify: [proxy.yml](../../config/proxy.yml#L36), [proxy.yml](../../config/proxy.yml#L349-L367)
-- Modify: [haproxy.cfg](../../config/haproxy.cfg#L53-L73)
+- Modify: [server.go](../../../internal/server/server.go#L199), [server.go](../../../internal/server/server.go#L464-L500) (`HandleConn`)
+- Modify: [proxy_protocol.go](../../../internal/proxy/proxy_protocol.go#L93-L109) (`IsTrustedProxySource`)
+- Modify: [loader.go](../../../internal/config/loader.go) (`BuildTrustedCIDRs`)
+- Modify: [proxy.yml](../../../config/proxy.yml#L36), [proxy.yml](../../../config/proxy.yml#L349-L367)
+- Modify: [haproxy.cfg](../../../config/haproxy.cfg#L53-L73)
 - Create: `internal/server/proxy_trust_test.go`
 
 ### Root Cause Walk-Through
@@ -217,12 +217,12 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/s
 ## Sub-Phase 878d: Re-Architect `DecisionCache` Behind Live Ban/Blocklist & Stateful Per-Connection Evaluators (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-03]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-03]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (bans, rate limits, DGA SNIs, and beacons must never be bypassed by stale cache hits).
 
 ### Files & Symbols Touch List
-- Modify: [pipeline.go](../../internal/security/pipeline.go#L904-L964), [pipeline.go](../../internal/security/pipeline.go#L1765-L1776)
-- Modify: [cache.go](../../internal/security/cache.go#L50-L53), [cache.go](../../internal/security/cache.go#L225-L230)
+- Modify: [pipeline.go](../../../internal/security/pipeline.go#L904-L964), [pipeline.go](../../../internal/security/pipeline.go#L1765-L1776)
+- Modify: [cache.go](../../../internal/security/cache.go#L50-L53), [cache.go](../../../internal/security/cache.go#L225-L230)
 - Create: `internal/security/cache_ordering_test.go`
 
 ### Root Cause Walk-Through

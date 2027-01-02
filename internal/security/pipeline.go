@@ -511,6 +511,15 @@ func (p *Pipeline) ClearDecisionCache() {
 	}
 }
 
+// InvalidateDecisionCacheForIP drops all cached decisions for ip immediately
+// (Phase 878d, [SEC-03]). Safe to call from PubSub ban/unban handlers.
+func (p *Pipeline) InvalidateDecisionCacheForIP(ip string) int {
+	if p.cache == nil {
+		return 0
+	}
+	return p.cache.DeleteByIP(ip)
+}
+
 func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	if cfg == nil {
 		cfg = &PipelineConfig{}
@@ -898,44 +907,12 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		conn.tlsEvaluated = true
 	}
 
-	// ── Step 6: epoch-fenced decision cache lookup ────────────────────────
-	// Skipped for policy allow verdicts — allow never reads or writes the
-	// cache, so ban:{ip} and feed updates apply on the very next connection —
-	// and when no JA4 was parsed. The key carries the snapshot's cache epoch
-	// and the policy match tag, so a verdict cached under a different policy
-	// or before a Clear() can never be served (PHASE_875.md :257-260).
-	if conn.JA4 != "" && conn.policyAction != "allow" {
-		key := decisionCacheKey(conn.ClientIP, conn.JA4)
-		if snap != nil {
-			key.Epoch = snap.cacheEpoch
-		}
-		key.Tag = conn.policyMatchTag
-		if res, hit := p.cache.Get(key); hit {
-			// Get returns a private copy (copy-on-read). Overlay THIS
-			// connection's fresh Step 5b/5c telemetry so a hit never replays
-			// another connection's stale policy/TLS signals, refresh the
-			// per-connection JA4X, and update Dial on the copy — the old
-			// in-place stamp on the shared cached pointer was a data race.
-			res.Signals = overlayFreshTelemetry(res.Signals, conn)
-			res.JA4X = conn.JA4X
-			if p.redis != nil {
-				res.Dial = p.redis.GetDial(ctx)
-			}
-			return res
-		}
-	}
-
-	// ── Step 7: stateful incident hard blocks — ALWAYS beat allow ─────────
-	// JA4PROXY-2026-0094 (phase-520): the operator manual ban and the
-	// Spamhaus-style blocklist are hard blocks, but used to be evaluated only
-	// inside processInternal (the async path). Under scoring-queue saturation
-	// the select fell through to `default` and Process returned "allow"
-	// *without ever reaching processInternal* — a banned or blocklisted IP
-	// was forwarded to the backend. Both checks run here, synchronously, on
-	// every cache miss regardless of queue state, and AFTER the policy eval
-	// so they still beat a policy allow (PHASE_875.md :261). This must NOT
-	// change fail-open behaviour for *scoring*: a connection that clears
-	// these two checks still gets "allow" below when the queue is full.
+	// ── Step 6: stateful incident hard blocks — ALWAYS beat allow & cache ─
+	// Phase 878d ([SEC-03]): ban:{ip} and BlocklistManager.Check MUST run
+	// strictly BEFORE DecisionCache.Get so a warm allow verdict can never
+	// bypass an operator ban or refreshed threat-intel blocklist.
+	// JA4PROXY-2026-0094 (phase-520) / JA4PROXY-2026-0037 single-eval guard:
+	// Check() is still called exactly once per connection and stashed on conn.
 	if p.redis != nil && conn.ClientIP != "" {
 		cb := snap.circuitBreaker
 		if cb == nil || cb.AllowExecution() {
@@ -963,13 +940,6 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		}
 	}
 
-	// Blocklist check (hard block). JA4PROXY-2026-0037: Check() must be called
-	// exactly once per connection so a PubSub-driven feed reload can never
-	// produce a hard-block decision from one call and a signal-only decision
-	// from another for the same connection. This is now that single call
-	// site; the result is cached on conn and reused by processInternal instead
-	// of calling Check() again (see JA4PROXY-2026-0094 fix note there).
-	// Phase 842: Read blocklists directly from immutable snapshot with zero locks.
 	startBL := time.Now()
 	var blSigs []RiskSignal
 	var blHardBlock bool
@@ -982,6 +952,100 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		result := &PipelineResult{Action: "block", Score: 100, BypassReason: "blocklist"}
 		p.cacheResultWithSnapshot(conn, snap, result)
 		return result
+	}
+
+	// ── Step 7: epoch-fenced enrichment decision cache lookup ─────────────
+	// Skipped for policy allow verdicts — allow never reads or writes the
+	// cache — and when no JA4 was parsed. On non-hard-block cache hits,
+	// fresh per-connection evaluators (SNIAnalyzer, RateLimiter + offense
+	// escalation, BeaconingDetector get+record) ALWAYS execute (Phase 878d,
+	// [SEC-03]).
+	if conn.JA4 != "" && conn.policyAction != "allow" {
+		key := decisionCacheKey(conn.ClientIP, conn.JA4)
+		if snap != nil {
+			key.Epoch = snap.cacheEpoch
+		}
+		key.Tag = conn.policyMatchTag
+		if res, hit := p.cache.Get(key); hit {
+			res.Signals = overlayFreshTelemetry(res.Signals, conn)
+			res.JA4X = conn.JA4X
+			if p.redis != nil {
+				res.Dial = p.redis.GetDial(ctx)
+			}
+			if res.Action != "block" && res.Action != "ban" && snap != nil {
+				var strippedDynamic bool
+				base := make([]RiskSignal, 0, len(res.Signals))
+				for _, s := range res.Signals {
+					if isDynamicPerConnSignal(s.Name) {
+						strippedDynamic = true
+						continue
+					}
+					base = append(base, s)
+				}
+				var dynamic []RiskSignal
+				dynamic = append(dynamic, conn.blocklistSignals...)
+				if snap.sniAnalyzer != nil {
+					startSNI := time.Now()
+					dynamic = append(dynamic, snap.sniAnalyzer.Analyze(conn.SNI)...)
+					p.measure("sni", startSNI)
+				}
+				var rlSigs []RiskSignal
+				if snap.rateLimiter != nil {
+					startRL := time.Now()
+					rlSigs = snap.rateLimiter.Check(ctx, conn.ClientIP, conn.JA4)
+					dynamic = append(dynamic, rlSigs...)
+					p.measure("rate_limiter", startRL)
+				}
+				if len(rlSigs) > 0 && snap.offenseCounter != nil {
+					count, _ := snap.offenseCounter.Increment(ctx, conn.ClientIP)
+					if escalated, _ := snap.offenseCounter.EscalatedAction(ctx, conn.ClientIP); escalated != "" {
+						metrics.OffenseEscalationsTotal.WithLabelValues(escalated).Inc()
+						if escalated == "ban" && p.redis != nil {
+							banKey := fmt.Sprintf("ban:%s", conn.ClientIP)
+							reason := fmt.Sprintf(`{"reason":"auto_escalation","offense_count":%d,"auto":true}`, count)
+							p.redis.SetString(ctx, banKey, reason, snap.cfg.AutoEscalate.BanHours*3600)
+						}
+						return &PipelineResult{Action: escalated, Score: 100, BypassReason: "auto_escalation", Dial: res.Dial} //nolint:gosec
+					}
+				}
+				if snap.beaconing != nil {
+					startBeac := time.Now()
+					if sig := snap.beaconing.GetSignal(ctx, conn); sig != nil {
+						dynamic = append(dynamic, *sig)
+					}
+					p.measure("beaconing", startBeac)
+				}
+				if strippedDynamic || len(dynamic) > 0 {
+					combined := append(base, dynamic...)
+					if snap.scorer != nil && snap.decider != nil {
+						assessment := snap.scorer.Score(combined)
+						res.Score = assessment.TotalScore
+						res.Action = snap.decider.Decide(res.Score, res.Dial)
+						res.Counterfactuals = snap.decider.Counterfactuals(res.Score, []int{25, 50, 75, 100})
+						res.Signals = combined
+					} else {
+						res.Signals = combined
+					}
+				} else if snap.decider != nil {
+					if recalc := snap.decider.Decide(res.Score, res.Dial); recalc != res.Action {
+						res.Action = recalc
+						res.Counterfactuals = snap.decider.Counterfactuals(res.Score, []int{25, 50, 75, 100})
+					}
+				}
+				if snap.beaconing != nil {
+					if p.Sync {
+						snap.beaconing.MaybeRecord(ctx, conn, res.Action)
+					} else {
+						select {
+						case p.beaconingJobs <- beaconingJob{ctx: ctx, conn: conn, action: res.Action}:
+						default:
+							metrics.BeaconingJobsDroppedTotal.Inc()
+						}
+					}
+				}
+			}
+			return res
+		}
 	}
 
 	// ── Step 8: enforced policy allow fast-path (UNCACHED) ────────────────
@@ -1313,12 +1377,18 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 	// ── 5. ACTION DECISION ───────────────────────────────────────────────
 	action := decider.Decide(assessment.TotalScore, dial)
 
-	// Record beaconing timestamp (bounded worker, F-002)
-	select {
-	case p.beaconingJobs <- beaconingJob{ctx: ctx, conn: conn, action: action}:
-	default:
-		// Worker saturated — drop rather than block the pipeline (JA4PROXY-2026-0102)
-		metrics.BeaconingJobsDroppedTotal.Inc()
+	// Record beaconing timestamp (bounded worker, F-002; synchronous in Sync mode)
+	if beaconing != nil {
+		if p.Sync {
+			beaconing.MaybeRecord(ctx, conn, action)
+		} else {
+			select {
+			case p.beaconingJobs <- beaconingJob{ctx: ctx, conn: conn, action: action}:
+			default:
+				// Worker saturated — drop rather than block the pipeline (JA4PROXY-2026-0102)
+				metrics.BeaconingJobsDroppedTotal.Inc()
+			}
+		}
 	}
 
 	// phase-828a: compute counterfactuals at every dial, not only at dial 0.
@@ -1705,6 +1775,19 @@ func isTLSEnforcerSignalName(name string) bool {
 		return true
 	}
 	return false
+}
+
+// isDynamicPerConnSignal reports whether a signal depends on per-connection
+// SNI, rate-limit, beaconing, or blocklist state and must never be replayed
+// stale from DecisionCache (Phase 878d, [SEC-03]).
+func isDynamicPerConnSignal(name string) bool {
+	switch name {
+	case "missing_sni", "ip_literal_sni", "dga", "unexpected_sni", "malicious_sni",
+		"rate_limit_suspicious", "rate_limit_block", "rate_limit_ban",
+		"beaconing":
+		return true
+	}
+	return strings.HasPrefix(name, "blocklist_")
 }
 
 func (p *Pipeline) auditDecision(ctx context.Context, ip string, currentScore int) {

@@ -134,6 +134,9 @@ func parseClientHelloBody(body []byte, rawRecord []byte) (*ClientHelloInfo, erro
 	}
 	sidLen := int(hello[pos])
 	pos++
+	if sidLen > 0 {
+		info.SessionResumed = true
+	}
 	pos += sidLen // skip session ID
 
 	// Cipher suites: uint16 length + pairs of uint16
@@ -244,6 +247,10 @@ func parseExtensions(info *ClientHelloInfo, data []byte) error {
 			parseSupportedGroups(info, extBody)
 		case 0x000d: // SignatureAlgorithms
 			parseSignatureAlgorithms(info, extBody)
+		case 0x0023, 0x0029: // session_ticket, pre_shared_key
+			if len(extBody) > 0 {
+				info.SessionResumed = true
+			}
 		}
 	}
 	return nil
