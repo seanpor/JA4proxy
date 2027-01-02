@@ -212,7 +212,7 @@ func (a *SyncAgent) handleInbound(conn net.Conn) {
 		}
 
 		a.processInbound(event)
-		metrics.SyncEventsProcessedTotal.WithLabelValues(event.Op, event.OriginDC).Inc()
+		metrics.SyncEventsProcessedTotal.WithLabelValues(sanitizeSyncOp(event.Op), event.OriginDC).Inc()
 	}
 }
 
@@ -807,4 +807,15 @@ func (a *SyncAgent) verifyDialSignature(r DialRequest) bool {
 
 	payload, _ := json.Marshal(sigData)
 	return ed25519.Verify(a.pubKey, payload, sig)
+}
+
+// sanitizeSyncOp constrains Prometheus label cardinality for peer-supplied
+// SyncEvent.Op strings to a closed allowlist (Phase 882c, [OBS-04]).
+func sanitizeSyncOp(op string) string {
+	switch op {
+	case "set", "sadd", "srem", "zadd", "del":
+		return op
+	default:
+		return "unknown"
+	}
 }

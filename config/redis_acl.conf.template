@@ -54,7 +54,7 @@
 #       XGroupCreateMkStream/XReadGroup/XAck
 #     - +subscribe &config:* &ja4:* &geoip:* — PubSubHandler hot-reload
 #       channels (internal/redis/pubsub.go)
-user proxy on >${REDIS_PASSWORD} ~ratelimit:* ~ban:* ~ban_cidr:* ~beacon:* ~dns:* ~abuseipdb:* ~rdap:* ~ja4:* ~config:* ~analytics:* ~proxy:* ~session:* ~lifespan:* ~concurrent:* ~behavioral:burst:* ~audit:* ~offense:* ~return_visitor:* ~fp:* ~geoip:* ~events:connection ~webhooks:dlq ~ja4proxy:dc:*:sync:* +get +set +del +expire +ttl +exists +incr +scan +zadd +zrange +zrangebyscore +zremrangebyscore +zcard +zincrby +sadd +srem +sismember +smembers +hset +hget +hincrby +hgetall +pfadd +pfcount +xadd +xread +xgroup +xreadgroup +xack +evalsha +eval +script|load +ping +subscribe &config:* &ja4:* &geoip:*
+user proxy on >${REDIS_PASSWORD} ~ratelimit:* ~ban:* ~ban_cidr:* ~ja4proxy:ban_cidrs ~beacon:* ~dns:* ~abuseipdb:* ~rdap:* ~ja4:* ~config:* ~analytics:* ~proxy:* ~session:* ~lifespan:* ~concurrent:* ~behavioral:burst:* ~audit:* ~offense:* ~return_visitor:* ~fp:* ~geoip:* ~events:connection ~webhooks:dlq ~ja4proxy:dc:*:sync:* +get +set +del +expire +ttl +exists +incr +scan +zadd +zrange +zrangebyscore +zremrangebyscore +zcard +zincrby +sadd +srem +sismember +smembers +hset +hget +hincrby +hgetall +pfadd +pfcount +xadd +xread +xgroup +xreadgroup +xack +evalsha +eval +script|load +ping +subscribe &config:* &ja4:* &geoip:*
 
 # user exporter — used by oliver006/redis_exporter ONLY.
 #   Phase 813: previously authenticated with no username at all (defaults
@@ -65,13 +65,13 @@ user proxy on >${REDIS_PASSWORD} ~ratelimit:* ~ban:* ~ban_cidr:* ~beacon:* ~dns:
 #   nothing else. +ping: see the proxy user's comment above -- +@read does
 #   not imply it, and redis_exporter's own health/connectivity probing
 #   needs it.
-user exporter on >${EXPORTER_REDIS_PASSWORD} ~* +@read +config|get +client|list +ping -@admin
+user exporter on >${EXPORTER_REDIS_PASSWORD} ~* +@read -@admin +info +config|get +client|list +ping
 
 # user management — used by the management console.
 #   ~* = may access any key (it needs to read config:*, ja4:*, ban:*, etc.)
 #   This is intentionally broad; the management console is trusted. +ping:
 #   see the proxy user's comment above -- +@read/+@write do not imply it.
-user management on >${MANAGEMENT_REDIS_PASSWORD} ~* +@read +@write +ping -@admin
+user management on >${MANAGEMENT_REDIS_PASSWORD} ~* &* +@read +@write -@admin +info +publish +ping
 
 # user analytics — used by the analytics container ONLY.
 #   Phase 814k (JA4PROXY-2026-0098): the original grant `resetkeys

@@ -29,15 +29,15 @@ flowchart TD
 ## Sub-Phase 882a: Decouple `events:connection` Emission from `Dispatcher`, Wire `Dispatcher.Run` & Fix Analytics `FINDING_SCHEMA` (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[OBS-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[OBS-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Observable Graceful Degradation (zero silent telemetry blackout).
 
 ### Files & Symbols Touch List
-- Modify: [events.go](../../internal/server/events.go#L63) (`EmitConnectionEvent`)
-- Modify: [server.go](../../internal/server/server.go#L161-L189) (start `s.Dispatcher.Run(ctx)`)
-- Modify: [delivery.go](../../internal/webhook/delivery.go#L242-L255), [delivery.go](../../internal/webhook/delivery.go#L371-L388)
-- Modify: [output_writer.py](../../src/analytics/output_writer.py#L55) (`FINDING_SCHEMA`)
-- Modify: [partials.py](../../management/api/routes/partials.py#L1283-L1340)
+- Modify: [events.go](../../../internal/server/events.go#L63) (`EmitConnectionEvent`)
+- Modify: [server.go](../../../internal/server/server.go#L161-L189) (start `s.Dispatcher.Run(ctx)`)
+- Modify: [delivery.go](../../../internal/webhook/delivery.go#L242-L255), [delivery.go](../../../internal/webhook/delivery.go#L371-L388)
+- Modify: [output_writer.py](../../../src/analytics/output_writer.py#L55) (`FINDING_SCHEMA`)
+- Modify: [partials.py](../../../management/api/routes/partials.py#L1283-L1340)
 - Create: `internal/server/events_emission_test.go`
 
 ### Root Cause Walk-Through
@@ -85,17 +85,17 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest tests/unit/ -k outp
 ## Sub-Phase 882b: Liveness/Readiness Probe Split (`/livez` vs `/readyz`), Bounded `/health` & Metrics Middleware Order (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[STATE-06]` (High)**, **`[OBS-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[STATE-06]` (High)**, **`[OBS-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Observable Graceful Degradation (no false `200 OK` when saturated/expired, no Redis-blip pod cascade restarts, no `SCAN`/`KEYS` DoS via health endpoints).
 
 ### Files & Symbols Touch List
-- Modify: [health.go](../../internal/server/health.go#L16-L214)
-- Modify: [metrics_middleware.go](../../internal/server/metrics_middleware.go#L16-L129)
-- Modify: [server.go](../../internal/server/server.go#L294-L298)
-- Modify: [haproxy.cfg](../../config/haproxy.cfg#L66-L76)
-- Modify: [values.yaml](../../deploy/charts/ja4proxy/values.yaml#L60-L76)
-- Modify: [daemonset.yaml](../../deploy/charts/ja4proxy/templates/daemonset.yaml)
-- Modify: [health.py](../../management/api/routes/health.py#L36-L55)
+- Modify: [health.go](../../../internal/server/health.go#L16-L214)
+- Modify: [metrics_middleware.go](../../../internal/server/metrics_middleware.go#L16-L129)
+- Modify: [server.go](../../../internal/server/server.go#L294-L298)
+- Modify: [haproxy.cfg](../../../config/haproxy.cfg#L66-L76)
+- Modify: [values.yaml](../../../deploy/charts/ja4proxy/values.yaml#L60-L76)
+- Modify: [daemonset.yaml](../../../deploy/charts/ja4proxy/templates/daemonset.yaml)
+- Modify: [health.py](../../../management/api/routes/health.py#L36-L55)
 
 ### Root Cause Walk-Through
 1. `haproxy.cfg:66-76` checks `proxy:9090/health` expecting body `"healthy"`, while `ja4pd` binds `127.0.0.1:9090` (unreachable across containers!) and returns `"ok"` — keeping all backends permanently `DOWN`.
@@ -150,16 +150,16 @@ docker run --rm -v "$PWD":/src haproxy:2.8-alpine haproxy -c -f /src/config/hapr
 ## Sub-Phase 882c: Async Hot-Path Logging, Cached Hostname, Parse/Blocklist Metrics & Bounded Prometheus Collectors (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[OBS-03]` (Medium — logging & parse/blocklist metrics)**, **`[OBS-04]` (Medium)**, **`[OBS-06]` (Low)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[OBS-03]` (Medium — logging & parse/blocklist metrics)**, **`[OBS-04]` (Medium)**, **`[OBS-06]` (Low)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (no hot-path stdout lock stall), Observable Graceful Degradation (no silent drops or dead collectors), Zero Unbounded Resource Growth (TSDB label explosion prevention).
 
 ### Files & Symbols Touch List
-- Modify: [ecs_formatter.go](../../internal/logging/ecs_formatter.go#L23-L70) (`severityMap`, cache `os.Hostname()`)
-- Modify: [server.go](../../internal/server/server.go#L572-L614) (async/buffered hot-path logging, parse error metric)
-- Modify: [pipeline_helpers.go](../../internal/server/pipeline_helpers.go#L246-L268) (`ClassifyConnError`)
-- Modify: [blocklists.go](../../internal/security/blocklists.go#L191-L195) (double duration, missing match metric)
-- Modify: [agent.go](../../internal/cluster/sync/agent.go#L177), [agent.go](../../internal/cluster/sync/agent.go#L425) (whitelist `event.Op`)
-- Modify: [metrics.go](../../internal/metrics/metrics.go#L26-L32), [metrics.go](../../internal/metrics/metrics.go#L56), [metrics.go](../../internal/metrics/metrics.go#L108-L112), [metrics.go](../../internal/metrics/metrics.go#L337-L350), [metrics.go](../../internal/metrics/metrics.go#L558-L588)
+- Modify: [ecs_formatter.go](../../../internal/logging/ecs_formatter.go#L23-L70) (`severityMap`, cache `os.Hostname()`)
+- Modify: [server.go](../../../internal/server/server.go#L572-L614) (async/buffered hot-path logging, parse error metric)
+- Modify: [pipeline_helpers.go](../../../internal/server/pipeline_helpers.go#L246-L268) (`ClassifyConnError`)
+- Modify: [blocklists.go](../../../internal/security/blocklists.go#L191-L195) (double duration, missing match metric)
+- Modify: [agent.go](../../../internal/cluster/sync/agent.go#L177), [agent.go](../../../internal/cluster/sync/agent.go#L425) (whitelist `event.Op`)
+- Modify: [metrics.go](../../../internal/metrics/metrics.go#L26-L32), [metrics.go](../../../internal/metrics/metrics.go#L56), [metrics.go](../../../internal/metrics/metrics.go#L108-L112), [metrics.go](../../../internal/metrics/metrics.go#L337-L350), [metrics.go](../../../internal/metrics/metrics.go#L558-L588)
 
 ### Root Cause Walk-Through
 1. `ecs_formatter.go` calls `os.Hostname()` per log line while `HandleConn` writes synchronous mutex-locked `INFO` logs to `os.Stdout` for every allowed connection — stalling all goroutines if Docker/stdout pipe experiences backpressure.
@@ -210,15 +210,15 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/l
 ## Sub-Phase 882d: Audit-Log List vs Stream Fix, Compliance Pack/Snapshot/SignalClassifier Parity & `PageIterator` Fix (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[OBS-05]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[OBS-05]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Observable Graceful Degradation (accurate SOC dashboards & audit evidence exports).
 
 ### Files & Symbols Touch List
-- Modify: [partials.py](../../management/api/routes/partials.py#L394-L396), [partials.py](../../management/api/routes/partials.py#L1029)
-- Modify: [snapshots.py](../../management/api/routes/snapshots.py#L94-L97)
-- Modify: [pack_builder.py](../../management/compliance/pack_builder.py#L175-L215), [pack_builder.py](../../management/compliance/pack_builder.py#L414)
-- Modify: [classifier.go](../../internal/compliance/classifier.go#L20-L33), [classifier.go](../../internal/compliance/classifier.go#L105)
-- Modify: [pagination.go](../../internal/compliance/pagination.go#L95-L102)
+- Modify: [partials.py](../../../management/api/routes/partials.py#L394-L396), [partials.py](../../../management/api/routes/partials.py#L1029)
+- Modify: [snapshots.py](../../../management/api/routes/snapshots.py#L94-L97)
+- Modify: [pack_builder.py](../../../management/compliance/pack_builder.py#L175-L215), [pack_builder.py](../../../management/compliance/pack_builder.py#L414)
+- Modify: [classifier.go](../../../internal/compliance/classifier.go#L20-L33), [classifier.go](../../../internal/compliance/classifier.go#L105)
+- Modify: [pagination.go](../../../internal/compliance/pagination.go#L95-L102)
 
 ### Root Cause Walk-Through
 1. `partials.py:394-396` calls `XREVRANGE` on `management:audit_log`, which is a Redis **LIST** (causing `WRONGTYPE` crashes!).
@@ -268,18 +268,18 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/c
 ## Sub-Phase 882e: Production Container, Go 1.27 Seccomp, Redis ACL/`volatile-lru` & Helm Chart Hardening (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-08]` (High — infra portion)**, **`[STATE-02]` (Critical — ACL/mount/eviction portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-08]` (High — infra portion)**, **`[STATE-02]` (Critical — ACL/mount/eviction portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Security Boundary Integrity (no BusyBox shell, no Docker secret leak, least privilege), State Consistency (never evict `config:dial` or `ja4:blacklist`!).
 
 ### Files & Symbols Touch List
-- Modify: [Dockerfile.go-proxy](../../deploy/docker/Dockerfile.go-proxy#L36)
-- Modify: [proxy.json](../../config/seccomp/proxy.json#L1-L115)
-- Modify: [redis_acl.conf.template](../../config/redis_acl.conf.template#L75-L82)
-- Modify: [docker-compose.prod.yml](../../deploy/docker/docker-compose.prod.yml#L108-L193)
-- Modify: [docker-compose.monitoring.yml](../../deploy/docker/docker-compose.monitoring.yml#L245-L355)
-- Modify: [values.yaml](../../deploy/charts/ja4proxy/values.yaml#L8)
-- Modify: [redis.yaml](../../deploy/charts/ja4proxy/templates/redis.yaml#L24)
-- Modify: [networkpolicy.yaml](../../deploy/charts/ja4proxy/templates/networkpolicy.yaml#L87-L94)
+- Modify: [Dockerfile.go-proxy](../../../deploy/docker/Dockerfile.go-proxy#L36)
+- Modify: [proxy.json](../../../config/seccomp/proxy.json#L1-L115)
+- Modify: [redis_acl.conf.template](../../../config/redis_acl.conf.template#L75-L82)
+- Modify: [docker-compose.prod.yml](../../../deploy/docker/docker-compose.prod.yml#L108-L193)
+- Modify: [docker-compose.monitoring.yml](../../../deploy/docker/docker-compose.monitoring.yml#L245-L355)
+- Modify: [values.yaml](../../../deploy/charts/ja4proxy/values.yaml#L8)
+- Modify: [redis.yaml](../../../deploy/charts/ja4proxy/templates/redis.yaml#L24)
+- Modify: [networkpolicy.yaml](../../../deploy/charts/ja4proxy/templates/networkpolicy.yaml#L87-L94)
 
 ### Root Cause Walk-Through
 1. `Dockerfile.go-proxy:36` ships `gcr.io/distroless/static:debug` (includes BusyBox shell!).

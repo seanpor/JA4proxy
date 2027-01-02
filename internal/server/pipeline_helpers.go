@@ -27,7 +27,7 @@ import (
 
 func NewLogger(cfg *config.Config) *logrus.Logger {
 	log := logrus.New()
-	log.SetOutput(os.Stdout)
+	log.SetOutput(jalogger.NewAsyncWriter(os.Stdout, 4096))
 	useJSON := cfg.Logging.JSONEnabled || os.Getenv("ENVIRONMENT") == "production"
 	if useJSON || cfg.Logging.Format == "ecs" {
 		log.SetFormatter(jalogger.NewECSLogrusFormatter(cfg.Logging.Format))
@@ -479,6 +479,21 @@ func ClassifyConnError(source string, err error) string {
 			return "client_read_timeout"
 		}
 		return "client_read_error"
+	case "client_read_post_proxy_hdr":
+		if isTimeout {
+			return "client_read_post_proxy_timeout"
+		}
+		return "client_read_post_proxy_error"
+	case "backend_proxy_header":
+		if isTimeout {
+			return "backend_proxy_header_timeout"
+		}
+		return "backend_proxy_header_error"
+	case "backend_write":
+		if isTimeout {
+			return "backend_write_timeout"
+		}
+		return "backend_write_error"
 	case "backend_dial":
 		if isTimeout {
 			return "backend_dial_timeout"

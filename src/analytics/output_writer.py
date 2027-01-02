@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 FINDING_SCHEMA: dict[str, dict] = {
     "confidence":       {"type": float,  "required": True,  "min": 0.0,  "max": 1.0},
     "tier":             {"type": str,    "required": True,  "enum": {"HIGH", "MEDIUM", "LOW"}},
-    "type":             {"type": str,    "required": True,  "enum": {"beaconing", "campaign", "drift", "slowscan"}},
+    "type":             {"type": str,    "required": True,  "enum": {"beaconing", "campaign", "drift", "slowscan", "ja4_intelligence", "distributed_client"}},
     "subject_ip":       {"type": str,    "required": False, "max_len": 45},
     "subject_ja4":      {"type": str,    "required": False, "max_len": 64},
     "description":      {"type": str,    "required": True,  "max_len": 500},

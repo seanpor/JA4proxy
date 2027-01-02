@@ -53,6 +53,11 @@ type Server struct {
 	AcceptSem chan struct{}
 	TarpitSem chan struct{}
 	egressIdx atomic.Uint64
+	draining  atomic.Bool
+
+	healthDeepMu     sync.Mutex
+	healthDeepCache  []byte
+	healthDeepExpiry time.Time
 
 	TarpitConcurrent int
 	TarpitPerIP      map[string]int
@@ -318,6 +323,9 @@ func (s *Server) Serve(ctx context.Context) {
 	if s.PubSub != nil {
 		go s.PubSub.Run(ctx)
 	}
+	if s.Dispatcher != nil {
+		go s.Dispatcher.Run(ctx)
+	}
 	s.StartStreamEventWorkers(ctx)
 	go s.StartIntegrityWorker(ctx)
 
@@ -342,17 +350,25 @@ func (s *Server) Serve(ctx context.Context) {
 
 	if s.Cfg.Metrics.Enabled {
 		go func() {
-			mux := http.NewServeMux()
-			mux.Handle("/metrics", promhttp.Handler())
-			mux.HandleFunc("/health", s.HandleHealth)
-			mux.HandleFunc("/health/deep", s.HandleHealthDeep)
-			mux.HandleFunc("/metrics/summary", s.HandleMetricsSummary)
-			var handler http.Handler = mux
+			authedMux := http.NewServeMux()
+			authedMux.Handle("/metrics", promhttp.Handler())
+			authedMux.HandleFunc("/health", s.HandleHealth)
+			authedMux.HandleFunc("/health/deep", s.HandleHealthDeep)
+			authedMux.HandleFunc("/metrics/summary", s.HandleMetricsSummary)
+			var authedHandler http.Handler = authedMux
 			if s.Cfg.Metrics.RateLimitRPS > 0 {
 				limiter := NewMetricsRateLimiter(s.Cfg.Metrics.RateLimitRPS, s.Cfg.Metrics.RateLimitBurst)
-				handler = MetricsRateLimitMiddleware(handler, limiter, s.Log)
+				authedHandler = MetricsRateLimitMiddleware(authedHandler, limiter, s.Log)
 			}
-			handler = MetricsAuthMiddleware(handler, s.Cfg.Metrics.AuthToken)
+			// Auth strictly wraps rate limiting so unauthenticated floods never
+			// exhaust the limiter and lock out authenticated Prometheus scrapes.
+			authedHandler = MetricsAuthMiddleware(authedHandler, s.Cfg.Metrics.AuthToken)
+
+			rootMux := http.NewServeMux()
+			rootMux.HandleFunc("/livez", s.HandleLivez)
+			rootMux.HandleFunc("/readyz", s.HandleReadyz)
+			rootMux.Handle("/", authedHandler)
+			handler := rootMux
 			bindHost := s.Cfg.Metrics.BindHost
 			if bindHost == "" {
 				bindHost = "127.0.0.1"
@@ -661,6 +677,8 @@ func (s *Server) HandleConnWithRelease(ctx context.Context, clientConn net.Conn,
 		helloInfo, parseErr := tlsparse.ParseClientHello(data)
 		if parseErr == nil {
 			PopulateTLSFingerprints(connCtx, helloInfo)
+		} else {
+			metrics.TLSParseErrorsTotal.WithLabelValues(classifyTLSParseError(parseErr)).Inc()
 		}
 	}
 
@@ -745,6 +763,7 @@ func (s *Server) HandleConnWithRelease(ctx context.Context, clientConn net.Conn,
 }
 
 func (s *Server) Drain(timeoutSeconds int) {
+	s.draining.Store(true)
 	deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
 	for time.Now().Before(deadline) {
 		if atomic.LoadInt64(&s.ActiveConns) <= 0 && atomic.LoadInt64(&s.activeConns) <= 0 {

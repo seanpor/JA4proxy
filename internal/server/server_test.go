@@ -963,10 +963,10 @@ func TestEmitConnectionEvent(t *testing.T) {
 		Score:  10,
 	}
 
-	// Without dispatcher
+	// Without dispatcher (Phase 882a, [OBS-01]): events:connection MUST still emit.
 	s.EmitConnectionEvent(connCtx, result, "127.0.0.1", EventPhaseFinal)
-	if len(s.StreamEventQueue) != 0 {
-		t.Error("expected 0 events when dispatcher is nil")
+	if len(s.StreamEventQueue) != 1 {
+		t.Errorf("expected 1 event even when dispatcher is nil, got %d", len(s.StreamEventQueue))
 	}
 }
 

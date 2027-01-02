@@ -231,29 +231,19 @@ func (d *Dispatcher) deliverToEndpoint(ep WebhookEndpoint, event WebhookEvent) e
 		Transport: newSafeTransport(time.Duration(timeout * float64(time.Second))),
 	}
 
-	// Build the payload once so the signature is consistent.
-	// We sign the final payload (with signature field set to computed value).
-	// Two-pass: first build payload without signature, compute HMAC, then add.
+	// Phase 882a ([OBS-01]): marshal payload ONCE and compute X-JA4Proxy-Signature
+	// over the exact HTTP body bytes sent (Go map iteration order is randomized).
 	payloadMap := map[string]interface{}{
 		"id":         event.ID,
 		"timestamp":  event.Timestamp,
 		"event_type": event.EventType,
 		"data":       event.Data,
 	}
-	// Compute HMAC over a stable JSON encoding.
-	payloadForHMAC, err := json.Marshal(payloadMap)
+	payloadBytes, err := json.Marshal(payloadMap)
 	if err != nil {
 		return fmt.Errorf("webhook: marshal payload: %w", err)
 	}
-	sig := computeHMAC(ep.Secret, payloadForHMAC)
-
-	// Add signature to the payload.
-	payloadMap["signature"] = sig
-
-	payloadBytes, err := json.Marshal(payloadMap)
-	if err != nil {
-		return fmt.Errorf("webhook: marshal signed payload: %w", err)
-	}
+	sig := computeHMAC(ep.Secret, payloadBytes)
 
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -409,8 +399,12 @@ func (d *Dispatcher) Run(ctx context.Context) {
 			Block:   200 * time.Millisecond,
 		}).Result()
 		if err != nil {
-			if err == context.Canceled || err == redis.Nil {
+			if err == context.Canceled {
 				return
+			}
+			// Idle 200ms XRead poll returns redis.Nil; keep polling!
+			if err == redis.Nil {
+				continue
 			}
 			// Transient error — check ctx and retry
 			select {

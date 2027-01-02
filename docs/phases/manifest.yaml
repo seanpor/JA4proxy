@@ -6869,43 +6869,48 @@ phases:
     completed: '2027-01-02'
   882a:
     name: Decouple events:connection Emission, Wire Dispatcher.Run & Fix FINDING_SCHEMA
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_882.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_882.md
     dependencies: []
     size: SMALL
     summary: '[OBS-01] Emit events:connection even when s.Dispatcher is nil, start Dispatcher.Run fixing redis.Nil exit and single-marshal body HMAC, and add ja4_intelligence and distributed_client to FINDING_SCHEMA.'
+    completed: '2027-01-02'
   882b:
     name: Split /livez vs /readyz Probes, Fix HAProxy/Helm & Eliminate Health SCAN/KEYS
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_882.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_882.md
     dependencies:
     - 882a
     size: SMALL
     summary: '[STATE-06, OBS-02] Split dependency-free /livez from readiness /readyz, align HAProxy httpchk and Helm probes, remove SCAN/KEYS from /health/deep and /api/v1/health, and fix MetricsAuthMiddleware ordering.'
+    completed: '2027-01-02'
   882c:
     name: Async Hot-Path Logging, Cached Hostname & Bounded Prometheus Label Hygiene
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_882.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_882.md
     dependencies:
     - 882b
     size: SMALL
     summary: '[OBS-03, OBS-04, OBS-06] Cache os.Hostname(), move hot-path stdout logs to a non-blocking writer with drop counter, emit TLS parse and blocklist hard-block metrics, whitelist SyncAgent event.Op labels, clean dead collectors, and fix ClassifyConnError/severityMap.'
+    completed: '2027-01-02'
   882d:
     name: Fix Audit-Log WRONGTYPE, PackBuilder/Snapshot Schemas, SignalClassifier & PageIterator
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_882.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_882.md
     dependencies:
     - 882c
     size: SMALL
     summary: '[OBS-05] Read management:audit_log via LRANGE, align Go events:connection field names across UI partials/snapshots/PciDssPackBuilder, sync all 12 SignalClassifier names, and fix PageIterator cursor advancement.'
+    completed: '2027-01-02'
   882e:
     name: Production Container, Go 1.27 Seccomp, Redis ACL/volatile-lru & Helm Hardening
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_882.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_882.md
     dependencies:
     - 882d
     size: SMALL
     summary: '[SEC-08, STATE-02] Switch Dockerfile.go-proxy to distroless nonroot, add Go 1.27 syscalls to seccomp/proxy.json, fix redis_acl.conf.template ordering, mount proxy.yml:ro, switch Redis to volatile-lru + AOF, drop CAP_DAC_OVERRIDE/CONTAINERS=1/enable-lifecycle, and fix Helm manifests.'
+    completed: '2027-01-02'
   883a:
     name: Complete GDPR Art. 17 dsar_erase Coverage & Peppered HMAC Tombstones
     status: PROPOSED

@@ -843,6 +843,11 @@ func (p *Pipeline) SetCachedDial(dial int) {
 	p.cachedDial.Store(int32(dial))
 }
 
+// GetCachedDial returns the zero-RTT atomic dial mirror.
+func (p *Pipeline) GetCachedDial() int {
+	return int(p.cachedDial.Load())
+}
+
 // SetLocalBan upserts an IP into the zero-RTT ban mirror and evicts any
 // cached decision for ip immediately (Phase 879a/879b).
 func (p *Pipeline) SetLocalBan(ip, value string, ttl time.Duration) {

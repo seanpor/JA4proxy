@@ -102,14 +102,14 @@ get forgotten.
 
 ## Register snapshot (2027-01-02)
 
-**Total:** 164 canonical finding(s).
+**Total:** 172 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 25 | OPEN | 0 |
-| HIGH | 53 | IN_PROGRESS | 0 |
-| MEDIUM | 57 | FIXED | 99 |
-| LOW | 29 | VERIFIED | 65 |
+| CRITICAL | 26 | OPEN | 0 |
+| HIGH | 56 | IN_PROGRESS | 0 |
+| MEDIUM | 60 | FIXED | 107 |
+| LOW | 30 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
 
@@ -413,5 +413,13 @@ get forgotten.
 | JA4PROXY-2027-0164 | HIGH | FIXED | python-management | 2027-02-01 | Live-feed SSE stored XSS under unsafe-inline CSP and auditor RBAC bypass on finding dismissal |
 | JA4PROXY-2027-0165 | HIGH | FIXED | python-management | 2027-02-01 | Unbounded XRANGE OOM across six Management endpoints and Redis pool starvation via SSE |
 | JA4PROXY-2027-0166 | HIGH | FIXED | go-proxy | 2027-02-01 | Outbound SSRF, credential exfiltration, and cache/trie poisoning across AbuseIPDB, NetBox, feeds, webhooks, and TI clients |
+| JA4PROXY-2027-0167 | CRITICAL | FIXED | go-proxy | 2027-01-09 | events:connection telemetry blackout, dead Webhook Dispatcher, and missing FINDING_SCHEMA types |
+| JA4PROXY-2027-0168 | HIGH | FIXED | infrastructure | 2027-02-01 | Coupled liveness/readiness probes cause HAProxy permanent DOWN and Redis-blip pod restart cascades |
+| JA4PROXY-2027-0169 | HIGH | FIXED | go-proxy | 2027-02-01 | /health/deep SCAN/double-Gather storm, unauth Management KEYS, and inverted MetricsAuthMiddleware |
+| JA4PROXY-2027-0170 | MEDIUM | FIXED | go-proxy | 2027-03-03 | Synchronous hot-path stdout logging, per-line os.Hostname(), and missing TLS parse/blocklist metrics |
+| JA4PROXY-2027-0171 | MEDIUM | FIXED | go-proxy | 2027-03-03 | Unbounded SyncAgent event.Op Prometheus label cardinality and dead/unused collectors |
+| JA4PROXY-2027-0172 | MEDIUM | FIXED | python-management | 2027-03-03 | Audit-log XREVRANGE WRONGTYPE, legacy event field mismatches, SignalClassifier drift, and PageIterator bug |
+| JA4PROXY-2027-0173 | LOW | FIXED | go-proxy | 2027-05-02 | Missing ClassifyConnError mappings and rate_limit severityMap key mismatch |
+| JA4PROXY-2027-0174 | HIGH | FIXED | infrastructure | 2027-02-01 | Container/seccomp/Redis-ACL/Helm hardening gaps (distroless:debug, broken proxy.json, allkeys-lru, CONTAINERS=1) |
 
 <!-- END GENERATED -->

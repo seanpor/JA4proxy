@@ -60,7 +60,10 @@ func (s *Server) EmitConnectionEvent(
 	backendHost string,
 	phase EventPhase,
 ) {
-	if s.Dispatcher == nil || connCtx == nil || result == nil {
+	// Phase 882a ([OBS-01]): always emit events:connection regardless of
+	// s.Dispatcher (webhooks.enabled defaults to false, so gating on
+	// s.Dispatcher blinded Analytics, SSE, Connections, and Compliance).
+	if connCtx == nil || result == nil {
 		return
 	}
 	ecsFields := map[string]interface{}{

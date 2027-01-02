@@ -551,6 +551,20 @@ var (
 			Help: "DNS PTR/FCrDNS lookups aborted on context timeout.",
 		},
 	)
+	// Phase 882c ([OBS-03]): non-blocking logger drop counter and TLS parse error counter.
+	LogDroppedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_log_dropped_total",
+			Help: "Structured log lines dropped because the async log writer queue was full.",
+		},
+	)
+	TLSParseErrorsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_tls_parse_errors_total",
+			Help: "ClientHello parse failures by closed error reason.",
+		},
+		[]string{"reason"},
+	)
 )
 
 // Collectors returns all proxy prometheus collectors.
@@ -619,6 +633,8 @@ func Collectors() []prometheus.Collector {
 		TarpitBackendErrorsTotal,
 		TarpitOverflowDroppedTotal,
 		DNSEnrichmentTimeoutsTotal,
+		LogDroppedTotal,
+		TLSParseErrorsTotal,
 	}
 }
 

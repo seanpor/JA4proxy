@@ -1051,15 +1051,16 @@ async def panel5_changes_partial(
             "fetched_at": res.fetched_at if isinstance(res, (Ok, Empty)) else None,
         }
 
-    # Fetch dial change history from authoritative Redis stream
+    # Fetch dial change history from authoritative Redis LIST management:audit_log
+    # (Phase 882d, [OBS-05]: was xrevrange, which raised WRONGTYPE on LIST).
     audit_events = []
     try:
-        entries = await redis.xrevrange(_AUDIT_KEY, max="+", min="-", count=10)
-        for _id, fields in entries:
-            ev_str = fields.get("event", "{}")
+        entries = await redis.lrange(_AUDIT_KEY, 0, 19)
+        for ev_str in entries or []:
             try:
                 ev = json.loads(ev_str)
-                if "dial" in ev.get("action", "").lower() or "dial" in ev_str.lower():
+                action_val = str(ev.get("action_type") or ev.get("action") or "")
+                if "dial" in action_val.lower() or "dial" in str(ev_str).lower():
                     audit_events.append(ev)
             except Exception:
                 continue
@@ -1290,7 +1291,7 @@ async def triage_dismiss(
 _FINDING_SCHEMA = {
     "confidence":       {"type": float,  "required": True,  "min": 0.0,  "max": 1.0},
     "tier":             {"type": str,    "required": True,  "enum": {"HIGH", "MEDIUM", "LOW"}},
-    "type":             {"type": str,    "required": True,  "enum": {"beaconing", "campaign", "drift", "slowscan"}},
+    "type":             {"type": str,    "required": True,  "enum": {"beaconing", "campaign", "drift", "slowscan", "ja4_intelligence", "distributed_client"}},
     "subject_ip":       {"type": str,    "required": False, "max_len": 45},
     "subject_ja4":      {"type": str,    "required": False, "max_len": 64},
     "description":      {"type": str,    "required": True,  "max_len": 500},

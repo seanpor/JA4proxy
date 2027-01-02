@@ -168,19 +168,30 @@ class PciDssPackBuilder:
         events = []
         try:
             async for _entry_id, fields in iter_stream_bounded(self._redis, _STREAM_KEY):
-                if fields.get("action_taken") != "blocked":
+                ecs: dict[str, Any] = {}
+                raw_ev = fields.get("event")
+                if raw_ev:
+                    try:
+                        ecs = json.loads(raw_ev)
+                    except (ValueError, TypeError):
+                        ecs = {}
+                action = str(ecs.get("event.action") or fields.get("action_taken") or "")
+                if action not in ("block", "ban", "blocked"):
                     continue
-                ts = fields.get("timestamp", "")
+                ts = str(ecs.get("@timestamp") or fields.get("timestamp") or "")
                 if not _ts_in_window(ts, from_dt, to_dt):
                     continue
+                sigs = ecs.get("ja4proxy.signals")
+                if sigs is None:
+                    sigs = _parse_signals(fields)
                 events.append(
                     {
-                        "ip": fields.get("ip", ""),
-                        "ja4": fields.get("ja4", ""),
-                        "risk_score": fields.get("risk_score", ""),
-                        "action_taken": fields.get("action_taken", ""),
+                        "ip": str(ecs.get("source.ip") or fields.get("ip") or ""),
+                        "ja4": str(ecs.get("ja4proxy.fingerprint.ja4") or fields.get("ja4") or ""),
+                        "risk_score": ecs.get("event.risk_score", fields.get("risk_score", "")),
+                        "action_taken": action,
                         "timestamp": ts,
-                        "signals": _parse_signals(fields),
+                        "signals": sigs,
                     }
                 )
         except Exception as exc:
@@ -215,8 +226,15 @@ class PciDssPackBuilder:
                     entry = json.loads(item)
                 except json.JSONDecodeError:
                     continue
-                if not _ts_in_window(entry.get("timestamp", ""), from_dt, to_dt):
-                    return entries
+                ts_val = entry.get("timestamp", "")
+                if not _ts_in_window(ts_val, from_dt, to_dt):
+                    try:
+                        ev_dt = datetime.fromisoformat(ts_val.replace("Z", "+00:00"))
+                        if ev_dt < from_dt:
+                            return entries
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                    continue
                 entries.append(entry)
 
             if len(raw) < AUDIT_LOG_CHUNK_SIZE:
@@ -416,6 +434,11 @@ class PciDssPackBuilder:
         writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         for c in changes:
-            row = {k: c.get(k, "") for k in fieldnames}
+            row = {
+                "timestamp": c.get("timestamp", ""),
+                "identity": c.get("identity") or c.get("actor_id") or c.get("user") or "",
+                "action_type": c.get("action_type") or c.get("action") or "",
+                "details": c.get("details") or c.get("after_value") or "",
+            }
             writer.writerow(row)
         zf.writestr("08_configuration_change_log.csv", buf.getvalue())

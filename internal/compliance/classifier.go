@@ -18,18 +18,36 @@ type CategoryEntry struct {
 // DefaultSignalCategories mirrors DEFAULT_SIGNAL_CATEGORIES in classifier.py.
 // Any change here MUST be mirrored in the Python file and vice versa.
 var DefaultSignalCategories = map[string]CategoryEntry{
-	"spamhaus_drop":        {Category: "known_malicious_network", Weight: 100},
-	"spamhaus_edrop":       {Category: "known_malicious_network", Weight: 100},
-	"tor_exit":             {Category: "tor_exit_node", Weight: 95},
-	"beaconing_detected":   {Category: "c2_beaconing", Weight: 90},
-	"ja4_blacklist":        {Category: "malicious_tls_fingerprint", Weight: 85},
-	"abuseipdb_score_high": {Category: "reported_abuse", Weight: 70},
-	"tls_version_old":      {Category: "obsolete_tls", Weight: 60},
-	"sni_missing":          {Category: "automation_tool", Weight: 55},
-	"sni_ip_literal":       {Category: "automation_tool", Weight: 55},
-	"datacenter":           {Category: "datacenter_scanner", Weight: 50},
-	"asn_datacenter":       {Category: "datacenter_scanner", Weight: 50},
-	"country_blacklist":    {Category: "geo_blocked", Weight: 40},
+	"spamhaus_drop":            {Category: "known_malicious_network", Weight: 100},
+	"spamhaus_edrop":           {Category: "known_malicious_network", Weight: 100},
+	"blocklist_spamhaus_drop":  {Category: "known_malicious_network", Weight: 100},
+	"blocklist_spamhaus_edrop": {Category: "known_malicious_network", Weight: 100},
+	"tor_exit":                 {Category: "tor_exit_node", Weight: 95},
+	"asn_tor":                  {Category: "tor_exit_node", Weight: 95},
+	"beaconing_detected":       {Category: "c2_beaconing", Weight: 90},
+	"beaconing":                {Category: "c2_beaconing", Weight: 90},
+	"ja4_blacklist":            {Category: "malicious_tls_fingerprint", Weight: 85},
+	"ja4x_blacklist":           {Category: "malicious_tls_fingerprint", Weight: 85},
+	"abuseipdb_score_high":     {Category: "reported_abuse", Weight: 70},
+	"abuseipdb":                {Category: "reported_abuse", Weight: 70},
+	"rdap_known_bad_org":       {Category: "reported_abuse", Weight: 70},
+	"rate_limit_ban":           {Category: "rate_limiting", Weight: 80},
+	"rate_limit_block":         {Category: "rate_limiting", Weight: 75},
+	"tap_os_mismatch":          {Category: "fingerprint_mismatch", Weight: 65},
+	"tap_ja4t_blocklist":       {Category: "malicious_tls_fingerprint", Weight: 80},
+	"tls_version_old":          {Category: "obsolete_tls", Weight: 60},
+	"tls_version":              {Category: "obsolete_tls", Weight: 60},
+	"tls_12":                   {Category: "obsolete_tls", Weight: 20},
+	"weak_cipher":              {Category: "obsolete_tls", Weight: 55},
+	"sni_missing":              {Category: "automation_tool", Weight: 55},
+	"missing_sni":              {Category: "automation_tool", Weight: 55},
+	"sni_ip_literal":           {Category: "automation_tool", Weight: 55},
+	"ip_literal_sni":           {Category: "automation_tool", Weight: 55},
+	"dga":                      {Category: "automation_tool", Weight: 65},
+	"malicious_sni":            {Category: "known_malicious_network", Weight: 90},
+	"datacenter":               {Category: "datacenter_scanner", Weight: 50},
+	"asn_datacenter":           {Category: "datacenter_scanner", Weight: 50},
+	"country_blacklist":        {Category: "geo_blocked", Weight: 40},
 }
 
 // FallbackCategory is returned when no signals match.
@@ -102,14 +120,23 @@ func (c *SignalClassifier) ClassifyEvent(event map[string]interface{}) map[strin
 		out[k] = v
 	}
 	var signals []string
-	if raw, ok := event["signals"]; ok {
+	raw, ok := event["signals"]
+	if !ok {
+		raw, ok = event["ja4proxy.signals"]
+	}
+	if ok {
 		switch s := raw.(type) {
 		case []string:
 			signals = s
 		case []interface{}:
 			for _, item := range s {
-				if str, ok := item.(string); ok {
-					signals = append(signals, str)
+				switch v := item.(type) {
+				case string:
+					signals = append(signals, v)
+				case map[string]interface{}:
+					if name, ok := v["name"].(string); ok && name != "" {
+						signals = append(signals, name)
+					}
 				}
 			}
 		}

@@ -1,5 +1,5 @@
 schema_version: 1
-last_allocated_id: 166
+last_allocated_id: 174
 findings:
 - id: JA4PROXY-2026-0001
   title: PROXY Protocol v2 Spoofing from Untrusted Source
@@ -5218,6 +5218,195 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/ssrf_feed_test.go::TestAbuseIPDB_Non200DoesNotCacheZeroAndNilRedisSafe
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0167
+  title: events:connection telemetry blackout, dead Webhook Dispatcher, and missing FINDING_SCHEMA types
+  severity: CRITICAL
+  severity_rationale: EmitConnectionEvent returns early when s.Dispatcher is nil (default), Dispatcher.Run
+    is never started and exits on redis.Nil with mismatched HMAC bytes, and FINDING_SCHEMA drops ja4_intelligence
+    and distributed_client.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/obs_probes_test.go::TestEmitConnectionEvent_WritesStreamWhenDispatcherNil
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0168
+  title: Coupled liveness/readiness probes cause HAProxy permanent DOWN and Redis-blip pod restart cascades
+  severity: HIGH
+  severity_rationale: haproxy.cfg expects 'healthy' from /health on unreachable loopback, and Helm livenessProbe
+    hits Redis-dependent /health.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-06
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882b
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/obs_probes_test.go::TestLivez_IgnoresRedisOutage
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0169
+  title: /health/deep SCAN/double-Gather storm, unauth Management KEYS, and inverted MetricsAuthMiddleware
+  severity: HIGH
+  severity_rationale: Health endpoints execute blocking SCAN/KEYS and return 200 when saturated/expired;
+    unauth floods exhaust MetricsRateLimitMiddleware before auth runs.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_health_no_keys.py::test_health_makes_zero_keys_calls
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0170
+  title: Synchronous hot-path stdout logging, per-line os.Hostname(), and missing TLS parse/blocklist
+    metrics
+  severity: MEDIUM
+  severity_rationale: HandleConn blocks on stdout mutex while calling os.Hostname() per line, and ParseClientHello/hard-block
+    errors emit zero counters.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/logging/async_writer_test.go::TestAsyncLogWriter_NeverBlocksWhenFull
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0171
+  title: Unbounded SyncAgent event.Op Prometheus label cardinality and dead/unused collectors
+  severity: MEDIUM
+  severity_rationale: Compromised peers can inject arbitrary Prometheus label values via event.Op; dead
+    collectors obscure telemetry.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/cluster/sync/sanitize_test.go::TestSanitizeSyncOp_CollapsesUnknownToUnknown
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0172
+  title: Audit-log XREVRANGE WRONGTYPE, legacy event field mismatches, SignalClassifier drift, and PageIterator
+    bug
+  severity: MEDIUM
+  severity_rationale: partials.py calls XREVRANGE on LIST management:audit_log, PCI-DSS/snapshots read
+    legacy keys, classifier misses 9/12 Go signals, and PageIterator mishandles boundary cursors.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882d
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_health_no_keys.py::test_panel5_reads_audit_log_list_without_wrongtype
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0173
+  title: Missing ClassifyConnError mappings and rate_limit severityMap key mismatch
+  severity: LOW
+  severity_rationale: ClassifyConnError collapses post-PROXY and proxy-header errors to other; ECSFormatter
+    maps rate_limited instead of rate_limit.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-06
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-05-02'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/obs_probes_test.go::TestClassifyConnError_AllSourcesMapped
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0174
+  title: Container/seccomp/Redis-ACL/Helm hardening gaps (distroless:debug, broken proxy.json, allkeys-lru,
+    CONTAINERS=1)
+  severity: HIGH
+  severity_rationale: Dockerfile.go-proxy ships busybox shell, seccomp omits Go 1.27 syscalls, Redis uses
+    allkeys-lru with broken ACL ordering, docker-socket-proxy exposes env secrets, and Helm manifests
+    contain YAML/network/UID defects.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-08
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882e
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_phase882_obs_and_infra.py::test_prod_infra_hardening_invariants
   closed_commit: ''
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003

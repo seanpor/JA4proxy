@@ -52,13 +52,14 @@ type APIGetter interface {
 //	}
 //	if err := iter.Err(); err != nil { ... }
 type PageIterator struct {
-	c         APIGetter
-	query     ConnectionQuery
-	pageToken string
-	page      []ConnectionEvent
-	done      bool
-	err       error
-	fetched   bool // false before the very first fetch
+	c          APIGetter
+	query      ConnectionQuery
+	pageToken  string
+	seenTokens map[string]bool
+	page       []ConnectionEvent
+	done       bool
+	err        error
+	fetched    bool // false before the very first fetch
 }
 
 // NewPageIterator creates a new PageIterator for the given query.
@@ -66,41 +67,49 @@ func NewPageIterator(c APIGetter, query ConnectionQuery) *PageIterator {
 	if query.Limit <= 0 {
 		query.Limit = 500
 	}
-	return &PageIterator{c: c, query: query}
+	return &PageIterator{c: c, query: query, seenTokens: make(map[string]bool)}
 }
 
-// Next fetches the next page and returns true if events are available.
-// Returns false when all pages have been consumed or an error occurs.
+// Next fetches the next non-empty page and returns true if events are available.
+// Skips empty intermediate pages when HasMore is true and breaks on repeated
+// cursor tokens to prevent infinite loops (Phase 882d, [OBS-05]).
 func (p *PageIterator) Next(ctx context.Context) bool {
-	if p.done {
-		return false
-	}
-	// On first call, fetched is false; subsequent calls use the token from the
-	// previous response.  A non-empty pageToken means there are more pages.
-	if p.fetched && p.pageToken == "" {
-		p.done = true
-		return false
-	}
+	for !p.done {
+		if p.fetched && p.pageToken == "" {
+			p.done = true
+			return false
+		}
 
-	path := p.buildPath()
-	var resp connectionsPage
-	if err := p.c.Get(ctx, path, &resp); err != nil {
-		p.err = fmt.Errorf("fetching connections page: %w", err)
-		p.done = true
-		return false
+		path := p.buildPath()
+		var resp connectionsPage
+		if err := p.c.Get(ctx, path, &resp); err != nil {
+			p.err = fmt.Errorf("fetching connections page: %w", err)
+			p.done = true
+			return false
+		}
+
+		p.fetched = true
+		p.page = resp.Connections
+
+		if resp.HasMore && resp.NextPageToken != nil && *resp.NextPageToken != "" {
+			nextTok := *resp.NextPageToken
+			if p.seenTokens[nextTok] {
+				p.pageToken = ""
+				p.done = true
+			} else {
+				p.seenTokens[nextTok] = true
+				p.pageToken = nextTok
+			}
+		} else {
+			p.pageToken = ""
+			p.done = true
+		}
+
+		if len(p.page) > 0 {
+			return true
+		}
 	}
-
-	p.fetched = true
-	p.page = resp.Connections
-
-	if resp.HasMore && resp.NextPageToken != nil {
-		p.pageToken = *resp.NextPageToken
-	} else {
-		p.pageToken = ""
-		p.done = true // last page
-	}
-
-	return len(p.page) > 0
+	return false
 }
 
 // Page returns the current page of events (valid only after a successful Next call).

@@ -695,20 +695,20 @@ All 42 findings (`13 Critical`, `20 High`, `7 Medium`, `2 Low`) are decomposed i
 | `[SEC-05]` | 3. Cybersecurity | **Critical** | `881b` | [PHASE_881.md](../phases/complete/PHASE_881.md) |
 | `[SEC-06]` | 3. Cybersecurity | **High** | `881c` | [PHASE_881.md](../phases/complete/PHASE_881.md) |
 | `[SEC-07]` | 3. Cybersecurity | **High** | `880d`, `881e` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_881.md](../phases/complete/PHASE_881.md) |
-| `[SEC-08]` | 3. Cybersecurity | **High** | `878b`, `882e` | [PHASE_878.md](../phases/complete/PHASE_878.md), [PHASE_882.md](../phases/PHASE_882.md) |
+| `[SEC-08]` | 3. Cybersecurity | **High** | `878b`, `882e` | [PHASE_878.md](../phases/complete/PHASE_878.md), [PHASE_882.md](../phases/complete/PHASE_882.md) |
 | `[STATE-01]` | 4. Redundancy & State | **Critical** | `879a` | [PHASE_879.md](../phases/complete/PHASE_879.md) |
-| `[STATE-02]` | 4. Redundancy & State | **Critical** | `879b`, `882e` | [PHASE_879.md](../phases/complete/PHASE_879.md), [PHASE_882.md](../phases/PHASE_882.md) |
+| `[STATE-02]` | 4. Redundancy & State | **Critical** | `879b`, `882e` | [PHASE_879.md](../phases/complete/PHASE_879.md), [PHASE_882.md](../phases/complete/PHASE_882.md) |
 | `[STATE-03]` | 4. Redundancy & State | **High** | `879d` | [PHASE_879.md](../phases/complete/PHASE_879.md) |
 | `[STATE-04]` | 4. Redundancy & State | **High** | `879c`, `881c` | [PHASE_879.md](../phases/complete/PHASE_879.md), [PHASE_881.md](../phases/complete/PHASE_881.md) |
 | `[STATE-05]` | 4. Redundancy & State | **High** | `879c` | [PHASE_879.md](../phases/complete/PHASE_879.md) |
-| `[STATE-06]` | 4. Redundancy & State | **High** | `882b` | [PHASE_882.md](../phases/PHASE_882.md) |
+| `[STATE-06]` | 4. Redundancy & State | **High** | `882b` | [PHASE_882.md](../phases/complete/PHASE_882.md) |
 | `[STATE-07]` | 4. Redundancy & State | **Low** | `879c` | [PHASE_879.md](../phases/complete/PHASE_879.md) |
-| `[OBS-01]` | 5. Observability | **Critical** | `882a` | [PHASE_882.md](../phases/PHASE_882.md) |
-| `[OBS-02]` | 5. Observability | **High** | `882b` | [PHASE_882.md](../phases/PHASE_882.md) |
-| `[OBS-03]` | 5. Observability | **Medium** | `880a`, `882c` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_882.md](../phases/PHASE_882.md) |
-| `[OBS-04]` | 5. Observability | **Medium** | `882c` | [PHASE_882.md](../phases/PHASE_882.md) |
-| `[OBS-05]` | 5. Observability | **Medium** | `882d` | [PHASE_882.md](../phases/PHASE_882.md) |
-| `[OBS-06]` | 5. Observability | **Low** | `882c` | [PHASE_882.md](../phases/PHASE_882.md) |
+| `[OBS-01]` | 5. Observability | **Critical** | `882a` | [PHASE_882.md](../phases/complete/PHASE_882.md) |
+| `[OBS-02]` | 5. Observability | **High** | `882b` | [PHASE_882.md](../phases/complete/PHASE_882.md) |
+| `[OBS-03]` | 5. Observability | **Medium** | `880a`, `882c` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_882.md](../phases/complete/PHASE_882.md) |
+| `[OBS-04]` | 5. Observability | **Medium** | `882c` | [PHASE_882.md](../phases/complete/PHASE_882.md) |
+| `[OBS-05]` | 5. Observability | **Medium** | `882d` | [PHASE_882.md](../phases/complete/PHASE_882.md) |
+| `[OBS-06]` | 5. Observability | **Low** | `882c` | [PHASE_882.md](../phases/complete/PHASE_882.md) |
 | `[PRIV-01]` | 6. Privacy & GDPR | **Critical** | `883a` | [PHASE_883.md](../phases/PHASE_883.md) |
 | `[PRIV-02]` | 6. Privacy & GDPR | **High** | `883b` | [PHASE_883.md](../phases/PHASE_883.md) |
 | `[PRIV-03]` | 6. Privacy & GDPR | **High** | `883c` | [PHASE_883.md](../phases/PHASE_883.md) |

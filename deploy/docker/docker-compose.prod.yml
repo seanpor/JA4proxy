@@ -129,7 +129,6 @@ services:
     # DAC_OVERRIDE to read it regardless of ownership.
     cap_add:
       - NET_BIND_SERVICE
-      - DAC_OVERRIDE
     deploy:
       resources:
         limits:
@@ -164,7 +163,9 @@ services:
       - --maxmemory
       - 512mb
       - --maxmemory-policy
-      - allkeys-lru
+      - volatile-lru
+      - --appendonly
+      - "yes"
       - --hz
       - "20"
       - --tcp-keepalive
@@ -205,8 +206,7 @@ services:
     # (verified directly). redis-entrypoint.sh runs as root (it replaces
     # the image's own root->redis privilege-drop entrypoint) and needs
     # DAC_OVERRIDE specifically to read a secret file it doesn't own.
-    cap_add:
-      - DAC_OVERRIDE
+    # Use group-owned readable secret files (chmod 640) instead of DAC_OVERRIDE.
     deploy:
       resources:
         limits:
@@ -329,8 +329,7 @@ services:
     # runs as fixed uid 59000 (verified via `docker inspect
     # oliver006/redis_exporter:v1.87.0 --format '{{.Config.User}}'`),
     # which won't match whatever host user generated the secret file.
-    cap_add:
-      - DAC_OVERRIDE
+    # Use group-owned readable secret files (chmod 640) instead of DAC_OVERRIDE.
     deploy:
       resources:
         limits:
@@ -352,7 +351,6 @@ services:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=15d'
-      - '--web.enable-lifecycle'
     networks:
       - ja4proxy-backend
       - ja4proxy-monitoring
@@ -407,8 +405,7 @@ services:
     # runs as fixed uid 472 (verified via `docker inspect
     # grafana/grafana:13.0.6-ubuntu --format '{{.Config.User}}'`), which
     # won't match whatever host user generated the secret file.
-    cap_add:
-      - DAC_OVERRIDE
+    # Use group-owned readable secret files (chmod 640) instead of DAC_OVERRIDE.
     deploy:
       resources:
         limits:
@@ -549,7 +546,6 @@ services:
     # are swarm-only and silently ignored here (verified directly).
     cap_add:
       - NET_RAW
-      - DAC_OVERRIDE
     deploy:
       resources:
         limits:

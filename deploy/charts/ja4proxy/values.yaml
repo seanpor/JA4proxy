@@ -5,8 +5,8 @@
 # Image configuration
 image:
   repository: ja4proxy
-  tag: latest
-  pullPolicy: Always
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
 
 # Resource limits and requests
 resources:
@@ -40,9 +40,9 @@ config:
 # Security context
 securityContext:
   runAsNonRoot: true
-  runAsUser: 10001
-  runAsGroup: 10001
-  fsGroup: 10001
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
   seccompProfile:
     type: RuntimeDefault
   capabilities:
@@ -59,7 +59,7 @@ securityContext:
 probes:
   liveness:
     httpGet:
-      path: /health
+      path: /livez
       port: 9090
     initialDelaySeconds: 15
     periodSeconds: 20
@@ -67,7 +67,7 @@ probes:
     failureThreshold: 3
   readiness:
     httpGet:
-      path: /health
+      path: /readyz
       port: 9090
     initialDelaySeconds: 5
     periodSeconds: 5
@@ -125,7 +125,7 @@ analytics:
   enabled: false
   image:
     repository: ja4proxy-analytics
-    tag: latest
+    tag: "1.0.0"
     pullPolicy: IfNotPresent
   resources:
     limits:

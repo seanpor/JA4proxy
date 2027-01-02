@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/seanpor/ja4proxy/internal/metrics"
 	"github.com/sirupsen/logrus"
@@ -203,10 +202,6 @@ func (m *BlocklistManager) ReplaceFeed(name string, ranger cidranger.Ranger) boo
 // hardBlock=true means block immediately; signals will be nil.
 // Returns (nil, false) if no feed matched.
 func (m *BlocklistManager) Check(ip net.IP) (signals []RiskSignal, hardBlock bool) {
-	start := time.Now()
-	defer func() {
-		metrics.PipelineDurationSeconds.Observe(float64(time.Since(start).Seconds()))
-	}()
 	if ip == nil {
 		return nil, false
 	}
@@ -223,10 +218,10 @@ func (m *BlocklistManager) Check(ip net.IP) (signals []RiskSignal, hardBlock boo
 		if err != nil || !contains {
 			continue
 		}
+		metrics.BlocklistMatchesTotal.WithLabelValues(feed.name).Inc()
 		if feed.isBypass && feed.action == "block" {
 			return nil, true
 		}
-		metrics.BlocklistMatchesTotal.WithLabelValues(feed.name).Inc()
 		return []RiskSignal{{
 			Name:   fmt.Sprintf("blocklist_%s", feed.name),
 			Score:  feed.score,

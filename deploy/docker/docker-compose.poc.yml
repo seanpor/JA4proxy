@@ -455,6 +455,8 @@ services:
       - MANAGEMENT_ADMIN_USER=${MANAGEMENT_ADMIN_USER:?MANAGEMENT_ADMIN_USER is required}
       - MANAGEMENT_ADMIN_PASSWORD=${MANAGEMENT_ADMIN_PASSWORD:?MANAGEMENT_ADMIN_PASSWORD is required}
       - PROMETHEUS_URL=${PROMETHEUS_URL:-http://prometheus:9090}
+    volumes:
+      - ../../config/proxy.yml:/config/proxy.yml:ro
     networks:
       - ja4proxy-mgmt
       - ja4proxy-data
