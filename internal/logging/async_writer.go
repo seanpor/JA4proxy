@@ -30,7 +30,9 @@ func NewAsyncWriter(w io.Writer, bufCap int) *AsyncWriter {
 	go func() {
 		defer close(aw.done)
 		for b := range aw.ch {
-			_, _ = w.Write(b)
+			if _, err := w.Write(b); err != nil {
+				metrics.LogDroppedTotal.Inc()
+			}
 		}
 	}()
 	return aw

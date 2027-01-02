@@ -25,25 +25,25 @@ transforms:
     type: remap
     inputs: ["parse_ecs"]
     source: |
-      event_action  = replace(replace(replace(string(.["event.action"]) ?? "unknown", "\\", "\\\\"), "|", "\\|"), "\n", " ")
-      src_ip        = replace(replace(string(.["source.ip"]) ?? "0.0.0.0", "\r", " "), "\n", " ")
-      dst_ip        = replace(replace(string(.["destination.ip"]) ?? "0.0.0.0", "\r", " "), "\n", " ")
+      event_action  = replace(replace(replace(replace(replace(replace(string(.["event.action"]) ?? "unknown", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      src_ip        = replace(replace(replace(replace(replace(replace(string(.["source.ip"]) ?? "0.0.0.0", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      dst_ip        = replace(replace(replace(replace(replace(replace(string(.["destination.ip"]) ?? "0.0.0.0", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
       src_port      = to_string(int(.["source.port"]) ?? 0)
       dst_port      = to_string(int(.["destination.port"]) ?? 443)
-      tls_ver       = replace(replace(string(.["tls.version"]) ?? "", "\t", " "), "\n", " ")
-      tls_cipher    = replace(replace(string(.["tls.cipher"]) ?? "", "\t", " "), "\n", " ")
+      tls_ver       = replace(replace(replace(replace(replace(replace(string(.["tls.version"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      tls_cipher    = replace(replace(replace(replace(replace(replace(string(.["tls.cipher"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
       risk_score    = to_string(int(.["event.risk_score"]) ?? 0)
-      ja4fp         = replace(replace(string(.["ja4proxy.fingerprint.ja4"]) ?? "", "\t", " "), "\n", " ")
-      ja4x          = replace(replace(string(.["ja4proxy.fingerprint.ja4x"]) ?? "", "\t", " "), "\n", " ")
-      ja4t          = replace(replace(string(.["ja4proxy.fingerprint.ja4t"]) ?? "", "\t", " "), "\n", " ")
-      sni           = replace(replace(replace(string(.["ja4proxy.sni"]) ?? "", "=", "\\="), "\t", " "), "\n", " ")
+      ja4fp         = replace(replace(replace(replace(replace(replace(string(.["ja4proxy.fingerprint.ja4"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      ja4x          = replace(replace(replace(replace(replace(replace(string(.["ja4proxy.fingerprint.ja4x"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      ja4t          = replace(replace(replace(replace(replace(replace(string(.["ja4proxy.fingerprint.ja4t"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      sni           = replace(replace(replace(replace(replace(replace(string(.["ja4proxy.sni"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
       asn           = to_string(int(.["ja4proxy.asn"]) ?? 0)
-      asn_org       = replace(replace(replace(string(.["ja4proxy.asn_org"]) ?? "", "=", "\\="), "\t", " "), "\n", " ")
-      country       = replace(replace(string(.["ja4proxy.country_code"]) ?? "", "\t", " "), "\n", " ")
+      asn_org       = replace(replace(replace(replace(replace(replace(string(.["ja4proxy.asn_org"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      country       = replace(replace(replace(replace(replace(replace(string(.["ja4proxy.country_code"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
       dial          = to_string(int(.["ja4proxy.dial_setting"]) ?? 0)
-      host          = replace(replace(string(.["host.name"]) ?? "ja4proxy", "\r", " "), "\n", " ")
-      svc_version   = replace(get_env_var("SERVICE_VERSION") ?? "unknown", "|", "\\|")
-      ts            = string(.["@timestamp"]) ?? ""
+      host          = replace(replace(replace(replace(replace(replace(string(.["host.name"]) ?? "ja4proxy", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      svc_version   = replace(replace(replace(replace(replace(replace(get_env_var("SERVICE_VERSION") ?? "unknown", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      ts            = replace(replace(replace(replace(replace(replace(string(.["@timestamp"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
 
       leef_header = join!(["LEEF:2.0", "JA4proxy", "JA4proxy", svc_version, event_action, "0x09"], separator: "|") + "|"
       attrs = join!([

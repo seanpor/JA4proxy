@@ -54,13 +54,15 @@ SECRET_NAMES=(
   exporter_redis_password
   grafana_password
   abuseipdb_api_key
+  metrics_auth_token
 )
+HOST_GID="$(id -g)"
 SECRETS_OVERRIDE="secrets:"
 for name in "${SECRET_NAMES[@]}"; do
   path="${TMP_DIR}/secrets/${name}.txt"
   openssl rand -hex 24 > "$path"
-  # Readable by non-root container UIDs (proxy 1000, redis 999) without CAP_DAC_OVERRIDE.
-  chmod 644 "$path"
+  # Least-privilege group-readable (no world bits); containers share HOST_GID via group_add.
+  chmod 640 "$path"
   SECRETS_OVERRIDE="${SECRETS_OVERRIDE}
   ${name}:
     file: ${path}"
@@ -128,7 +130,16 @@ services:
       - "127.0.0.1:${HAPROXY_TLS_PORT}:443"
       - "127.0.0.1:${HAPROXY_HTTP_PORT}:80"
       - "127.0.0.1:${HAPROXY_STATS_PORT}:8404"
+  redis:
+    group_add:
+      - "${HOST_GID}"
+  tarpit:
+    group_add:
+      - "${HOST_GID}"
   proxy:
+    group_add: !override
+      - "999"
+      - "${HOST_GID}"
     volumes: !override
       - ${REPO_ROOT}/config:/app/config:ro
       - ${TMP_DIR}/logs:/app/logs
@@ -144,9 +155,6 @@ export TAP_INTERFACE=lo
 export HAPROXY_STATS_USER="ja4smoke"
 export HAPROXY_STATS_PASSWORD
 HAPROXY_STATS_PASSWORD="$(openssl rand -hex 16)"
-export METRICS_BIND_HOST="0.0.0.0"
-export METRICS_AUTH_TOKEN
-METRICS_AUTH_TOKEN="$(openssl rand -hex 24)"
 export ANALYTICS_REDIS_PASSWORD
 ANALYTICS_REDIS_PASSWORD="$(cat "${TMP_DIR}/secrets/analytics_redis_password.txt")"
 
@@ -174,11 +182,13 @@ if [ "$ready" -ne 1 ]; then
 fi
 echo "  ✓ HAProxy reports ja4proxy_workers UP"
 
-# Query /livez and /readyz from inside the backend network (proxy publishes no host ports).
+# Query /livez, /readyz, and tarpit /metrics auth enforcement from backend network.
+METRICS_TOKEN_VAL="$(cat "${TMP_DIR}/secrets/metrics_auth_token.txt")"
 docker run --rm --network "${PROJECT_NAME}_ja4proxy-backend" \
+  -e METRICS_TOKEN_VAL="$METRICS_TOKEN_VAL" \
   python:3.15.3-alpine3.24@sha256:8dd93c7c85ffa0a934cdbc771f47a0ed90866abb0a0a06ecc3a158764db1d9f1 \
   python3 -c '
-import json, urllib.request
+import json, os, urllib.error, urllib.request
 for path in ("/livez", "/readyz"):
     with urllib.request.urlopen(f"http://proxy:9090{path}", timeout=5) as resp:
         assert resp.status == 200, f"{path} returned {resp.status}"
@@ -186,6 +196,19 @@ for path in ("/livez", "/readyz"):
             body = json.loads(resp.read().decode())
             assert body.get("redis") == "ok", f"/readyz redis not ok: {body}"
 print("  ✓ proxy /livez and /readyz (redis=ok) returned 200")
+try:
+    urllib.request.urlopen("http://tarpit:9099/metrics", timeout=5)
+    raise AssertionError("unauthenticated tarpit /metrics unexpectedly succeeded")
+except urllib.error.HTTPError as exc:
+    assert exc.code == 401, f"expected 401 from unauth tarpit /metrics, got {exc.code}"
+tok = os.environ["METRICS_TOKEN_VAL"]
+req = urllib.request.Request(
+    "http://tarpit:9099/metrics",
+    headers={"Authorization": f"Bearer {tok}"},
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    assert resp.status == 200, f"auth tarpit /metrics returned {resp.status}"
+print("  ✓ tarpit /metrics enforces bearer auth (401 unauth, 200 authed)")
 '
 
 echo "=== Sending TLS 1.3 handshake + HTTP request via HAProxy -> ja4pd -> mock-upstream ==="

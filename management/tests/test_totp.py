@@ -599,3 +599,39 @@ async def test_bearer_token_user_not_subject_to_mfa_gate(
         ), f"Bearer-token user should not be blocked by MFA gate, got {r.status_code}: {r.text}"
 
     await _redis_module.close_redis()
+
+
+@pytest.mark.asyncio
+async def test_bearer_token_named_admin_cannot_access_totp_endpoints(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    """Bearer token named 'admin' must be rejected on /auth/mfa/totp/* (no MFA state collision)."""
+    app = create_app()
+    await _redis_module.init_redis(override_client=fake_redis)
+
+    admin_cookie = {"token": _create_access_token("admin", role="admin")}
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        cookies=admin_cookie,
+    ) as admin:
+        r_token = await admin.post(
+            "/api/v1/tokens",
+            json={"name": "admin", "role": "auditor"},
+        )
+        assert r_token.status_code == 201
+        bearer = r_token.json()["token"]
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {bearer}"},
+    ) as client:
+        r_setup = await client.post("/auth/mfa/totp/setup")
+        assert r_setup.status_code == 403
+        r_verify = await client.post("/auth/mfa/totp/verify", json={"code": "000000"})
+        assert r_verify.status_code == 403
+
+    assert await fake_redis.exists("mfa:totp:pending:admin") == 0
+    assert await fake_redis.exists("mfa:totp:fail:admin") == 0
+    await _redis_module.close_redis()

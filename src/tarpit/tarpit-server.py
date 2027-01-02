@@ -59,6 +59,9 @@ TARPIT_PAYLOAD = (
 _active_connections = 0
 
 
+_DEV_ENVS = frozenset({"dev", "development", "test", "testing", "local", "ci"})
+
+
 def _metrics_token() -> str:
     tok = os.environ.get("TARPIT_METRICS_TOKEN", "").strip()
     if tok:
@@ -67,22 +70,31 @@ def _metrics_token() -> str:
     if token_file:
         try:
             return Path(token_file).read_text(encoding="utf-8").strip()
-        except OSError:
+        except OSError as exc:
+            logger.warning("tarpit | event=metrics_token_read_error | path=%s | error=%s", token_file, exc)
             return ""
     return ""
 
 
 def handle_http_request(path: str, headers: dict[str, str]) -> tuple[int, bytes]:
-    """Handle split /health (unauthenticated) vs /metrics (bearer-authenticated)."""
+    """Handle split /health (unauthenticated) vs /metrics (fail-closed bearer auth)."""
     clean_path = path.split("?", 1)[0]
     if clean_path == "/health":
         return 200, b"ok\n"
     if clean_path == "/metrics":
         expected = _metrics_token()
-        if expected:
-            auth = headers.get("authorization", "") or headers.get("Authorization", "")
-            if not hmac.compare_digest(auth, f"Bearer {expected}"):
-                return 401, b"unauthorized\n"
+        if not expected:
+            has_token_cfg = bool(
+                os.environ.get("TARPIT_METRICS_TOKEN", "").strip()
+                or os.environ.get("TARPIT_METRICS_TOKEN_FILE", "").strip()
+            )
+            env = os.environ.get("ENVIRONMENT", "").strip().lower()
+            if has_token_cfg or env not in _DEV_ENVS:
+                return 503, b"metrics auth token unavailable\n"
+            return 200, generate_latest()
+        auth = headers.get("authorization", "") or headers.get("Authorization", "")
+        if not hmac.compare_digest(auth, f"Bearer {expected}"):
+            return 401, b"unauthorized\n"
         return 200, generate_latest()
     return 404, b"not found\n"
 

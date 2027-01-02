@@ -188,30 +188,32 @@ func (e *Engine) Restore(ctx context.Context, artifactPath string, opts RestoreO
 	// 7. On --force (and never on --dry-run), delete all keys EXCEPT lockKey
 	//    via SCAN+UNLINK/DEL so the distributed restore lock is never dropped
 	//    mid-restore (Phase 883b, [PRIV-02]).
-	if opts.Force && !opts.DryRun {
-		var cursor uint64
-		for {
-			keys, next, serr := e.rdb.Scan(ctx, cursor, "*", 500).Result()
-			if serr != nil {
-				return nil, fmt.Errorf("restore: scanning target for --force wipe: %w", serr)
-			}
-			delKeys := make([]string, 0, len(keys))
-			for _, k := range keys {
-				if k != lockKey {
-					delKeys = append(delKeys, k)
+		// In hot-path force wipe, preserve both lockKey and erasureLogKey so
+		// concurrent restores stay blocked and prior GDPR tombstones survive.
+		if opts.Force && !opts.DryRun {
+			var cursor uint64
+			for {
+				keys, next, serr := e.rdb.Scan(ctx, cursor, "*", 500).Result()
+				if serr != nil {
+					return nil, fmt.Errorf("restore: scanning target for --force wipe: %w", serr)
 				}
-			}
-			if len(delKeys) > 0 {
-				if derr := e.rdb.Del(ctx, delKeys...).Err(); derr != nil {
-					return nil, fmt.Errorf("restore: clearing target keys: %w", derr)
+				delKeys := make([]string, 0, len(keys))
+				for _, k := range keys {
+					if k != lockKey && k != erasureLogKey {
+						delKeys = append(delKeys, k)
+					}
 				}
-			}
-			cursor = next
-			if cursor == 0 {
-				break
+				if len(delKeys) > 0 {
+					if derr := e.rdb.Del(ctx, delKeys...).Err(); derr != nil {
+						return nil, fmt.Errorf("restore: clearing target keys: %w", derr)
+					}
+				}
+				cursor = next
+				if cursor == 0 {
+					break
+				}
 			}
 		}
-	}
 
 	// 8. Restore entries, gated + tombstoned + TTL-decayed, paced in batches.
 	res = &RestoreResult{SourcePath: artifactPath, DryRun: opts.DryRun, StartedAt: started}
@@ -378,6 +380,9 @@ func (e *Engine) loadTombstones(ctx context.Context, file string, backupCreatedA
 		if serr := sc.Err(); serr != nil {
 			return t, fmt.Errorf("restore: reading tombstone file: %w", serr)
 		}
+	}
+	if len(t.hmacs) > 0 && len(t.pepper) == 0 {
+		return t, errors.New("restore: erasure log contains HMAC tombstones but GDPR_ERASURE_PEPPER is not configured (fail closed)")
 	}
 	return t, nil
 }

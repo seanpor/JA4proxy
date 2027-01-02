@@ -55,9 +55,16 @@ async def _apply_revert(redis) -> None:
     if now < int(rec["expires_at_epoch"]):
         return
     original = int(rec["original_value"])
+    cfg = get_proxy_config() or {}
+    key_path = (cfg.get("sync") or {}).get("integrity_key_file")
     sig = _sign_dial_value(original)
-    if sig is not None:
+    if key_path:
+        if sig is None:
+            logger.error("dial_revert | event=abort_unsigned_revert | key_path=%s", key_path)
+            return
         await redis.set(f"{_DIAL_KEY}:sig", sig)
+    else:
+        await redis.delete(f"{_DIAL_KEY}:sig")
     await redis.set(_DIAL_KEY, str(original))
     await redis.rpush("management:audit_log", json.dumps({
         "timestamp": datetime.now(timezone.utc).isoformat(),

@@ -22,8 +22,7 @@ RUN apk upgrade --no-cache \
 
 # DS002 ("add USER") intentionally not applied — exception #002
 # (docs/security/EXCEPTIONS.md). Parity with the upstream redis image, whose
-# runtime privilege model is decided at the deploy layer: the Phase 813
-# redis-entrypoint.sh must run as root to read 0600 bind-mounted secret files
-# and write the rendered ACL file into the root-owned /tmp tmpfs; baking a
-# non-root USER into the image breaks that documented flow.
+# runtime privilege model is decided at the deploy layer (docker-compose.prod.yml
+# runs redis as user: "999:999" with chmod 640 group-readable secrets and
+# /run/redis owned 999:999 0770).
 #trivy:ignore:DS002

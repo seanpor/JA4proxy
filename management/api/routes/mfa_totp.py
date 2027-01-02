@@ -78,7 +78,7 @@ async def _record_failure(redis, fail_key: str, user_id: str, event: str) -> Non
     fails = await redis.incr(fail_key)
     await redis.expire(fail_key, _LOCKOUT_TTL)
     logger.warning("mfa | event=%s | user=%s | fails=%d", event, user_id, fails)
-    if fails > _MAX_VERIFY_FAILURES:
+    if fails >= _MAX_VERIFY_FAILURES:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed MFA attempts; try again later",
@@ -99,6 +99,11 @@ async def totp_setup(
     ``mfa:totp:pending:{user_id}`` until confirmed via ``/auth/mfa/totp/verify``.
     """
     identity, role = current_user
+    if identity.startswith("token:") or request.headers.get("Authorization", "").lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="MFA endpoints require an interactive session",
+        )
     user_id = identity.removeprefix("token:")
 
     if await _has_enrolled_mfa(redis, user_id):
@@ -183,6 +188,11 @@ async def totp_verify(
 ) -> JSONResponse:
     """Verify a 6-digit TOTP code or a backup code with atomic replay and lockout."""
     identity, _role = current_user
+    if identity.startswith("token:") or request.headers.get("Authorization", "").lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="MFA endpoints require an interactive session",
+        )
     user_id = identity.removeprefix("token:")
 
     fail_key = f"mfa:totp:fail:{user_id}"

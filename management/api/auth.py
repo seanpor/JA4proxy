@@ -396,8 +396,8 @@ async def _validate_token_record(
             "last_used_at",
             datetime.now(timezone.utc).isoformat(),
         )
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("auth | event=token_last_used_update_failed | id=%s | error=%s", token_id, exc)
 
     name = fields.get("name", token_id)
     role_str = fields.get("role", "auditor")

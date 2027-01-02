@@ -67,6 +67,53 @@ func TestRestoreForce_PreservesLock(t *testing.T) {
 	if mr.Exists("stale_key") {
 		t.Fatal("stale_key was not wiped by --force restore")
 	}
+
+	// Verify --force also preserves management:gdpr_erasure_log tombstones.
+	mr.Lpush(erasureLogKey, `{"ip":"198.51.100.77","ts":9999999999}`)
+	mr.Set("stale_key_2", "val")
+	if _, err := eng.Restore(ctx, path, RestoreOptions{Passphrase: "test-passphrase-12345", Force: true}, nil); err != nil {
+		t.Fatalf("second Restore --force failed: %v", err)
+	}
+	if mr.Exists("stale_key_2") {
+		t.Fatal("stale_key_2 was not wiped by --force restore")
+	}
+	if !mr.Exists(erasureLogKey) {
+		t.Fatal("Restore --force wiped management:gdpr_erasure_log")
+	}
+}
+
+func TestRestore_FailsClosedOnHMACTombstonesWithoutPepper(t *testing.T) {
+	t.Setenv("GDPR_ERASURE_PEPPER", "")
+	t.Setenv("GDPR_ERASURE_PEPPER_FILE", "")
+	mr := miniredis.RunT(t)
+	rdb := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+
+	now := time.Now().UTC()
+	rec, _ := json.Marshal(map[string]any{"hmac": "deadbeef", "ts": now.Unix()})
+	mr.Lpush(erasureLogKey, string(rec))
+
+	eng := New(rdb, Config{BatchSize: 10}, logrus.New(), nil)
+	if _, err := eng.loadTombstones(context.Background(), "", now); err == nil {
+		t.Fatal("expected loadTombstones to fail closed when HMAC tombstones exist without GDPR_ERASURE_PEPPER")
+	}
+}
+
+func TestSubjectIP_CoversAllPhase883Families(t *testing.T) {
+	cases := []string{
+		"session:ip:203.0.113.5:abc123",
+		"rv:203.0.113.5",
+		"tls_alerts:203.0.113.5",
+		"fp:ja4q:ip:203.0.113.5",
+		"mgmt:auth:login_failures:203.0.113.5",
+		"mgmt:auth:login_lockout:203.0.113.5",
+	}
+	for _, k := range cases {
+		got, ok := SubjectIP(k)
+		if !ok || got != "203.0.113.5" {
+			t.Fatalf("SubjectIP(%q) = (%q, %v), want (203.0.113.5, true)", k, got, ok)
+		}
+	}
 }
 
 type delInspectHook struct {
@@ -152,5 +199,27 @@ func TestRestore_DecaysTTLsAndSkipsExpiredVolatileKeys(t *testing.T) {
 	}
 	if res.Restored != 1 {
 		t.Fatalf("expected only 1 surviving key restored, got %d", res.Restored)
+	}
+
+	// Non-DryRun check: verify RestoreReplace receives decayed TTL, never 0.
+	dump, err := rdb.Set(context.Background(), "src_ttl_key", "v", 300*time.Second).Result()
+	_ = dump
+	if err != nil {
+		t.Fatal(err)
+	}
+	dumped, err := rdb.Dump(context.Background(), "src_ttl_key").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr.Del("src_ttl_key")
+	resLive := &RestoreResult{}
+	if err := eng.restoreBatch(context.Background(), []Entry{
+		{Key: "src_ttl_key", TTLMillis: 300000, Payload: []byte(dumped)},
+	}, RestoreOptions{DryRun: false}, tombstones{}, createdAt, NopRestoreMetrics{}, resLive); err != nil {
+		t.Fatal(err)
+	}
+	gotTTL := mr.TTL("src_ttl_key")
+	if gotTTL <= 0 || gotTTL > 185*time.Second {
+		t.Fatalf("expected decayed TTL in (0, 185s], got %v", gotTTL)
 	}
 }

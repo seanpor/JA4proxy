@@ -295,9 +295,6 @@ var blockedSSRFPrefixes = func() []netip.Prefix {
 // link-local, CGNAT, NAT64, multicast, or reserved — unmapping IPv4-in-IPv6
 // addresses first (Phase 881e, [SEC-07]).
 func isPrivateIP(ip net.IP) bool {
-	if os.Getenv("JA4PROXY_TEST_ALLOW_LOOPBACK") == "true" {
-		return false
-	}
 	if ip == nil {
 		return true
 	}
@@ -306,6 +303,9 @@ func isPrivateIP(ip net.IP) bool {
 		return true
 	}
 	addr = addr.Unmap()
+	if addr.IsLoopback() && os.Getenv("JA4PROXY_TEST_ALLOW_LOOPBACK") == "true" {
+		return false
+	}
 	for _, p := range blockedSSRFPrefixes {
 		if p.Contains(addr) {
 			return true

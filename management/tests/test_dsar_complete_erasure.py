@@ -84,3 +84,50 @@ async def test_dsar_erase_scrubs_streams_all_keys_ipv6_and_writes_hmac_tombstone
         parsed = json.loads(raw)
         assert len(parsed["hmac"]) == 64
         assert isinstance(parsed["ts"], int)
+
+
+@pytest.mark.asyncio
+async def test_dsar_erase_avoids_prefix_collision_and_fails_closed_without_pepper(
+    authenticated_client: AsyncClient,
+    fake_redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GDPR_ERASURE_PEPPER", "test-pepper-secret")
+    await fake_redis.set("rate:1.2.3.1:60s", "target")
+    await fake_redis.set("rate:1.2.3.10:60s", "bystander")
+    await fake_redis.set("abuseipdb:1.2.3.100", "bystander")
+    await fake_redis.set("offense:21.2.3.1", "bystander")
+    await fake_redis.set("offense:subnet:1.2.3.1/24", "bystander")
+    await fake_redis.xadd("webhooks:dlq", {"payload": json.dumps({"ip": "1.2.3.1"})})
+    await fake_redis.xadd("webhooks:dlq", {"payload": json.dumps({"ip": "1.2.3.10"})})
+
+    r = await authenticated_client.request(
+        "DELETE",
+        "/api/v1/compliance/dsar/1.2.3.1",
+        json={"ticket": "GDPR-2027-COLLIDE"},
+    )
+    assert r.status_code == 200, r.text
+    assert await fake_redis.exists("rate:1.2.3.1:60s") == 0
+    assert await fake_redis.exists("rate:1.2.3.10:60s") == 1
+    assert await fake_redis.exists("abuseipdb:1.2.3.100") == 1
+    assert await fake_redis.exists("offense:21.2.3.1") == 1
+    assert await fake_redis.exists("offense:subnet:1.2.3.1/24") == 1
+    assert await fake_redis.xlen("webhooks:dlq") == 1
+
+    # Unset ENVIRONMENT without GDPR_ERASURE_PEPPER must fail closed (500).
+    # Supply matching CSRF cookie/header because CSRF middleware also fails
+    # closed when ENVIRONMENT is unset.
+    monkeypatch.delenv("GDPR_ERASURE_PEPPER", raising=False)
+    monkeypatch.delenv("GDPR_ERASURE_PEPPER_FILE", raising=False)
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    from management.api.middleware.csrf import issue_token
+
+    csrf_tok = issue_token("admin")
+    authenticated_client.cookies.set("csrf_token", csrf_tok)
+    r_fail = await authenticated_client.request(
+        "DELETE",
+        "/api/v1/compliance/dsar/198.51.100.7",
+        json={"ticket": "GDPR-2027-NOPEPPER"},
+        headers={"X-CSRF-Token": csrf_tok},
+    )
+    assert r_fail.status_code == 500

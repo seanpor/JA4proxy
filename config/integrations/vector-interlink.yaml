@@ -28,11 +28,11 @@ transforms:
       cef_severity = to_string(to_int(round(score_f / 10.0)))
 
       act_raw = string(.["event.action"]) ?? "unknown"
-      act_esc = replace(replace(replace(replace(replace(act_raw, "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\r", " "), "\n", " ")
-      src_esc = replace(replace(string(.["source.ip"]) ?? "", "\r", " "), "\n", " ")
-      dst_esc = replace(replace(string(.["destination.ip"]) ?? "", "\r", " "), "\n", " ")
-      ja4_esc = replace(replace(replace(string(.["ja4proxy.fingerprint.ja4"]) ?? "", "=", "\\="), "\r", " "), "\n", " ")
-      ver_esc = replace(string(.["service.version"]) ?? "unknown", "|", "\\|")
+      act_esc = replace(replace(replace(replace(replace(replace(act_raw, "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      src_esc = replace(replace(replace(replace(replace(replace(string(.["source.ip"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      dst_esc = replace(replace(replace(replace(replace(replace(string(.["destination.ip"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      ja4_esc = replace(replace(replace(replace(replace(replace(string(.["ja4proxy.fingerprint.ja4"]) ?? "", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
+      ver_esc = replace(replace(replace(replace(replace(replace(string(.["service.version"]) ?? "unknown", "\\", "\\\\"), "|", "\\|"), "=", "\\="), "\t", " "), "\r", " "), "\n", " ")
 
       .message = "CEF:0|JA4proxy|JA4proxy Proxy|" + ver_esc +
                  "|" + act_esc +

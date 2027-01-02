@@ -588,33 +588,49 @@ async def dsar_erase(
                 await redis.delete(key)
                 erased_keys.append(key)
 
-    # 2. Wildcard per-IP key families via bounded SCAN (never KEYS).
+    # 2. Wildcard per-IP key families via bounded SCAN (never KEYS), anchored
+    #    with delimiter boundaries and strict exact-IP post-filtering so erasing
+    #    1.2.3.1 never collides with 1.2.3.10, 21.2.3.1, or CIDR subnets.
+    def _key_matches_variant(k: str) -> bool:
+        for var in variants:
+            # Split only on ':' / '{' / '}' so CIDR '1.2.3.1/24' never matches '1.2.3.1'.
+            parts = [p for tok in k.split(":") for sub in tok.split("{") for p in sub.split("}") if p]
+            if var in parts:
+                return True
+        return False
+
     scan_patterns: list[str] = []
     for var in variants:
         scan_patterns.extend(
             [
                 f"beacon:{var}:*",
                 f"session:ip:{var}:*",
-                f"rate:{var}*",
+                f"rate:{var}:*",
                 f"ratelimit:ip_ja4:{var}:*",
-                f"ratelimit:ip_ja4:{{{var}:*",
-                f"fp:{var}*",
-                f"dns:{var}*",
-                f"abuseipdb:{var}*",
-                f"offense:*{var}*",
+                f"ratelimit:ip_ja4:{{{var}}}:*",
+                f"abuseipdb:{var}:*",
+                f"offense:{var}:*",
+                f"dns:*:{var}",
+                f"fp:*:{var}",
             ]
         )
+    seen_scan: set[str] = set()
     for pattern in scan_patterns:
         cursor = 0
         while True:
             cursor, keys = await redis.scan(cursor=cursor, match=pattern, count=200)
             for key in keys or []:
-                if key == "beacon:suspects":
+                if key == "beacon:suspects" or key in seen_scan:
                     continue
+                if not _key_matches_variant(str(key)):
+                    continue
+                seen_scan.add(str(key))
                 await redis.delete(key)
                 erased_keys.append(key)
             if cursor == 0:
                 break
+
+    partial_failures: list[str] = []
 
     # 3. beacon:suspects ZSET member removal ({ip}:{ja4}).
     try:
@@ -623,8 +639,9 @@ async def dsar_erase(
             if any(str(mem).startswith(f"{var}:") for var in variants):
                 await redis.zrem("beacon:suspects", mem)
                 erased_keys.append(f"beacon:suspects:{mem}")
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compliance | event=dsar_beacon_suspects_error | error=%s", exc)
+        partial_failures.append(f"beacon:suspects: {exc}")
 
     # 4. Paginated XDEL across events:connection and webhooks:dlq.
     xdel_ids: list[str] = []
@@ -650,18 +667,39 @@ async def dsar_erase(
     if xdel_ids:
         erased_keys.append(f"{_STREAM_KEY}:xdel:{len(xdel_ids)}")
 
+    def _json_contains_exact_ip(obj: Any) -> bool:
+        if isinstance(obj, str):
+            return obj in variants
+        if isinstance(obj, dict):
+            return any(_json_contains_exact_ip(v) for v in obj.values())
+        if isinstance(obj, list):
+            return any(_json_contains_exact_ip(v) for v in obj)
+        return False
+
     try:
         dlq_del: list[str] = []
         async for entry_id, fields in iter_stream_bounded(redis, "webhooks:dlq"):
-            payload = str(fields.get("payload") or "")
-            if any(var in payload for var in variants):
+            matched_dlq = False
+            for fkey in ("client_ip", "ip", "source.ip"):
+                if str(fields.get(fkey) or "") in variants:
+                    matched_dlq = True
+                    break
+            if not matched_dlq:
+                raw_payload = fields.get("payload")
+                if raw_payload:
+                    try:
+                        matched_dlq = _json_contains_exact_ip(json.loads(str(raw_payload)))
+                    except (ValueError, TypeError):
+                        matched_dlq = False
+            if matched_dlq:
                 dlq_del.append(entry_id)
         for i in range(0, len(dlq_del), 200):
             await redis.xdel("webhooks:dlq", *dlq_del[i : i + 200])
         if dlq_del:
             erased_keys.append(f"webhooks:dlq:xdel:{len(dlq_del)}")
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compliance | event=dsar_webhooks_dlq_error | error=%s", exc)
+        partial_failures.append(f"webhooks:dlq: {exc}")
 
     # 5. Watchlist entries — exact match erased, CIDR match skipped.
     cursor = 0
@@ -743,13 +781,15 @@ async def dsar_erase(
                 from pathlib import Path
 
                 pepper = Path(pepper_file).read_text(encoding="utf-8").strip()
-            except OSError:
+            except OSError as exc:
+                logger.warning("compliance | event=pepper_file_read_error | error=%s", exc)
                 pepper = ""
     if not pepper:
-        if os.environ.get("ENVIRONMENT", "").lower() in ("production", "prod"):
+        env = os.environ.get("ENVIRONMENT", "").strip().lower()
+        if env not in ("dev", "development", "test", "testing", "local", "ci"):
             raise HTTPException(
                 status_code=500,
-                detail="GDPR_ERASURE_PEPPER must be configured in production.",
+                detail="GDPR_ERASURE_PEPPER must be configured.",
             )
         pepper = "dev-ephemeral-gdpr-pepper"
     tombstone_hmac = _hmac.new(
@@ -787,6 +827,8 @@ async def dsar_erase(
             "They remain and record this erasure event."
         ),
     }
+    if partial_failures:
+        resp_payload["partial_failures"] = partial_failures
 
     return Response(
         content=json.dumps(resp_payload, indent=2, default=str),
@@ -1199,7 +1241,8 @@ async def _aggregate_from_stream(
             total += 1
             if entry["action_taken"] == "block":
                 blocked += 1
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compliance | event=count_stream_events_error | error=%s", exc)
         return 0, 0
     return total, blocked
 
@@ -1208,7 +1251,8 @@ async def _count_audit_entries(redis: Any, from_dt: datetime, to_dt: datetime) -
     """Count audit entries within the period."""
     try:
         raw = await redis.lrange(_AUDIT_KEY, 0, -1)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compliance | event=count_audit_entries_error | error=%s", exc)
         return 0
 
     count = 0
@@ -1239,7 +1283,8 @@ async def _build_category_counts(
                 continue
             cat = clf.classify(entry["signals"])
             counts[cat] = counts.get(cat, 0) + 1
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compliance | event=category_counts_error | error=%s", exc)
         return []
 
     return sorted(counts.items(), key=lambda x: -x[1])

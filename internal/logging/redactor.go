@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,8 +15,12 @@ import (
 )
 
 var (
-	inlineIPv4Re   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	inlineSecretRe = regexp.MustCompile(`(?i)(token|password|secret|key|authorization)=([^\s,;]+)`)
+	inlineIPv4Re    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	inlineIPv6Re    = regexp.MustCompile(`(?i)[0-9a-f:.]{2,}`)
+	inlineSecretRe  = regexp.MustCompile(`(?i)(token|password|secret|key|authorization)=([^\s,;]+)`)
+	inlineBearerRe  = regexp.MustCompile(`(?i)\bBearer\s+[^\s,;"]+`)
+	inlineJSONSecRe = regexp.MustCompile(`(?i)"(token|password|secret|api_key)"\s*:\s*"[^"]*"`)
+	inlineURLCredRe = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
 )
 
 // SensitiveFieldRedactor is a logrus hook that rewrites sensitive values in
@@ -37,7 +42,7 @@ func NewSensitiveFieldRedactor() *SensitiveFieldRedactor {
 	env := strings.ToLower(strings.TrimSpace(os.Getenv("ENVIRONMENT")))
 	isDev := env == "dev" || env == "development" || env == "test" || env == "testing" || env == "local" || env == "ci"
 	hmacKey := []byte(os.Getenv("LOG_HMAC_KEY"))
-	pseudo := strings.EqualFold(os.Getenv("LOG_PSEUDONYMIZE_ALLOW_PII"), "true") && len(hmacKey) > 0
+	pseudo := strings.EqualFold(os.Getenv("LOG_PSEUDONYMIZE_ALLOW_PII"), "true")
 	return &SensitiveFieldRedactor{
 		Enabled:              !isDev,
 		PseudonymizeAllowPII: pseudo,
@@ -91,8 +96,11 @@ var opaqueFields = map[string]struct{}{
 }
 
 func (r *SensitiveFieldRedactor) pseudonymize(val string) string {
-	if val == "" || len(r.HMACKey) == 0 {
-		return val
+	if val == "" {
+		return ""
+	}
+	if len(r.HMACKey) == 0 {
+		return "<redacted-pii>"
 	}
 	m := hmac.New(sha256.New, r.HMACKey)
 	m.Write([]byte(val))
@@ -100,16 +108,33 @@ func (r *SensitiveFieldRedactor) pseudonymize(val string) string {
 }
 
 func redactErrorText(s string) string {
+	s = inlineURLCredRe.ReplaceAllString(s, "://<redacted>@")
+	s = inlineBearerRe.ReplaceAllString(s, "Bearer <redacted>")
+	s = inlineJSONSecRe.ReplaceAllString(s, `"$1":"<redacted>"`)
 	s = inlineSecretRe.ReplaceAllString(s, "$1=<redacted>")
 	s = inlineIPv4Re.ReplaceAllString(s, "<redacted-ip>")
+	// Replace any valid IPv6 literal (e.g., 2001:db8::1, ::1, ::ffff:...) without
+	// mangling HH:MM:SS timestamps or key:value tokens.
+	s = inlineIPv6Re.ReplaceAllStringFunc(s, func(tok string) string {
+		if !strings.Contains(tok, ":") {
+			return tok
+		}
+		trimmed := strings.TrimRight(tok, ".,;")
+		suffix := tok[len(trimmed):]
+		if addr, err := netip.ParseAddr(trimmed); err == nil && addr.Is6() {
+			return "<redacted-ip>" + suffix
+		}
+		return tok
+	})
 	return s
 }
 
-// Fire implements logrus.Hook. It mutates entry.Data in place.
+// Fire implements logrus.Hook. It mutates entry.Data and entry.Message in place.
 func (r *SensitiveFieldRedactor) Fire(entry *logrus.Entry) error {
 	if !r.Enabled || entry == nil {
 		return nil
 	}
+	entry.Message = redactErrorText(entry.Message)
 	isAllow := false
 	if a, ok := entry.Data["action"].(string); ok && a == "allow" {
 		isAllow = true

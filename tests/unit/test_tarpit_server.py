@@ -65,6 +65,17 @@ def test_metrics_http_auth_and_health_split(monkeypatch):
     assert status_ok == 200
     assert b"tarpit_connections_total" in body
 
+    # Missing/unreadable token file must fail closed (503), never serve unauthenticated.
+    monkeypatch.delenv("TARPIT_METRICS_TOKEN", raising=False)
+    monkeypatch.setenv("TARPIT_METRICS_TOKEN_FILE", "/nonexistent/metrics_auth_token")
+    status_missing, _ = mod.handle_http_request("/metrics", {})
+    assert status_missing == 503
+
+    monkeypatch.delenv("TARPIT_METRICS_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    status_noenv, _ = mod.handle_http_request("/metrics", {})
+    assert status_noenv == 503
+
 
 def test_compose_prod_tarpit_nofile_and_pinned_deps():
     compose = yaml.safe_load(Path("deploy/docker/docker-compose.prod.yml").read_text())
