@@ -126,6 +126,9 @@ func (d *BeaconingDetector) recordSuspect(ctx context.Context, conn *ConnectionC
 	member := fmt.Sprintf("%s:%s", conn.ClientIP, conn.JA4)
 	d.redis.ZAdd(ctx, beaconSuspectsKey, now, member)
 	d.redis.ZRemRangeByScore(ctx, beaconSuspectsKey, 0, now-shortWindow)
+	if shortWindow > 0 {
+		_ = d.redis.Expire(ctx, beaconSuspectsKey, time.Duration(shortWindow*2)*time.Second)
+	}
 	metrics.BeaconingSuspects.Set(float64(d.redis.ZCard(ctx, beaconSuspectsKey)))
 }
 

@@ -27,12 +27,12 @@ flowchart TD
 ## Sub-Phase 883a: Complete GDPR Art. 17 `dsar_erase` Coverage (`events:connection` `XDEL`, All 18+ Go Keys, IPv6 Canonicalization & HMAC Tombstones) (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[PRIV-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[PRIV-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Privacy / Data Minimization (Art. 17 erasure must erase **all** personal data stores, not return `200 OK` while retaining full browsing history).
 
 ### Files & Symbols Touch List
-- Modify: [compliance.py](../../management/api/routes/compliance.py#L387-L648) (`dsar_erase`, `dsar_export`)
-- Modify: [REDIS_SCHEMA.md](../reference/REDIS_SCHEMA.md) (document erasure tombstone HMAC format)
+- Modify: [compliance.py](../../../management/api/routes/compliance.py#L387-L648) (`dsar_erase`, `dsar_export`)
+- Modify: [REDIS_SCHEMA.md](../../reference/REDIS_SCHEMA.md) (document erasure tombstone HMAC format)
 - Create: `management/tests/test_dsar_complete_erasure.py`
 
 ### Root Cause Walk-Through
@@ -87,14 +87,14 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest management/tests/te
 ## Sub-Phase 883b: Harden `ja4p restore` Lock Isolation, Composite-Set Tombstone Filtering & Archive-Age TTL Decay (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[PRIV-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[PRIV-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Privacy / Data Minimization (never resurrect erased subjects or turn expiring PII immortal), Observable Graceful Degradation (fail closed on tombstone read error).
 
 ### Files & Symbols Touch List
-- Modify: [restore.go](../../internal/backup/restore.go#L119-L265)
-- Modify: [classify.go](../../internal/backup/classify.go#L79-L99)
-- Modify: [defaults.go](../../internal/backup/defaults.go#L8-L22)
-- Modify: [canonicalip.go](../../internal/fingerprint/canonicalip.go#L28-L39)
+- Modify: [restore.go](../../../internal/backup/restore.go#L119-L265)
+- Modify: [classify.go](../../../internal/backup/classify.go#L79-L99)
+- Modify: [defaults.go](../../../internal/backup/defaults.go#L8-L22)
+- Modify: [canonicalip.go](../../../internal/fingerprint/canonicalip.go#L28-L39)
 - Create: `internal/backup/restore_gdpr_test.go`
 
 ### Root Cause Walk-Through
@@ -145,21 +145,21 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/b
 ## Sub-Phase 883c: Wire Scheduled `GDPRPurge`, `SensitiveFieldRedactor` (Errors + IP/SNI Pseudonymization) & Escaped TLS SIEM/CSV Exports (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[PRIV-03]` (High)**, **`[PRIV-04]` (High)**, **`[PRIV-05]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[PRIV-03]` (High)**, **`[PRIV-04]` (High)**, **`[PRIV-05]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Privacy / Data Minimization (Art. 5(1)(e) retention, log redaction, encrypted/escaped SIEM exports), Accuracy Over Throughput (stop wiping live beaconing data!).
 
 ### Files & Symbols Touch List
-- Modify: [purge.py](../../management/compliance/purge.py#L147-L152), [purge.py](../../management/compliance/purge.py#L248-L291)
-- Modify: [compliance.py](../../management/api/routes/compliance.py#L665)
-- Modify: [main.py](../../management/api/main.py) (schedule `GDPRPurge` in lifespan)
-- Modify: [server.go](../../internal/server/server.go#L125-L128), [server.go](../../internal/server/server.go#L596-L614)
-- Modify: [beaconing_detector.go](../../internal/security/beaconing_detector.go#L127) (TTL on `beacon:suspects`)
-- Modify: [redactor.go](../../internal/logging/redactor.go#L32-L104)
-- Modify: [pipeline_helpers.go](../../internal/server/pipeline_helpers.go#L23-L48) (`NewLogger`)
-- Modify: [main.go](../../cmd/ja4-tap/main.go#L539-L574)
-- Modify: [vector-interlink.yaml](../../config/integrations/vector-interlink.yaml#L36-L54), [vector-qradar-leef.yaml](../../config/integrations/vector-qradar-leef.yaml#L98-L120), [vector-splunk-hec.yaml](../../config/integrations/vector-splunk-hec.yaml#L33-L45)
-- Modify: [pack_builder.py](../../management/compliance/pack_builder.py#L331)
-- Modify: [audit.py](../../management/api/routes/audit.py#L131)
+- Modify: [purge.py](../../../management/compliance/purge.py#L147-L152), [purge.py](../../../management/compliance/purge.py#L248-L291)
+- Modify: [compliance.py](../../../management/api/routes/compliance.py#L665)
+- Modify: [main.py](../../../management/api/main.py) (schedule `GDPRPurge` in lifespan)
+- Modify: [server.go](../../../internal/server/server.go#L125-L128), [server.go](../../../internal/server/server.go#L596-L614)
+- Modify: [beaconing_detector.go](../../../internal/security/beaconing_detector.go#L127) (TTL on `beacon:suspects`)
+- Modify: [redactor.go](../../../internal/logging/redactor.go#L32-L104)
+- Modify: [pipeline_helpers.go](../../../internal/server/pipeline_helpers.go#L23-L48) (`NewLogger`)
+- Modify: [main.go](../../../cmd/ja4-tap/main.go#L539-L574)
+- Modify: [vector-interlink.yaml](../../../config/integrations/vector-interlink.yaml#L36-L54), [vector-qradar-leef.yaml](../../../config/integrations/vector-qradar-leef.yaml#L98-L120), [vector-splunk-hec.yaml](../../../config/integrations/vector-splunk-hec.yaml#L33-L45)
+- Modify: [pack_builder.py](../../../management/compliance/pack_builder.py#L331)
+- Modify: [audit.py](../../../management/api/routes/audit.py#L131)
 
 ### Root Cause Walk-Through
 1. **`[PRIV-03]`** `GDPRPurge` is never scheduled in Management API `lifespan` and reads mismatched config keys. Worse, `_purge_beaconing` passes **milliseconds** into Unix-**second** `beacon:*` ZSETs (wiping **100%** of live C2 beaconing detections on every manual run!), scans `rv:*` instead of `return_visitor:*`, never trims `webhooks:dlq` or default-on `ja4proxy:dc:dc-a:sync:out`, and `beacon:suspects` has no TTL.

@@ -32,6 +32,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"golang.org/x/net/bpf"
 
+	jalogger "github.com/seanpor/ja4proxy/internal/logging"
 	"github.com/seanpor/ja4proxy/internal/quic"
 	"github.com/seanpor/ja4proxy/internal/tap"
 )
@@ -124,6 +125,7 @@ func main() {
 	flag.Parse()
 
 	log := logrus.New()
+	log.AddHook(jalogger.NewSensitiveFieldRedactor())
 	if err := configureLogger(log, *logFormat, *logLevel); err != nil {
 		log.WithError(err).Fatal("invalid --log-format/--log-level")
 	}

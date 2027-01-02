@@ -103,6 +103,14 @@ def _weasyprint_available() -> bool:
         return False
 
 
+def sanitize_csv_cell(val: Any) -> str:
+    """Neutralize spreadsheet formula injection (OWASP CSV injection)."""
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 class PciDssPackBuilder:
     """Builds a PCI-DSS v4.0 evidence pack ZIP file.
 
@@ -349,7 +357,7 @@ class PciDssPackBuilder:
         writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         for c in classified:
-            row = {k: c.get(k, "") for k in fieldnames}
+            row = {k: sanitize_csv_cell(c.get(k, "")) for k in fieldnames}
             writer.writerow(row)
         zf.writestr("03_attack_classification.csv", buf.getvalue())
 
@@ -435,10 +443,10 @@ class PciDssPackBuilder:
         writer.writeheader()
         for c in changes:
             row = {
-                "timestamp": c.get("timestamp", ""),
-                "identity": c.get("identity") or c.get("actor_id") or c.get("user") or "",
-                "action_type": c.get("action_type") or c.get("action") or "",
-                "details": c.get("details") or c.get("after_value") or "",
+                "timestamp": sanitize_csv_cell(c.get("timestamp", "")),
+                "identity": sanitize_csv_cell(c.get("identity") or c.get("actor_id") or c.get("user") or ""),
+                "action_type": sanitize_csv_cell(c.get("action_type") or c.get("action") or ""),
+                "details": sanitize_csv_cell(c.get("details") or c.get("after_value") or ""),
             }
             writer.writerow(row)
         zf.writestr("08_configuration_change_log.csv", buf.getvalue())

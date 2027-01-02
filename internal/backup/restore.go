@@ -3,6 +3,9 @@ package backup
 import (
 	"bufio"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,12 +68,40 @@ func (NopRestoreMetrics) IncOperation(bool)             {}
 func (NopRestoreMetrics) ObserveDuration(time.Duration) {}
 func (NopRestoreMetrics) IncSkipped(string)             {}
 
-// tombstones is the set of canonical IPs that must never be resurrected.
-type tombstones struct{ ips map[string]struct{} }
+// tombstones holds canonical plaintext IPs (legacy / file) and peppered
+// HMAC-SHA256 digests (Phase 883a/883b) that must never be resurrected.
+type tombstones struct {
+	ips    map[string]struct{}
+	hmacs  map[string]struct{}
+	pepper []byte
+}
 
-func (t tombstones) erased(canonicalIP string) bool {
-	_, ok := t.ips[canonicalIP]
-	return ok
+func (t tombstones) erased(canonIP string) bool {
+	if _, ok := t.ips[canonIP]; ok {
+		return true
+	}
+	if len(t.hmacs) > 0 && len(t.pepper) > 0 {
+		mac := hmac.New(sha256.New, t.pepper)
+		mac.Write([]byte(canonIP))
+		if _, ok := t.hmacs[hex.EncodeToString(mac.Sum(nil))]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func loadErasurePepper() []byte {
+	if v := strings.TrimSpace(os.Getenv("GDPR_ERASURE_PEPPER")); v != "" {
+		return []byte(v)
+	}
+	if p := strings.TrimSpace(os.Getenv("GDPR_ERASURE_PEPPER_FILE")); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			if s := strings.TrimSpace(string(b)); s != "" {
+				return []byte(s)
+			}
+		}
+	}
+	return nil
 }
 
 // Restore loads a 315a artifact back into Redis with the safety guard-rails:
@@ -154,21 +185,42 @@ func (e *Engine) Restore(ctx context.Context, artifactPath string, opts RestoreO
 		}
 	}
 
-	// 7. FLUSHDB only on an explicit --force (and never on --dry-run).
+	// 7. On --force (and never on --dry-run), delete all keys EXCEPT lockKey
+	//    via SCAN+UNLINK/DEL so the distributed restore lock is never dropped
+	//    mid-restore (Phase 883b, [PRIV-02]).
 	if opts.Force && !opts.DryRun {
-		if ferr := e.rdb.FlushDB(ctx).Err(); ferr != nil {
-			return nil, fmt.Errorf("restore: flushing target: %w", ferr)
+		var cursor uint64
+		for {
+			keys, next, serr := e.rdb.Scan(ctx, cursor, "*", 500).Result()
+			if serr != nil {
+				return nil, fmt.Errorf("restore: scanning target for --force wipe: %w", serr)
+			}
+			delKeys := make([]string, 0, len(keys))
+			for _, k := range keys {
+				if k != lockKey {
+					delKeys = append(delKeys, k)
+				}
+			}
+			if len(delKeys) > 0 {
+				if derr := e.rdb.Del(ctx, delKeys...).Err(); derr != nil {
+					return nil, fmt.Errorf("restore: clearing target keys: %w", derr)
+				}
+			}
+			cursor = next
+			if cursor == 0 {
+				break
+			}
 		}
 	}
 
-	// 8. Restore entries, gated + tombstoned, paced in batches.
+	// 8. Restore entries, gated + tombstoned + TTL-decayed, paced in batches.
 	res = &RestoreResult{SourcePath: artifactPath, DryRun: opts.DryRun, StartedAt: started}
 	for i := 0; i < len(snap.Entries); i += e.cfg.BatchSize {
 		end := i + e.cfg.BatchSize
 		if end > len(snap.Entries) {
 			end = len(snap.Entries)
 		}
-		if rerr := e.restoreBatch(ctx, snap.Entries[i:end], opts, tomb, m, res); rerr != nil {
+		if rerr := e.restoreBatch(ctx, snap.Entries[i:end], opts, tomb, snap.Manifest.CreatedAt, m, res); rerr != nil {
 			return nil, rerr
 		}
 		if e.cfg.BatchDelay > 0 && end < len(snap.Entries) {
@@ -199,8 +251,12 @@ func (e *Engine) Restore(ctx context.Context, artifactPath string, opts RestoreO
 	return res, nil
 }
 
-// restoreBatch classifies, gates and restores one batch of entries.
-func (e *Engine) restoreBatch(ctx context.Context, entries []Entry, opts RestoreOptions, tomb tombstones, m RestoreMetrics, res *RestoreResult) error {
+// restoreBatch classifies, gates, tombstone-filters, and decays TTLs for one batch.
+func (e *Engine) restoreBatch(ctx context.Context, entries []Entry, opts RestoreOptions, tomb tombstones, backupCreatedAt time.Time, m RestoreMetrics, res *RestoreResult) error {
+	elapsed := e.now().Sub(backupCreatedAt)
+	if elapsed < 0 {
+		elapsed = 0
+	}
 	for _, ent := range entries {
 		// Block-state is gated behind --include-blocks (D1) — never re-block by default.
 		if ClassifyKey(ent.Key) == ClassBlock && !opts.IncludeBlocks {
@@ -208,19 +264,39 @@ func (e *Engine) restoreBatch(ctx context.Context, entries []Entry, opts Restore
 			m.IncSkipped("block_gated")
 			continue
 		}
-		// Never resurrect a GDPR-erased subject (D2).
+		// Never resurrect a GDPR-erased subject (D2 + Phase 883b composite guard).
 		if ip, isSubject := SubjectIP(ent.Key); isSubject && tomb.erased(ip) {
 			res.SkippedErased++
 			m.IncSkipped("erased")
 			continue
 		}
+		// Composite structures (events:connection, beacon:suspects, offense:subnet:*)
+		// cannot be restored verbatim when erasure tombstones exist since we cannot
+		// safely omit individual erased subjects from opaque Redis DUMP bytes.
+		if len(tomb.ips)+len(tomb.hmacs) > 0 &&
+			(ent.Key == "events:connection" || ent.Key == "beacon:suspects" || strings.HasPrefix(ent.Key, "offense:subnet:")) {
+			res.SkippedErased++
+			m.IncSkipped("erased_composite")
+			continue
+		}
+		// Phase 883b ([PRIV-02]): never restore expired/zero/missing volatile keys
+		// as immortal (ttl=0), and subtract archive age from remaining TTLs.
+		if ent.TTLMillis == 0 || ent.TTLMillis == -2 {
+			m.IncSkipped("expired")
+			continue
+		}
+		ttl := time.Duration(0) // -1 = intentionally persistent key
+		if ent.TTLMillis > 0 {
+			rem := time.Duration(ent.TTLMillis)*time.Millisecond - elapsed
+			if rem <= 0 {
+				m.IncSkipped("expired")
+				continue
+			}
+			ttl = rem
+		}
 		if opts.DryRun {
 			res.Restored++ // would-restore count
 			continue
-		}
-		ttl := time.Duration(0) // 0 = no expiry
-		if ent.TTLMillis > 0 {
-			ttl = time.Duration(ent.TTLMillis) * time.Millisecond
 		}
 		if err := e.rdb.RestoreReplace(ctx, ent.Key, ttl, string(ent.Payload)).Err(); err != nil {
 			return fmt.Errorf("restore: RESTORE %q: %w", ent.Key, err)
@@ -230,35 +306,49 @@ func (e *Engine) restoreBatch(ctx context.Context, entries []Entry, opts Restore
 	return nil
 }
 
-// loadTombstones builds the set of IPs that must not be resurrected: from the
-// live erasure log (entries newer than the backup) and the optional host-mounted
-// tombstone file (every IP listed, unconditionally).
+// loadTombstones builds the set of IPs and peppered HMAC digests that must not
+// be resurrected. Fails closed on Redis LRange errors (Phase 883b, [PRIV-02]).
 func (e *Engine) loadTombstones(ctx context.Context, file string, backupCreatedAt time.Time) (tombstones, error) {
-	t := tombstones{ips: make(map[string]struct{})}
+	t := tombstones{
+		ips:    make(map[string]struct{}),
+		hmacs:  make(map[string]struct{}),
+		pepper: loadErasurePepper(),
+	}
 
-	// Live erasure log — read NOW (pre-flush). Best-effort: a Redis error here
-	// must not abort a disaster-recovery restore, but we log it loudly.
 	entries, err := e.rdb.LRange(ctx, erasureLogKey, 0, -1).Result()
 	if err != nil && !errors.Is(err, goredis.Nil) {
-		e.log.WithError(err).Warn("restore: reading erasure log for tombstones failed; relying on --tombstone-file")
+		return t, fmt.Errorf("restore: reading erasure log %s failed (fail closed): %w", erasureLogKey, err)
 	}
 	for _, raw := range entries {
 		var rec struct {
 			IP        string `json:"ip"`
+			HMAC      string `json:"hmac"`
 			Timestamp string `json:"timestamp"`
+			TS        int64  `json:"ts"`
 			DryRun    bool   `json:"dry_run"`
 		}
-		if json.Unmarshal([]byte(raw), &rec) != nil || rec.DryRun || rec.IP == "" {
+		if json.Unmarshal([]byte(raw), &rec) != nil || rec.DryRun || (rec.IP == "" && rec.HMAC == "") {
 			continue
 		}
-		// Only erasures AFTER the backup matter: earlier ones aren't in the artifact.
-		if ts, perr := time.Parse(time.RFC3339, rec.Timestamp); perr == nil {
-			if !ts.After(backupCreatedAt) {
+		// Inclusive second-granularity comparison closes same-second race windows
+		// between backup snapshot (sub-second timestamp) and DSAR erasure (whole second).
+		cutoff := backupCreatedAt.Truncate(time.Second)
+		if rec.TS > 0 {
+			if time.Unix(rec.TS, 0).Before(cutoff) {
+				continue
+			}
+		} else if ts, perr := time.Parse(time.RFC3339, rec.Timestamp); perr == nil {
+			if ts.Before(cutoff) {
 				continue
 			}
 		}
-		if canon, ok := canonicalIP(rec.IP); ok {
-			t.ips[canon] = struct{}{}
+		if rec.HMAC != "" {
+			t.hmacs[strings.ToLower(rec.HMAC)] = struct{}{}
+		}
+		if rec.IP != "" {
+			if canon, ok := canonicalIP(rec.IP); ok {
+				t.ips[canon] = struct{}{}
+			}
 		}
 	}
 
@@ -331,5 +421,5 @@ func canonicalIP(s string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return addr.String(), true
+	return addr.Unmap().String(), true
 }

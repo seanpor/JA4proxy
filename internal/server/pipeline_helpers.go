@@ -28,6 +28,7 @@ import (
 func NewLogger(cfg *config.Config) *logrus.Logger {
 	log := logrus.New()
 	log.SetOutput(jalogger.NewAsyncWriter(os.Stdout, 4096))
+	log.AddHook(jalogger.NewSensitiveFieldRedactor())
 	useJSON := cfg.Logging.JSONEnabled || os.Getenv("ENVIRONMENT") == "production"
 	if useJSON || cfg.Logging.Format == "ecs" {
 		log.SetFormatter(jalogger.NewECSLogrusFormatter(cfg.Logging.Format))

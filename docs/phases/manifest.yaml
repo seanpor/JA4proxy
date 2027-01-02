@@ -6913,28 +6913,31 @@ phases:
     completed: '2027-01-02'
   883a:
     name: Complete GDPR Art. 17 dsar_erase Coverage & Peppered HMAC Tombstones
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_883.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_883.md
     dependencies:
     - 881d
     size: SMALL
     summary: '[PRIV-01] Canonicalize IPv4/IPv6/mapped forms in dsar_erase, scrub events:connection via XDEL plus all 18+ Go/Python per-IP stores, and write peppered HMAC-SHA256 tombstones to management:gdpr_erasure_log.'
+    completed: '2027-01-02'
   883b:
     name: Harden ja4p restore Lock Isolation, Composite-Set Tombstones & Archive-Age TTL Decay
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_883.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_883.md
     dependencies:
     - 883a
     size: SMALL
     summary: '[PRIV-02] Preserve restore lock on --force, fail closed on tombstone read error, filter HMAC tombstones across composite sets/streams using inclusive timestamps, and decay TTLs while skipping expired/PTTL=0 volatile keys.'
+    completed: '2027-01-02'
   883c:
     name: Schedule GDPRPurge, Wire SensitiveFieldRedactor & Harden Vector SIEM/CSV Exports
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_883.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_883.md
     dependencies:
     - 883b
     size: SMALL
     summary: '[PRIV-03, PRIV-04, PRIV-05] Schedule GDPRPurge with Unix-second beaconing cutoffs and return_visitor:* support, wire default-ON SensitiveFieldRedactor with error inspection and IP/SNI pseudonymization, and apply TLS/escaping/formula-neutralization across Vector and CSV exports.'
+    completed: '2027-01-02'
   884a:
     name: Fix FuzzProtocolSmuggling, Multi-Record FuzzFragmentation Oracle, FuzzExtractJA4X & Hypothesis
     status: PROPOSED

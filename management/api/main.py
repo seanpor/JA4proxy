@@ -118,8 +118,28 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Phase 237: start dial revert poller
     poller = asyncio.create_task(run_dial_revert_poller(redis_client.get_redis_client))
 
+    # Phase 883c ([PRIV-03]): schedule periodic GDPR Art. 5(1)(e) retention purge
+    async def _run_gdpr_purge_loop() -> None:
+        from ..compliance.purge import GDPRPurge
+
+        interval = max(60, int(os.environ.get("GDPR_PURGE_INTERVAL_SECONDS", "86400")))
+        while True:
+            await asyncio.sleep(interval)
+            client = redis_client.get_redis_client()
+            if client is None:
+                continue
+            try:
+                await GDPRPurge(client).run()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("management | event=gdpr_purge_error | error=%s", exc)
+
+    purge_task = asyncio.create_task(_run_gdpr_purge_loop())
+
     logger.info("management | event=startup | service=management_ui")
     yield
+    purge_task.cancel()
     poller.cancel()
     await redis_client.close_redis()
     logger.info("management | event=shutdown | service=management_ui")

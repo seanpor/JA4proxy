@@ -1,37 +1,48 @@
 package logging
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/sirupsen/logrus"
 )
 
+var (
+	inlineIPv4Re   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	inlineSecretRe = regexp.MustCompile(`(?i)(token|password|secret|key|authorization)=([^\s,;]+)`)
+)
+
 // SensitiveFieldRedactor is a logrus hook that rewrites sensitive values in
 // log fields before they are serialised by the formatter.
 //
-// Motivation — JA4PROXY-2026-0048. Go-proxy log entries embedded absolute
-// filesystem paths (TLS cert locations, GeoIP DB paths), verbatim Redis keys
-// (ban:203.0.113.5), and backend IP:port pairs. A curated SIEM pipeline made
-// those visible to anyone with log read access — a wider blast radius than
-// the data actually needs.
-//
-// The redactor keeps operationally useful shape (category prefixes, port
-// numbers, file basenames) but strips the concrete value. In production
-// (ENVIRONMENT=prod[uction]) the hook installs automatically; otherwise it
-// is a no-op so dev/test logs stay fully informative.
+// Phase 883c ([PRIV-04]): fails closed (Enabled=true) whenever ENVIRONMENT is
+// unset or not an explicit dev/test value, inspects error values, redacts
+// dst_ip/host/remote_addr, and optionally HMAC-pseudonymizes allowed-traffic
+// client_ip/sni fields.
 type SensitiveFieldRedactor struct {
-	// Enabled gates the hook. When false Fire returns immediately.
-	Enabled bool
+	Enabled              bool
+	PseudonymizeAllowPII bool
+	HMACKey              []byte
 }
 
-// NewSensitiveFieldRedactor returns a redactor whose Enabled flag reflects
-// the current ENVIRONMENT — "production" and "prod" enable it, anything
-// else (including unset) leaves it off.
+// NewSensitiveFieldRedactor returns a redactor enabled by default unless
+// ENVIRONMENT is explicitly dev/development/test/testing/local/ci.
 func NewSensitiveFieldRedactor() *SensitiveFieldRedactor {
 	env := strings.ToLower(strings.TrimSpace(os.Getenv("ENVIRONMENT")))
-	return &SensitiveFieldRedactor{Enabled: env == "production" || env == "prod"}
+	isDev := env == "dev" || env == "development" || env == "test" || env == "testing" || env == "local" || env == "ci"
+	hmacKey := []byte(os.Getenv("LOG_HMAC_KEY"))
+	pseudo := strings.EqualFold(os.Getenv("LOG_PSEUDONYMIZE_ALLOW_PII"), "true") && len(hmacKey) > 0
+	return &SensitiveFieldRedactor{
+		Enabled:              !isDev,
+		PseudonymizeAllowPII: pseudo,
+		HMACKey:              hmacKey,
+	}
 }
 
 // Levels implements logrus.Hook — we want every level to be redacted.
@@ -58,13 +69,16 @@ var pathFields = map[string]struct{}{
 // portion is replaced with a literal "<redacted>"; the port is preserved
 // so operators can still see which listener or upstream is affected.
 var addrFields = map[string]struct{}{
-	"addr":     {},
-	"backend":  {},
-	"bind":     {},
-	"peer":     {},
-	"remote":   {},
-	"target":   {},
-	"upstream": {},
+	"addr":        {},
+	"backend":     {},
+	"bind":        {},
+	"dst_ip":      {},
+	"host":        {},
+	"peer":        {},
+	"remote":      {},
+	"remote_addr": {},
+	"target":      {},
+	"upstream":    {},
 }
 
 // opaqueFields are field names whose entire value is sensitive and has no
@@ -76,14 +90,41 @@ var opaqueFields = map[string]struct{}{
 	"sig":        {}, // JA4PROXY-2026-0075: tampered HMAC signature on dial mismatch log
 }
 
+func (r *SensitiveFieldRedactor) pseudonymize(val string) string {
+	if val == "" || len(r.HMACKey) == 0 {
+		return val
+	}
+	m := hmac.New(sha256.New, r.HMACKey)
+	m.Write([]byte(val))
+	return "hmac:" + hex.EncodeToString(m.Sum(nil))[:16]
+}
+
+func redactErrorText(s string) string {
+	s = inlineSecretRe.ReplaceAllString(s, "$1=<redacted>")
+	s = inlineIPv4Re.ReplaceAllString(s, "<redacted-ip>")
+	return s
+}
+
 // Fire implements logrus.Hook. It mutates entry.Data in place.
 func (r *SensitiveFieldRedactor) Fire(entry *logrus.Entry) error {
 	if !r.Enabled || entry == nil {
 		return nil
 	}
+	isAllow := false
+	if a, ok := entry.Data["action"].(string); ok && a == "allow" {
+		isAllow = true
+	}
 	for k, v := range entry.Data {
+		if errVal, ok := v.(error); ok {
+			entry.Data[k] = errors.New(redactErrorText(errVal.Error()))
+			continue
+		}
 		s, ok := v.(string)
 		if !ok {
+			continue
+		}
+		if r.PseudonymizeAllowPII && isAllow && (k == "client_ip" || k == "sni") {
+			entry.Data[k] = r.pseudonymize(s)
 			continue
 		}
 		if _, hit := pathFields[k]; hit {

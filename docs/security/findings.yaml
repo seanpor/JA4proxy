@@ -1,5 +1,5 @@
 schema_version: 1
-last_allocated_id: 174
+last_allocated_id: 179
 findings:
 - id: JA4PROXY-2026-0001
   title: PROXY Protocol v2 Spoofing from Untrusted Source
@@ -5407,6 +5407,128 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/unit/test_phase882_obs_and_infra.py::test_prod_infra_hardening_invariants
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0175
+  title: GDPR Art. 17 dsar_erase misses events:connection, 15+ Go per-IP keys, IPv6 forms, and erasure
+    tombstones
+  severity: CRITICAL
+  severity_rationale: DELETE /api/v1/compliance/dsar/{ip} returns 200 OK while leaving events:connection,
+    return_visitor:*, beacon:suspects, and 15+ Go keys intact and omitting management:gdpr_erasure_log
+    HMAC tombstones.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883a
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_dsar_complete_erasure.py::test_dsar_erase_scrubs_streams_all_keys_ipv6_and_writes_hmac_tombstone
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0176
+  title: ja4p restore --force deletes its own lock, fails open on tombstone error, misses composite sets,
+    and immortalizes volatile TTLs
+  severity: HIGH
+  severity_rationale: FlushDB deletes restore lock, LRange error silently skips erasure filtering, composite
+    sets/streams and mapped IPv6 bypass tombstones, and PTTL=0/-2/archive-age turn expiring PII immortal.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/backup/restore_gdpr_test.go::TestRestore_FiltersHMACTombstonesInCompositeSetsAndStreams
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0177
+  title: Unscheduled GDPRPurge wipes live beaconing ZSETs (ms vs s) and leaves return_visitor/DLQ/sync:out
+    unbounded
+  severity: HIGH
+  severity_rationale: GDPRPurge is never scheduled, passes ms cutoff into Unix-second beacon:* ZSETs wiping
+    live C2 data, scans rv:* instead of return_visitor:*, and omits beacon:suspects/DLQ/sync:out TTL bounds.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883c
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_gdpr_purge_and_csv.py::test_gdpr_purge_preserves_live_beaconing_seconds_and_cleans_return_visitor
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0178
+  title: SensitiveFieldRedactor unwired in ja4pd/ja4-tap, fails open when ENVIRONMENT unset, and skips
+    error strings
+  severity: HIGH
+  severity_rationale: Redactor has 0 production callers, defaults off when ENVIRONMENT is unset, misses
+    error values and dst_ip/host/remote_addr, and lacks allow-traffic IP/SNI pseudonymization.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/logging/redactor_phase883_test.go::TestSensitiveFieldRedactor_DefaultsOnAndRedactsErrorsAndAllowPII
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0179
+  title: Vector cleartext UDP/514 QRadar export, unescaped CEF/LEEF, fallible VRL parse_json!, and CSV
+    formula injection
+  severity: MEDIUM
+  severity_rationale: vector-qradar-leef.yaml uses cleartext UDP/514, CEF/LEEF omit delimiter escaping,
+    interlink reads .cef instead of .message, splunk uses crashing parse_json!, and CSV exports permit
+    formula injection.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883c
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_vector_integrations.py::test_vector_integrations_tls_escaping_and_fallible_vrl
   closed_commit: ''
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003

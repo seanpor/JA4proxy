@@ -101,7 +101,7 @@ func SubjectIP(key string) (string, bool) {
 		if err != nil {
 			return "", false
 		}
-		return addr.String(), true
+		return addr.Unmap().String(), true
 	}
 	return "", false
 }

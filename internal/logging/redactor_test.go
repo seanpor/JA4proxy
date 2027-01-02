@@ -201,9 +201,9 @@ func TestNewSensitiveFieldRedactor_respects_ENVIRONMENT(t *testing.T) {
 		{"PRODUCTION", true},
 		{"prod", true},
 		{"Prod", true},
-		{"", false},
+		{"", true},
 		{"dev", false},
-		{"staging", false},
+		{"staging", true},
 		{"test", false},
 	}
 	for _, tc := range cases {

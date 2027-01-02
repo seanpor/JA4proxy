@@ -136,10 +136,9 @@ class GDPRPurge:
         conn_cutoff_ms = int(
             (now - timedelta(days=self._connection_retention_days)).timestamp() * 1000
         )
-        analytics_cutoff_ms = int(
-            (now - timedelta(days=self._analytics_retention_days)).timestamp() * 1000
-        )
         analytics_cutoff_dt = now - timedelta(days=self._analytics_retention_days)
+        # Phase 883c ([PRIV-03]): beacon:* ZSET scores are Unix SECONDS, not ms!
+        analytics_cutoff_sec = int(analytics_cutoff_dt.timestamp())
 
         oldest_month = _subtract_months(now, self._monthly_retention_months).strftime(
             "%Y-%m"
@@ -147,9 +146,10 @@ class GDPRPurge:
 
         for category, coro in [
             ("stream", self._purge_stream(conn_cutoff_ms)),
-            ("beaconing", self._purge_beaconing(analytics_cutoff_ms)),
+            ("beaconing", self._purge_beaconing(analytics_cutoff_sec)),
             ("rv_hashes", self._purge_rv_hashes(analytics_cutoff_dt)),
             ("monthly_aggregates", self._purge_monthly_aggregates(oldest_month)),
+            ("auxiliary_streams", self._purge_auxiliary_streams(conn_cutoff_ms)),
         ]:
             try:
                 count = await coro
@@ -233,8 +233,8 @@ class GDPRPurge:
         )
         return deleted
 
-    async def _purge_beaconing(self, cutoff_ms: int) -> int:
-        """Remove beaconing sorted-set members older than cutoff_ms."""
+    async def _purge_beaconing(self, cutoff_sec: int) -> int:
+        """Remove beaconing sorted-set members older than cutoff_sec (Unix seconds)."""
         total = 0
         cursor = 0
         while True:
@@ -244,7 +244,7 @@ class GDPRPurge:
             for key in keys:
                 try:
                     removed = await self._redis.zremrangebyscore(
-                        key, "-inf", cutoff_ms - 1
+                        key, "-inf", cutoff_sec - 1
                     )
                     total += removed
                 except Exception as exc:
@@ -257,33 +257,59 @@ class GDPRPurge:
         logger.info("purge | event=beaconing_cleaned | total=%d", total)
         return total
 
-    async def _purge_rv_hashes(self, cutoff_dt: datetime) -> int:
-        """Delete return-visitor hashes older than cutoff_dt."""
-        deleted = 0
+    async def _purge_auxiliary_streams(self, cutoff_ms: int) -> int:
+        """Trim webhooks:dlq and ja4proxy:dc:*:sync:out streams to bound PII."""
+        trimmed = 0
+        minid = f"{cutoff_ms}-0"
+        try:
+            if await self._redis.exists("webhooks:dlq"):
+                await self._redis.xtrim("webhooks:dlq", minid=minid, approximate=False)
+                trimmed += 1
+        except Exception as exc:
+            logger.warning("purge | event=dlq_trim_error | error=%s", exc)
         cursor = 0
         while True:
             cursor, keys = await self._redis.scan(
-                cursor=cursor, match="rv:*", count=100
+                cursor=cursor, match="ja4proxy:dc:*:sync:out", count=100
             )
-            for key in keys:
+            for key in keys or []:
                 try:
-                    first_seen_str = await self._redis.hget(key, "first_seen")
-                    if first_seen_str is None:
-                        continue
-                    first_seen = datetime.fromisoformat(
-                        first_seen_str.replace("Z", "+00:00")
-                    )
-                    if first_seen.tzinfo is None:
-                        first_seen = first_seen.replace(tzinfo=timezone.utc)
-                    if first_seen < cutoff_dt:
-                        await self._redis.delete(key)
-                        deleted += 1
+                    await self._redis.xtrim(key, minid=minid, approximate=False)
+                    trimmed += 1
                 except Exception as exc:
-                    logger.warning(
-                        "purge | event=rv_key_error | key=%s | error=%s", key, exc
-                    )
+                    logger.warning("purge | event=sync_trim_error | key=%s | error=%s", key, exc)
             if cursor == 0:
                 break
+        return trimmed
+
+    async def _purge_rv_hashes(self, cutoff_dt: datetime) -> int:
+        """Delete return-visitor hashes older than cutoff_dt (return_visitor:* and legacy rv:*)."""
+        deleted = 0
+        for pattern in ("return_visitor:*", "rv:*"):
+            cursor = 0
+            while True:
+                cursor, keys = await self._redis.scan(
+                    cursor=cursor, match=pattern, count=100
+                )
+                for key in keys:
+                    try:
+                        first_seen_str = await self._redis.hget(key, "first_seen")
+                        if first_seen_str is None:
+                            continue
+                        first_seen = datetime.fromisoformat(
+                            first_seen_str.replace("Z", "+00:00")
+                        )
+                        if first_seen.tzinfo is None:
+                            first_seen = first_seen.replace(tzinfo=timezone.utc)
+                        if first_seen < cutoff_dt:
+                            await self._redis.delete(key)
+                            deleted += 1
+                    except Exception as exc:
+                        logger.warning(
+                            "purge | event=rv_key_error | key=%s | error=%s", key, exc
+                        )
+                if cursor == 0:
+                    break
 
         logger.info("purge | event=rv_hashes_deleted | count=%d", deleted)
         return deleted

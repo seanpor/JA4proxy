@@ -133,7 +133,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	}
 	rc := redisclient.New(redisCfg, log)
 
-	if cfg.Sync.DCID != "" {
+	if cfg.Sync.DCID != "" && os.Getenv("JA4PROXY_ENABLE_SYNC") == "true" {
 		syncStream := fmt.Sprintf("ja4proxy:dc:%s:sync:out", cfg.Sync.DCID)
 		rc.EnableSync(syncStream)
 	}

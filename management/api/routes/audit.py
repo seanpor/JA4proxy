@@ -128,15 +128,12 @@ async def get_audit_log(
         )
         writer.writeheader()
         for entry in filtered:
-            # Serialise nested values as JSON strings for CSV cells
-            row = {
-                field: (
-                    json.dumps(entry.get(field))
-                    if isinstance(entry.get(field), (dict, list))
-                    else (entry.get(field) or "")
-                )
-                for field in _CSV_FIELDS
-            }
+            # Serialise nested values as JSON strings and neutralize CSV formulas (Phase 883c).
+            def _csv_cell(v: object) -> str:
+                s = json.dumps(v) if isinstance(v, (dict, list)) else ("" if v is None else str(v))
+                return "'" + s if s and s[0] in ("=", "+", "-", "@", "\t", "\r") else s
+
+            row = {field: _csv_cell(entry.get(field)) for field in _CSV_FIELDS}
             writer.writerow(row)
         return Response(
             content=buf.getvalue(),

@@ -102,13 +102,13 @@ get forgotten.
 
 ## Register snapshot (2027-01-02)
 
-**Total:** 172 canonical finding(s).
+**Total:** 177 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 26 | OPEN | 0 |
-| HIGH | 56 | IN_PROGRESS | 0 |
-| MEDIUM | 60 | FIXED | 107 |
+| CRITICAL | 27 | OPEN | 0 |
+| HIGH | 59 | IN_PROGRESS | 0 |
+| MEDIUM | 61 | FIXED | 112 |
 | LOW | 30 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
@@ -421,5 +421,10 @@ get forgotten.
 | JA4PROXY-2027-0172 | MEDIUM | FIXED | python-management | 2027-03-03 | Audit-log XREVRANGE WRONGTYPE, legacy event field mismatches, SignalClassifier drift, and PageIterator bug |
 | JA4PROXY-2027-0173 | LOW | FIXED | go-proxy | 2027-05-02 | Missing ClassifyConnError mappings and rate_limit severityMap key mismatch |
 | JA4PROXY-2027-0174 | HIGH | FIXED | infrastructure | 2027-02-01 | Container/seccomp/Redis-ACL/Helm hardening gaps (distroless:debug, broken proxy.json, allkeys-lru, CONTAINERS=1) |
+| JA4PROXY-2027-0175 | CRITICAL | FIXED | python-management | 2027-01-09 | GDPR Art. 17 dsar_erase misses events:connection, 15+ Go per-IP keys, IPv6 forms, and erasure tombstones |
+| JA4PROXY-2027-0176 | HIGH | FIXED | go-proxy | 2027-02-01 | ja4p restore --force deletes its own lock, fails open on tombstone error, misses composite sets, and immortalizes volatile TTLs |
+| JA4PROXY-2027-0177 | HIGH | FIXED | python-management | 2027-02-01 | Unscheduled GDPRPurge wipes live beaconing ZSETs (ms vs s) and leaves return_visitor/DLQ/sync:out unbounded |
+| JA4PROXY-2027-0178 | HIGH | FIXED | go-proxy | 2027-02-01 | SensitiveFieldRedactor unwired in ja4pd/ja4-tap, fails open when ENVIRONMENT unset, and skips error strings |
+| JA4PROXY-2027-0179 | MEDIUM | FIXED | infrastructure | 2027-03-03 | Vector cleartext UDP/514 QRadar export, unescaped CEF/LEEF, fallible VRL parse_json!, and CSV formula injection |
 
 <!-- END GENERATED -->
