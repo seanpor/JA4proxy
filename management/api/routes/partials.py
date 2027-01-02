@@ -20,6 +20,7 @@ POST /api/v1/intelligence/dismiss/{id}  — dismiss an analytics finding (Phase 
 POST /api/v1/intelligence/mark-fp/{id}  — mark finding as false positive (Phase 236)
 """
 
+import builtins
 import html
 import ipaddress
 import json
@@ -28,7 +29,7 @@ import os
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -415,7 +416,7 @@ async def list_table_partial(
     is_ja4 = list_type == "ja4"
     delete_url_prefix = f"/api/v1/lists/{list_type}/{list_name}"
 
-    entries: list[dict] = []
+    entries: builtins.list[dict[str, Any]] = []
     try:
         raw_entries = await redis.smembers(redis_key)
         entries = [
@@ -1188,7 +1189,7 @@ async def triage_queue_partial(
     except Exception as exc:  # noqa: BLE001
         logger.warning("partials | event=triage_list_error | error=%s", exc)
 
-    candidates = []
+    candidates: list[dict[str, Any]] = []
     for ip, scores in ip_scores.items():
         count = ip_counts.get(ip, 0)
         max_score = max(scores)
@@ -1288,7 +1289,7 @@ async def triage_dismiss(
 # Intentionally duplicated: the two services run in separate containers and
 # the management Dockerfile only copies management/. A parity test at
 # tests/unit/test_schema_parity.py verifies both copies stay in sync.
-_FINDING_SCHEMA = {
+_FINDING_SCHEMA: dict[str, dict[str, Any]] = {
     "confidence":       {"type": float,  "required": True,  "min": 0.0,  "max": 1.0},
     "tier":             {"type": str,    "required": True,  "enum": {"HIGH", "MEDIUM", "LOW"}},
     "type":             {"type": str,    "required": True,  "enum": {"beaconing", "campaign", "drift", "slowscan", "ja4_intelligence", "distributed_client"}},

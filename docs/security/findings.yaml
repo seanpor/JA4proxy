@@ -1,5 +1,5 @@
 schema_version: 1
-last_allocated_id: 179
+last_allocated_id: 184
 findings:
 - id: JA4PROXY-2026-0001
   title: PROXY Protocol v2 Spoofing from Untrusted Source
@@ -5529,6 +5529,119 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/unit/test_vector_integrations.py::test_vector_integrations_tls_escaping_and_fallible_vrl
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0180
+  title: No CI end-to-end boot gate for docker-compose.prod.yml with seccomp, HAProxy, Redis ACLs, and TLS forwarding
+  severity: CRITICAL
+  severity_rationale: docker-compose.prod.yml is never booted in CI, allowing broken seccomp/proxy.json, missing mounts, Redis ACL mismatches, and HAProxy health probe failures to ship green.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 878a
+  - 878b
+  - 884c
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_prod_compose_boot_contract.py::test_prod_compose_boot_script_and_ci_wiring
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0181
+  title: Vacuous fuzzing assertions in FuzzProtocolSmuggling, FuzzFragmentation, FuzzDifferentialClientHello, and Hypothesis tests
+  severity: HIGH
+  severity_rationale: FuzzProtocolSmuggling disables EnforceTLSRecord, FuzzFragmentation caps at 4 KiB with no parity oracle, FuzzDifferentialClientHello is one-directional, FuzzExtractJA4X is missing, and Hypothesis payloads hit 422 schema mismatches.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 884a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: cmd/ja4pd/splice_invariant_test.go::TestInvariant_Splice_MultiRecordLargeClientHelloParity
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0182
+  title: soak_leak_test.go masks socket/timer goroutine leaks behind build tag and goleak exclusions
+  severity: HIGH
+  severity_rationale: soak_leak_test.go never runs in CI and ignores internal/poll.runtime_pollWait and time.Sleep, hiding 100% of leaked network sockets and sleeping goroutines.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 884b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: cmd/ja4pd/leak_gate_test.go::TestHandleConn_ZeroSocketAndTimerLeaks
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0183
+  title: management/ and src/tarpit/ excluded from CI mypy/bandit/ruff/pip-audit and dev deps shipped in prod image
+  severity: HIGH
+  severity_rationale: Enterprise Auth/RBAC/GDPR code is omitted from static/SAST/CVE gates while pytest, pytest-asyncio, and fakeredis ship inside management/requirements.txt and Dockerfile.management.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880b
+  - 884c
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_prod_compose_boot_contract.py::test_prod_compose_boot_script_and_ci_wiring
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0184
+  title: Tautological Go proxy chaos assertions and worker-less BenchmarkPipeline_Score
+  severity: MEDIUM
+  severity_rationale: test_go_proxy_chaos.py contains or-True/silent-skip tautologies and tests ECONNREFUSED instead of blackholed Redis TLS forwarding; BenchmarkPipeline_Score omits StartBackgroundWorkers.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 884b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/chaos/test_go_proxy_chaos.py::test_go_proxy_blackholed_redis_tls_forwarding_and_circuit_breaker
   closed_commit: ''
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003

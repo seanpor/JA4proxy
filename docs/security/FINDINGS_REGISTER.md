@@ -102,13 +102,13 @@ get forgotten.
 
 ## Register snapshot (2027-01-02)
 
-**Total:** 177 canonical finding(s).
+**Total:** 182 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 27 | OPEN | 0 |
-| HIGH | 59 | IN_PROGRESS | 0 |
-| MEDIUM | 61 | FIXED | 112 |
+| CRITICAL | 28 | OPEN | 0 |
+| HIGH | 62 | IN_PROGRESS | 0 |
+| MEDIUM | 62 | FIXED | 117 |
 | LOW | 30 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
@@ -426,5 +426,10 @@ get forgotten.
 | JA4PROXY-2027-0177 | HIGH | FIXED | python-management | 2027-02-01 | Unscheduled GDPRPurge wipes live beaconing ZSETs (ms vs s) and leaves return_visitor/DLQ/sync:out unbounded |
 | JA4PROXY-2027-0178 | HIGH | FIXED | go-proxy | 2027-02-01 | SensitiveFieldRedactor unwired in ja4pd/ja4-tap, fails open when ENVIRONMENT unset, and skips error strings |
 | JA4PROXY-2027-0179 | MEDIUM | FIXED | infrastructure | 2027-03-03 | Vector cleartext UDP/514 QRadar export, unescaped CEF/LEEF, fallible VRL parse_json!, and CSV formula injection |
+| JA4PROXY-2027-0180 | CRITICAL | FIXED | infrastructure | 2027-01-09 | No CI end-to-end boot gate for docker-compose.prod.yml with seccomp, HAProxy, Redis ACLs, and TLS forwarding |
+| JA4PROXY-2027-0181 | HIGH | FIXED | go-proxy | 2027-02-01 | Vacuous fuzzing assertions in FuzzProtocolSmuggling, FuzzFragmentation, FuzzDifferentialClientHello, and Hypothesis tests |
+| JA4PROXY-2027-0182 | HIGH | FIXED | go-proxy | 2027-02-01 | soak_leak_test.go masks socket/timer goroutine leaks behind build tag and goleak exclusions |
+| JA4PROXY-2027-0183 | HIGH | FIXED | python-management | 2027-02-01 | management/ and src/tarpit/ excluded from CI mypy/bandit/ruff/pip-audit and dev deps shipped in prod image |
+| JA4PROXY-2027-0184 | MEDIUM | FIXED | go-proxy | 2027-03-03 | Tautological Go proxy chaos assertions and worker-less BenchmarkPipeline_Score |
 
 <!-- END GENERATED -->

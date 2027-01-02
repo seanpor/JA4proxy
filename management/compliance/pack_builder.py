@@ -215,7 +215,7 @@ class PciDssPackBuilder:
         Reads in chunks of AUDIT_LOG_CHUNK_SIZE (10k) to avoid blocking
         the event loop on large audit logs.
         """
-        entries = []
+        entries: list[dict[str, Any]] = []
         start = 0
         while True:
             try:

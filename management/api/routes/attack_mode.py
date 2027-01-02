@@ -213,7 +213,7 @@ async def get_attack_mode_status(
 async def attack_mode_indicator(
     current_user=Depends(require_role(Role.auditor)),
     redis=Depends(get_redis),
-) -> str:
+) -> object:
     """Return a red dot HTML span when attack mode is active, empty string otherwise.
 
     Polled by the sidebar nav every 10s via HTMX to show/hide the indicator.

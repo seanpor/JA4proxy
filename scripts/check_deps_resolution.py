@@ -12,7 +12,9 @@ from pathlib import Path
 
 ENVIRONMENTS = [
     ("management", ["management/requirements.txt"]),
+    ("management-dev", ["management/requirements-dev.txt"]),
     ("analytics", ["requirements-analytics.txt"]),
+    ("tarpit", ["src/tarpit/requirements.txt"]),
     ("toolchain", ["requirements.txt", "requirements-test.txt", "requirements-lint-management.txt"]),
 ]
 
@@ -47,13 +49,13 @@ def check_parity() -> bool:
         return None
 
     root_fake = parse_pin(Path("requirements.txt"), "fakeredis")
-    mgmt_fake = parse_pin(Path("management/requirements.txt"), "fakeredis")
+    mgmt_fake = parse_pin(Path("management/requirements-dev.txt"), "fakeredis")
 
     if root_fake and mgmt_fake and ("==" in root_fake and "==" in mgmt_fake):
         v_root = root_fake.split("==")[1].strip()
         v_mgmt = mgmt_fake.split("==")[1].strip()
         if v_root != v_mgmt:
-            print(f"✗ fakeredis version mismatch: requirements.txt ({v_root}) vs management/requirements.txt ({v_mgmt})")
+            print(f"✗ fakeredis version mismatch: requirements.txt ({v_root}) vs management/requirements-dev.txt ({v_mgmt})")
             return False
     print("  ✓ Shared cross-environment test fixture parity holds")
     return True

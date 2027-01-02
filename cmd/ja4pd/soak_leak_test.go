@@ -21,15 +21,9 @@ import (
 // TestSoak_ProxyGoroutineLeakUnderAbruptRST verifies that rapid opening and
 // abrupt RST termination of 500 TLS connections leaves zero lingering goroutines.
 func TestSoak_ProxyGoroutineLeakUnderAbruptRST(t *testing.T) {
-	defer goleak.VerifyNone(t,
-		goleak.IgnoreCurrent(),
-		goleak.IgnoreTopFunction("internal/poll.runtime_pollWait"),
-		goleak.IgnoreTopFunction("time.Sleep"),
-		goleak.IgnoreTopFunction("github.com/redis/go-redis/v9/internal/pool.(*ConnPool).dialConn"),
-		goleak.IgnoreTopFunction("github.com/redis/go-redis/v9/internal/pool.(*ConnPool).addIdleConn"),
-		goleak.IgnoreTopFunction("github.com/redis/go-redis/v9/internal/pool.(*ConnPool).checkMinIdleConns"),
-		goleak.IgnoreTopFunction("github.com/redis/go-redis/v9/internal/pool.(*ConnPool).reap"),
-	)
+	// Capture baseline goroutines BEFORE starting any listener/server/Redis.
+	cur := goleak.IgnoreCurrent()
+	defer goleak.VerifyNone(t, cur)
 
 	echoAddr, cleanupEcho := startEchoServer(t)
 	defer cleanupEcho()
@@ -68,7 +62,4 @@ func TestSoak_ProxyGoroutineLeakUnderAbruptRST(t *testing.T) {
 
 	wg.Wait()
 	_ = prx
-
-	// Grace period for proxy handler cleanup and socket close propagation
-	time.Sleep(500 * time.Millisecond)
 }

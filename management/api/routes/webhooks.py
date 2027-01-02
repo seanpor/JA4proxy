@@ -50,7 +50,7 @@ _WEBHOOK_IDX = "webhook:idx"
 _BLOCKED_HOSTNAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
 
 
-def _ip_is_internal(ip: ipaddress._BaseAddress) -> bool:
+def _ip_is_internal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return (
         ip.is_loopback
         or ip.is_private
@@ -67,7 +67,7 @@ def _resolve_host(host: str) -> list[str]:
         infos = socket.getaddrinfo(host, None)
     except (OSError, UnicodeError):
         return []
-    return [info[4][0] for info in infos]
+    return [str(info[4][0]) for info in infos]
 
 
 def _validate_webhook_url(url: str) -> str:

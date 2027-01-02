@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"math/big"
 	"net"
+	"slices"
 	"testing"
 	"time"
 )
@@ -128,14 +129,18 @@ func FuzzDifferentialClientHello(f *testing.F) {
 			<-done
 		}
 
-		// 3. Differential assertions:
-		// If standard library successfully extracts SNI, JA4proxy must also succeed and match.
-		if stdlibCaptured && stdlibInfo != nil && stdlibInfo.ServerName != "" {
+		// 3. Bidirectional differential assertions:
+		// Whenever Go's crypto/tls accepts a ClientHello into GetConfigForClient,
+		// ParseClientHello must also succeed and match SNI and ALPN.
+		if stdlibCaptured && stdlibInfo != nil {
 			if err != nil {
-				t.Fatalf("crypto/tls accepted SNI %q, but ParseClientHello failed: %v", stdlibInfo.ServerName, err)
+				t.Fatalf("crypto/tls accepted ClientHello (SNI=%q), but ParseClientHello failed: %v", stdlibInfo.ServerName, err)
 			}
 			if helloInfo.SNI != stdlibInfo.ServerName {
 				t.Fatalf("SNI discrepancy: crypto/tls got %q, ParseClientHello got %q", stdlibInfo.ServerName, helloInfo.SNI)
+			}
+			if len(stdlibInfo.SupportedProtos) > 0 && !slices.Equal(helloInfo.ALPNProtocols, stdlibInfo.SupportedProtos) {
+				t.Fatalf("ALPN discrepancy: crypto/tls got %v, ParseClientHello got %v", stdlibInfo.SupportedProtos, helloInfo.ALPNProtocols)
 			}
 		}
 

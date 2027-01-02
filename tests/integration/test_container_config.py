@@ -154,15 +154,20 @@ def test_haproxy_stats_credentials_are_required(var_name: str) -> None:
     bad = bad_default.findall(text)
     assert not bad, (
         f"{var_name} uses default-fallback syntax in {HAPROXY_CFG.name}: "
-        f"{bad!r}. Must use `${{VAR:?message}}` so HAProxy fails fast "
-        "(JA4PROXY-2026-0015)."
+        f"{bad!r}. Must use `${{VAR}}` in haproxy.cfg and fail fast in "
+        "Dockerfile.haproxy (JA4PROXY-2026-0015, Phase 884c)."
     )
 
-    non_required = [m for m in matches if not m.startswith(":?")]
-    assert not non_required, (
-        f"{var_name} has {len(non_required)} reference(s) in "
-        f"{HAPROXY_CFG.name} that are not `${{VAR:?message}}` required-syntax "
-        f"(suffixes={non_required!r})."
+    # HAProxy does not support POSIX `:?` and treats it as a literal password.
+    bad_required = [m for m in matches if m.startswith(":?")]
+    assert not bad_required, (
+        f"{var_name} uses POSIX :? in {HAPROXY_CFG.name} (treated literally by HAProxy); "
+        "enforce :? in deploy/docker/Dockerfile.haproxy instead."
+    )
+
+    dockerfile = (DEPLOY_DOCKER / "Dockerfile.haproxy").read_text()
+    assert f': "${{{var_name}:?' in dockerfile or f'${{{var_name}:?' in dockerfile, (
+        f"{var_name} must be enforced fail-fast in Dockerfile.haproxy"
     )
 
 

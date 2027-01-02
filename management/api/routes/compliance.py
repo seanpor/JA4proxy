@@ -777,7 +777,7 @@ async def dsar_erase(
         role=role.value,
     )
 
-    payload = {
+    resp_payload: dict[str, Any] = {
         "erased_ip": ip,
         "ticket": body.ticket,
         "erased_keys": erased_keys,
@@ -789,7 +789,7 @@ async def dsar_erase(
     }
 
     return Response(
-        content=json.dumps(payload, indent=2, default=str),
+        content=json.dumps(resp_payload, indent=2, default=str),
         media_type="application/json",
     )
 
@@ -972,7 +972,7 @@ async def _dsar_watchlist_entries(redis: Any, ip: str) -> list[dict]:
 
     Includes both exact matches and CIDR block matches (H3 fix).
     """
-    entries = []
+    entries: list[dict[str, Any]] = []
     try:
         target_ip = ipaddress.ip_address(ip)
     except ValueError:

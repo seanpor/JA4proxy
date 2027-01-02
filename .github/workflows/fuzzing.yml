@@ -43,6 +43,7 @@ jobs:
             targets: >-
               FuzzParseClientHello
               FuzzDifferentialClientHello
+              FuzzExtractJA4X
           - pkg: "internal/quic"
             targets: >-
               FuzzParseClientHelloFeatures

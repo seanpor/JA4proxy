@@ -6940,29 +6940,32 @@ phases:
     completed: '2027-01-02'
   884a:
     name: Fix FuzzProtocolSmuggling, Multi-Record FuzzFragmentation Oracle, FuzzExtractJA4X & Hypothesis
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_884.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_884.md
     dependencies:
     - 877e
     - 881a
     size: SMALL
     summary: '[TEST-02] Enable EnforceTLSRecord in FuzzProtocolSmuggling, add 64 KiB byte+JA4 oracle to FuzzFragmentation, add bidirectional crypto/tls differential checks and FuzzExtractJA4X, and fix Hypothesis API schemas including /api/v1/bans.'
+    completed: '2027-01-02'
   884b:
     name: Unmask runtime_pollWait/time.Sleep Leak Checks, Blackhole-Redis Chaos & Active Benchmarks
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_884.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_884.md
     dependencies:
     - 879a
     - 884a
     size: SMALL
     summary: '[TEST-03, TEST-05] Remove runtime_pollWait/time.Sleep goleak masks, add always-on CI socket/timer leak gate, replace tautological chaos assertions with a blackholed-Redis TLS forwarding test, and start workers in BenchmarkPipeline_Score.'
+    completed: '2027-01-02'
   884c:
     name: Expand CI mypy/bandit/ruff/pip-audit to management/ & src/tarpit/ & Add Prod Compose Boot Gate
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_884.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_884.md
     dependencies:
     - 880b
     - 882e
     - 884b
     size: SMALL
     summary: '[TEST-04, TEST-01] Split dev/test deps out of management/requirements.txt, enforce ruff/mypy/bandit/pip-audit on management/ and src/tarpit/, and add scripts/smoke/test_prod_compose_boot.sh to CI.'
+    completed: '2027-01-02'

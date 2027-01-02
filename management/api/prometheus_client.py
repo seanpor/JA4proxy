@@ -197,6 +197,7 @@ class PrometheusClient:
             url = f"{self.base_url}/api/v1/alerts"
             async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
                 resp = await client.get(url)
+                res: QueryResult
                 if resp.status_code != 200:
                     PROMETHEUS_QUERIES.labels(result="error").inc()
                     res = Unavailable(reason=f"HTTP {resp.status_code}")

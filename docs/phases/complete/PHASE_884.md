@@ -27,17 +27,17 @@ flowchart TD
 ## Sub-Phase 884a: Fix `FuzzProtocolSmuggling`, Multi-Record `FuzzFragmentation` Oracle, Bidirectional `FuzzDifferentialClientHello`, `FuzzExtractJA4X` & Hypothesis Schemas (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TEST-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TEST-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (fuzz harnesses must assert real invariants, not vacuous tautologies).
 
 ### Files & Symbols Touch List
-- Modify: [fuzz_test.go](../../cmd/ja4pd/fuzz_test.go#L97-L252)
-- Modify: [splice_invariant_test.go](../../cmd/ja4pd/splice_invariant_test.go#L55-L140)
-- Modify: [differential_fuzz_test.go](../../internal/tls/differential_fuzz_test.go#L136-L210)
+- Modify: [fuzz_test.go](../../../cmd/ja4pd/fuzz_test.go#L97-L252)
+- Modify: [splice_invariant_test.go](../../../cmd/ja4pd/splice_invariant_test.go#L55-L140)
+- Modify: [differential_fuzz_test.go](../../../internal/tls/differential_fuzz_test.go#L136-L210)
 - Create: `internal/tls/ja4x_fuzz_test.go`
-- Modify: [Makefile](../../Makefile) (register `FuzzExtractJA4X` in `test-go-fuzz-smoke`)
-- Modify: [test_api_contract_fuzz.py](../../management/tests/test_api_contract_fuzz.py#L90-L141)
-- Modify: [fuzzing.yml](../../.github/workflows/fuzzing.yml)
+- Modify: [Makefile](../../../Makefile) (register `FuzzExtractJA4X` in `test-go-fuzz-smoke`)
+- Modify: [test_api_contract_fuzz.py](../../../management/tests/test_api_contract_fuzz.py#L90-L141)
+- Modify: [fuzzing.yml](../../../.github/workflows/fuzzing.yml)
 
 ### Root Cause Walk-Through
 1. `FuzzProtocolSmuggling` disables `EnforceTLSRecord`, making its assertion permanently `false` (never fails even if raw HTTP is smuggled through!).
@@ -94,15 +94,15 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest management/tests/te
 ## Sub-Phase 884b: Unmask `runtime_pollWait`/`time.Sleep` Leak Checks in CI, Real Blackhole-Redis Chaos Assertions & Worker-Active Benchmarks (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TEST-03]` (High)**, **`[TEST-05]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TEST-03]` (High)**, **`[TEST-05]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (detect real socket/timer goroutine leaks in CI), Observable Graceful Degradation (verify slow/blackholed Redis chaos).
 
 ### Files & Symbols Touch List
-- Modify: [soak_leak_test.go](../../cmd/ja4pd/soak_leak_test.go#L1-L32)
+- Modify: [soak_leak_test.go](../../../cmd/ja4pd/soak_leak_test.go#L1-L32)
 - Create: `cmd/ja4pd/leak_gate_test.go` (no `//go:build soak` tag — runs in default CI!)
-- Modify: [test_go_proxy_chaos.py](../../tests/chaos/test_go_proxy_chaos.py#L38-L44), [test_go_proxy_chaos.py](../../tests/chaos/test_go_proxy_chaos.py#L191), [test_go_proxy_chaos.py](../../tests/chaos/test_go_proxy_chaos.py#L204-L252)
-- Modify: [bench_test.go](../../cmd/ja4pd/bench_test.go#L63-L111)
-- Modify: [ci.yml](../../.github/workflows/ci.yml)
+- Modify: [test_go_proxy_chaos.py](../../../tests/chaos/test_go_proxy_chaos.py#L38-L44), [test_go_proxy_chaos.py](../../../tests/chaos/test_go_proxy_chaos.py#L191), [test_go_proxy_chaos.py](../../../tests/chaos/test_go_proxy_chaos.py#L204-L252)
+- Modify: [bench_test.go](../../../cmd/ja4pd/bench_test.go#L63-L111)
+- Modify: [ci.yml](../../../.github/workflows/ci.yml)
 
 ### Root Cause Walk-Through
 1. `soak_leak_test.go` sits behind `//go:build soak` (never runs in CI!) and calls `goleak.IgnoreTopFunction("internal/poll.runtime_pollWait")` and `time.Sleep`, masking **100%** of leaked network sockets and sleeping goroutines.
@@ -149,16 +149,16 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest tests/chaos/test_go
 ## Sub-Phase 884c: Expand CI `mypy`/`bandit`/`ruff`/`pip-audit` to `management/` & `src/tarpit/` (Split Dev Deps) + `docker-compose.prod.yml` Boot Gate (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TEST-04]` (High — CI & dep split)**, **`[TEST-01]` (Critical — prod compose boot gate)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TEST-04]` (High — CI & dep split)**, **`[TEST-01]` (Critical — prod compose boot gate)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Security Boundary Integrity (no test packages in prod image, full SAST/type/CVE coverage), Observable Graceful Degradation (prove prod compose actually boots and forwards TLS end-to-end).
 
 ### Files & Symbols Touch List
-- Modify: [Makefile](../../Makefile#L365-L397), [Makefile](../../Makefile#L907-L914)
-- Modify: [ci.yml](../../.github/workflows/ci.yml#L413-L434)
-- Modify: [requirements.txt](../../management/requirements.txt#L25-L27)
+- Modify: [Makefile](../../../Makefile#L365-L397), [Makefile](../../../Makefile#L907-L914)
+- Modify: [ci.yml](../../../.github/workflows/ci.yml#L413-L434)
+- Modify: [requirements.txt](../../../management/requirements.txt#L25-L27)
 - Create: `management/requirements-dev.txt`
-- Modify: [Dockerfile.management](../../deploy/docker/Dockerfile.management)
-- Modify: [Dockerfile.test](../../deploy/docker/Dockerfile.test) (if management tests run inside tools/test image; verify `Dockerfile.tools` too!)
+- Modify: [Dockerfile.management](../../../deploy/docker/Dockerfile.management)
+- Modify: [Dockerfile.test](../../../deploy/docker/Dockerfile.test) (if management tests run inside tools/test image; verify `Dockerfile.tools` too!)
 - Create: `scripts/smoke/test_prod_compose_boot.sh`
 
 ### Root Cause Walk-Through

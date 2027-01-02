@@ -116,7 +116,12 @@
         "getrandom",
         "prlimit64",
         "set_tid_address",
-        "set_robust_list"
+        "set_robust_list",
+        "fstatfs",
+        "statfs",
+        "openat2",
+        "close_range",
+        "getdents64"
       ],
       "action": "SCMP_ACT_ALLOW"
     }

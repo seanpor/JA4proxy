@@ -42,6 +42,9 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.haproxy
     image: ja4proxy-haproxy:3.5.1-r0
+    environment:
+      - HAPROXY_STATS_USER=${HAPROXY_STATS_USER:-}
+      - HAPROXY_STATS_PASSWORD=${HAPROXY_STATS_PASSWORD:-}
     ports:
       - "443:443"
       - "80:80"
@@ -91,6 +94,11 @@ services:
       - BACKEND_PORT=${BACKEND_PORT:-443}
       - REDIS_UNIX_SOCKET_PATH=/var/run/redis/redis.sock
       - REDIS_PASSWORD_FILE=/run/secrets/redis_password
+      # Set METRICS_BIND_HOST=0.0.0.0 with a strong METRICS_AUTH_TOKEN so HAProxy
+      # can probe proxy:9090/readyz and Prometheus can scrape /metrics (0008
+      # fails closed if bind_host is non-loopback without METRICS_AUTH_TOKEN).
+      - METRICS_BIND_HOST=${METRICS_BIND_HOST:-127.0.0.1}
+      - METRICS_AUTH_TOKEN=${METRICS_AUTH_TOKEN:-}
     # JA4PROXY-2026-0042: GID 999 matches the redis user inside redis:7.4.9-alpine
     # (see deploy/helm/ja4proxy/templates/redis.yaml and
     # deploy/ansible/roles/redis-secure/tasks/main.yml, which both pin 999 for
@@ -114,7 +122,6 @@ services:
       - apparmor:ja4proxy-docker
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=100m
-      - /var/run:noexec,nosuid,nodev,size=10m
     cap_drop:
       - ALL
     # Phase 813: DAC_OVERRIDE added alongside the pre-existing
@@ -143,6 +150,10 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.redis
     image: ja4proxy-redis:7.4.12-r0
+    # Run non-root as redis:999 so /data/appendonlydir is writable and
+    # /var/run/redis/redis.sock is created owned by 999:999 (0770), matching
+    # proxy's group_add: ["999"] without CAP_DAC_OVERRIDE or CAP_SETUID.
+    user: "999:999"
     # Official redis:7.4.11-alpine passes extra flags as command args to redis-server
 
     # JA4PROXY-2026-0042: --unixsocketperm 770 (not 777). The proxy service
@@ -195,7 +206,6 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=50m
-      - /var/run:noexec,nosuid,nodev,size=10m
     cap_drop:
       - ALL
     # Phase 813: deploy/secrets/*.txt are chmod 600 on the host per

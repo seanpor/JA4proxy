@@ -19,6 +19,7 @@ import (
 
 	"github.com/seanpor/ja4proxy/internal/config"
 	"github.com/seanpor/ja4proxy/internal/testutil/tlsfixture"
+	tlsparse "github.com/seanpor/ja4proxy/internal/tls"
 )
 
 func setupSpliceTestProxy(t *testing.T, backendAddr string) (*proxy, *miniredis.Miniredis, *config.Config, net.Listener) {
@@ -211,5 +212,75 @@ func TestInvariant_Splice_NonTLSProtocolLockdownFailClosed(t *testing.T) {
 			t.Fatalf("Expected connection to be closed by proxy under non-TLS lockdown")
 		}
 	})
+	_ = prx
+}
+
+// INV-SPLICE-005: Multi-record >16 KiB ClientHello split across adversarial boundaries.
+func TestInvariant_Splice_MultiRecordLargeClientHelloParity(t *testing.T) {
+	echoAddr, cleanupEcho := startEchoServer(t)
+	defer cleanupEcho()
+
+	prx, mr, _, listener := setupSpliceTestProxy(t, echoAddr)
+	defer mr.Close()
+	defer listener.Close()
+
+	hello := buildMultiRecordClientHelloSeed("multi-pq.example.com", 20000)
+	origInfo, err := tlsparse.ParseClientHello(hello)
+	if err != nil {
+		t.Fatalf("seed multi-record ClientHello failed ParseClientHello: %v", err)
+	}
+	origJA4 := tlsparse.ComputeJA4(origInfo)
+
+	// Append a trailing TLS application-data record to exercise post-ClientHello splice.
+	appPayload := []byte{0x17, 0x03, 0x03, 0x00, 0x08, 'a', 'p', 'p', '-', 'd', 'a', 't', 'a'}
+	fullPayload := append(append([]byte(nil), hello...), appPayload...)
+
+	cutSets := [][]int{
+		{2, 5, 16389, 16391, 16394},
+		{1, 3, 16388, 16389, 16390, 16391, len(hello)},
+		{len(hello) + 1},
+	}
+
+	for _, cuts := range cutSets {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			t.Fatalf("Dial failed: %v", err)
+		}
+		go func(cuts []int) {
+			prev := 0
+			for _, c := range cuts {
+				if c <= prev || c > len(fullPayload) {
+					continue
+				}
+				_, _ = conn.Write(fullPayload[prev:c])
+				time.Sleep(500 * time.Microsecond)
+				prev = c
+			}
+			if prev < len(fullPayload) {
+				_, _ = conn.Write(fullPayload[prev:])
+			}
+		}(cuts)
+
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		received := make([]byte, len(fullPayload))
+		_, err = io.ReadFull(conn, received)
+		_ = conn.Close()
+		if err != nil {
+			t.Fatalf("ReadFull failed for cuts %v: %v", cuts, err)
+		}
+		if !bytes.Equal(received, fullPayload) {
+			t.Fatalf("byte mismatch for cuts %v: got %d bytes, want %d", cuts, len(received), len(fullPayload))
+		}
+		gotInfo, perr := tlsparse.ParseClientHello(received[:len(hello)])
+		if perr != nil {
+			t.Fatalf("echoed ClientHello failed ParseClientHello for cuts %v: %v", cuts, perr)
+		}
+		if gotInfo.SNI != origInfo.SNI {
+			t.Fatalf("SNI mismatch for cuts %v: got %q, want %q", cuts, gotInfo.SNI, origInfo.SNI)
+		}
+		if gotJA4 := tlsparse.ComputeJA4(gotInfo); gotJA4 != origJA4 {
+			t.Fatalf("JA4 mismatch for cuts %v: got %q, want %q", cuts, gotJA4, origJA4)
+		}
+	}
 	_ = prx
 }

@@ -15,7 +15,10 @@
 FROM redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 
 # Alpine publishes fixes before official redis tags are rebuilt with them.
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache \
+ && mkdir -p /run/redis \
+ && chown 999:999 /run/redis \
+ && chmod 0770 /run/redis
 
 # DS002 ("add USER") intentionally not applied — exception #002
 # (docs/security/EXCEPTIONS.md). Parity with the upstream redis image, whose

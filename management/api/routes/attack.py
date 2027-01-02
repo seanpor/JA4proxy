@@ -16,7 +16,7 @@ import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
@@ -232,7 +232,7 @@ async def top_fingerprints(
     blacklisted = {fp: bool(v) for fp, v in zip(fps_list, blacklisted_raw)}
     whitelisted = {fp: bool(v) for fp, v in zip(fps_list, whitelisted_raw)}
 
-    results = []
+    results: list[dict[str, Any]] = []
     for fp in fps_list:
         scores = fp_scores[fp]
         unique_ips = fp_ips[fp]

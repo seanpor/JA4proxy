@@ -104,7 +104,9 @@ func BenchmarkPipeline_Allow(b *testing.B) {
 func BenchmarkPipeline_Score(b *testing.B) {
 	p := newBenchPipeline(b)
 	conn := benchSuspiciousConnection()
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p.StartBackgroundWorkers(ctx)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = p.Process(ctx, conn)

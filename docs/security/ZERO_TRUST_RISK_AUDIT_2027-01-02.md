@@ -714,8 +714,8 @@ All 42 findings (`13 Critical`, `20 High`, `7 Medium`, `2 Low`) are decomposed i
 | `[PRIV-03]` | 6. Privacy & GDPR | **High** | `883c` | [PHASE_883.md](../phases/complete/PHASE_883.md) |
 | `[PRIV-04]` | 6. Privacy & GDPR | **High** | `883c` | [PHASE_883.md](../phases/complete/PHASE_883.md) |
 | `[PRIV-05]` | 6. Privacy & GDPR | **Medium** | `883c` | [PHASE_883.md](../phases/complete/PHASE_883.md) |
-| `[TEST-01]` | 7. Testing & Ops | **Critical** | `878a`, `878b`, `884c` | [PHASE_878.md](../phases/complete/PHASE_878.md), [PHASE_884.md](../phases/PHASE_884.md) |
-| `[TEST-02]` | 7. Testing & Ops | **High** | `884a` | [PHASE_884.md](../phases/PHASE_884.md) |
-| `[TEST-03]` | 7. Testing & Ops | **High** | `884b` | [PHASE_884.md](../phases/PHASE_884.md) |
-| `[TEST-04]` | 7. Testing & Ops | **High** | `880b`, `884c` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_884.md](../phases/PHASE_884.md) |
-| `[TEST-05]` | 7. Testing & Ops | **Medium** | `884b` | [PHASE_884.md](../phases/PHASE_884.md) |
+| `[TEST-01]` | 7. Testing & Ops | **Critical** | `878a`, `878b`, `884c` | [PHASE_878.md](../phases/complete/PHASE_878.md), [PHASE_884.md](../phases/complete/PHASE_884.md) |
+| `[TEST-02]` | 7. Testing & Ops | **High** | `884a` | [PHASE_884.md](../phases/complete/PHASE_884.md) |
+| `[TEST-03]` | 7. Testing & Ops | **High** | `884b` | [PHASE_884.md](../phases/complete/PHASE_884.md) |
+| `[TEST-04]` | 7. Testing & Ops | **High** | `880b`, `884c` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_884.md](../phases/complete/PHASE_884.md) |
+| `[TEST-05]` | 7. Testing & Ops | **Medium** | `884b` | [PHASE_884.md](../phases/complete/PHASE_884.md) |

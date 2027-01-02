@@ -32,6 +32,9 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.haproxy
     image: ja4proxy-haproxy:3.5.1-r0
+    environment:
+      - HAPROXY_STATS_USER=${HAPROXY_STATS_USER:-}
+      - HAPROXY_STATS_PASSWORD=${HAPROXY_STATS_PASSWORD:-}
     ports:
       - "${AGENT_BIND_IP:-127.0.0.1}:${HOST_PORT_INGRESS:-443}:443"
       - "${AGENT_BIND_IP:-127.0.0.1}:${HOST_PORT_STATS:-8404}:8404"
