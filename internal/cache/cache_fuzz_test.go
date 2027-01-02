@@ -22,9 +22,9 @@ func FuzzLRUOperations(f *testing.F) {
 	// Op byte: 0 = Set, 1 = Get, 2 = Delete, 3 = Len
 	f.Add([]byte{
 		0, 'k', '1', 0, 'v', '1', // Set(k1, v1)
-		1, 'k', '1',             // Get(k1)
-		2, 'k', '1',             // Delete(k1)
-		3,                       // Len()
+		1, 'k', '1', // Get(k1)
+		2, 'k', '1', // Delete(k1)
+		3, // Len()
 	})
 	f.Add([]byte{})
 	f.Add(bytes.Repeat([]byte{0, 'a', 0, 'b'}, 10))

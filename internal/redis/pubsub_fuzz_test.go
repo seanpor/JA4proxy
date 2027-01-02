@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	rdb "github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
@@ -232,15 +234,19 @@ func TestProperty_SinglePurposeChannelTypeFallback(t *testing.T) {
 		}).Draw(rt, "channel")
 		value := rapid.StringMatching(`[0-9a-zA-Z.:/-]{1,32}`).Draw(rt, "value")
 
-		// Compute HMAC directly against channel:value
+		// Compute v2 HMAC directly against channel:ts:nonce:value
+		ts := time.Now().Unix()
+		nonce := "00112233445566778899aabbccddeeff"
 		mac := hmac.New(sha256.New, secret)
-		mac.Write([]byte(channel + ":" + value))
+		mac.Write([]byte(fmt.Sprintf("%s:%d:%s:%s", channel, ts, nonce, value)))
 		expectedSig := hex.EncodeToString(mac.Sum(nil))
 
 		// Envelope with empty Type
 		env := signedPubSubMessage{
 			Type:      "",
 			Value:     value,
+			TS:        ts,
+			Nonce:     nonce,
 			Signature: expectedSig,
 		}
 		payloadBytes, err := json.Marshal(env)

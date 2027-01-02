@@ -28,13 +28,13 @@ flowchart TD
 ## Sub-Phase 879a: Zero-RTT Atomic Dial/Ban Cache, `50ms` Hot-Path Budget & Wired `CircuitBreaker` (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[STATE-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[STATE-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Observable Graceful Degradation, Accuracy Over Throughput, Zero Unbounded Resource Growth (`AcceptSem` collapse prevention).
 
 ### Files & Symbols Touch List
-- Modify: [client.go](../../internal/redis/client.go#L57-L93), [client.go](../../internal/redis/client.go#L217-L229)
-- Modify: [circuit_breaker.go](../../internal/security/circuit_breaker.go#L82)
-- Modify: [pipeline.go](../../internal/security/pipeline.go#L821-L823), [pipeline.go](../../internal/security/pipeline.go#L921-L963)
+- Modify: [client.go](../../../internal/redis/client.go#L57-L93), [client.go](../../../internal/redis/client.go#L217-L229)
+- Modify: [circuit_breaker.go](../../../internal/security/circuit_breaker.go#L82)
+- Modify: [pipeline.go](../../../internal/security/pipeline.go#L821-L823), [pipeline.go](../../../internal/security/pipeline.go#L921-L963)
 - Create: `internal/redis/circuit_breaker_wiring_test.go`
 
 ### Root Cause Walk-Through
@@ -95,15 +95,15 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/r
 ## Sub-Phase 879b: Wire `PubSubHandler` with Channel-Bound Replay-Safe HMAC, `_FILE` Secrets & Signed Dial (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[STATE-02]` (Critical — control-plane & signing portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[STATE-02]` (Critical — control-plane & signing portion)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Security Boundary Integrity (spoofed/replayed Redis messages rejected), Observable Graceful Degradation (instant dial/ban propagation).
 
 ### Files & Symbols Touch List
-- Modify: [pubsub.go](../../internal/redis/pubsub.go#L68), [pubsub.go](../../internal/redis/pubsub.go#L209-L237)
-- Modify: [client.go](../../internal/redis/client.go#L145)
-- Modify: [server.go](../../internal/server/server.go) (launch `PubSubHandler.Run(ctx)`, pass `DialHMACSecret`)
-- Modify: [pubsub_signing.py](../../management/api/pubsub_signing.py#L42-L55)
-- Modify: [dial_revert.py](../../management/tasks/dial_revert.py#L24-L47)
+- Modify: [pubsub.go](../../../internal/redis/pubsub.go#L68), [pubsub.go](../../../internal/redis/pubsub.go#L209-L237)
+- Modify: [client.go](../../../internal/redis/client.go#L145)
+- Modify: [server.go](../../../internal/server/server.go) (launch `PubSubHandler.Run(ctx)`, pass `DialHMACSecret`)
+- Modify: [pubsub_signing.py](../../../management/api/pubsub_signing.py#L42-L55)
+- Modify: [dial_revert.py](../../../management/tasks/dial_revert.py#L24-L47)
 - Modify: `internal/redis/pubsub_test.go`
 - Create: `management/tests/test_pubsub_signing_parity.py`
 
@@ -166,17 +166,17 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest management/tests/te
 ## Sub-Phase 879c: Fail-Safe `LoadSecurityLists`, `sliding_window.lua` `NOSCRIPT`/Bounds, `O(1)` `OffenseCounter` & RDAP/LRU Fixes (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[STATE-04]` (High — Go half)**, **`[STATE-05]` (High)**, **`[STATE-07]` (Low)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[STATE-04]` (High — Go half)**, **`[STATE-05]` (High)**, **`[STATE-07]` (Low)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Observable Graceful Degradation (no silent blacklist wiping), Zero Unbounded Resource Growth (bounded ZSETs, no `SCAN` storms).
 
 ### Files & Symbols Touch List
-- Modify: [pipeline_helpers.go](../../internal/server/pipeline_helpers.go#L164-L191) (`LoadSecurityLists`)
-- Modify: [server.go](../../internal/server/server.go#L149-L154), [server.go](../../internal/server/server.go#L752-L757)
-- Modify: [client.go](../../internal/redis/client.go#L394-L482)
-- Modify: [sliding_window.lua](../../internal/redis/scripts/sliding_window.lua#L30-L45)
-- Modify: [offense_counter.go](../../internal/security/offense_counter.go#L44-L66), [offense_counter.go](../../internal/security/offense_counter.go#L129-L135)
-- Modify: [rdap_enrichment.go](../../internal/security/rdap_enrichment.go#L236-L289)
-- Modify: [local.go](../../internal/cache/local.go#L40-L47)
+- Modify: [pipeline_helpers.go](../../../internal/server/pipeline_helpers.go#L164-L191) (`LoadSecurityLists`)
+- Modify: [server.go](../../../internal/server/server.go#L149-L154), [server.go](../../../internal/server/server.go#L752-L757)
+- Modify: [client.go](../../../internal/redis/client.go#L394-L482)
+- Modify: [sliding_window.lua](../../../internal/redis/scripts/sliding_window.lua#L30-L45)
+- Modify: [offense_counter.go](../../../internal/security/offense_counter.go#L44-L66), [offense_counter.go](../../../internal/security/offense_counter.go#L129-L135)
+- Modify: [rdap_enrichment.go](../../../internal/security/rdap_enrichment.go#L236-L289)
+- Modify: [local.go](../../../internal/cache/local.go#L40-L47)
 
 ### Root Cause Walk-Through
 1. **`[STATE-04]`** `LoadSecurityLists` replaces in-memory JA4 blacklists/whitelists/CIDRs with empty maps if Redis `SMEMBERS` fails, and overwrites static `proxy.yml` lists on `Reload()`.
@@ -230,12 +230,12 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -run='^$' -fuzz='^FuzzLRUOp
 ## Sub-Phase 879d: `SyncAgent` Loop-Free `SetRaw` Inbound Apply, PEL `"0"` Drain, Signed `TTLMS` & mTLS Bounds (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[STATE-03]` (High)**, **`[MEM-05]` (Medium — `SyncAgent` half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[STATE-03]` (High)**, **`[MEM-05]` (Medium — `SyncAgent` half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (stop infinite WAN ping-pong & mTLS goroutine leaks), Observable Graceful Degradation (no silent PEL drop).
 
 ### Files & Symbols Touch List
-- Modify: [agent.go](../../internal/cluster/sync/agent.go#L140-L447), [agent.go](../../internal/cluster/sync/agent.go#L602-L675)
-- Modify: [client.go](../../internal/redis/client.go#L164-L299)
+- Modify: [agent.go](../../../internal/cluster/sync/agent.go#L140-L447), [agent.go](../../../internal/cluster/sync/agent.go#L602-L675)
+- Modify: [client.go](../../../internal/redis/client.go#L164-L299)
 - Create: `internal/cluster/sync/agent_loop_test.go`
 
 ### Root Cause Walk-Through

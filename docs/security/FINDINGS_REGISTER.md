@@ -102,14 +102,14 @@ get forgotten.
 
 ## Register snapshot (2027-01-02)
 
-**Total:** 149 canonical finding(s).
+**Total:** 155 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 20 | OPEN | 0 |
-| HIGH | 45 | IN_PROGRESS | 0 |
-| MEDIUM | 56 | FIXED | 84 |
-| LOW | 28 | VERIFIED | 65 |
+| CRITICAL | 22 | OPEN | 0 |
+| HIGH | 48 | IN_PROGRESS | 0 |
+| MEDIUM | 56 | FIXED | 90 |
+| LOW | 29 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
 
@@ -398,5 +398,11 @@ get forgotten.
 | JA4PROXY-2027-0149 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Truncated BuildPipelineConfig wiring, proxy.yml schema split-brain, and GeoIP .BIN/.mmdb mismatch |
 | JA4PROXY-2027-0150 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Unconditional PROXY protocol trust on 10.0.0.0/8 ignoring upstream_trust.enabled and missing HAProxy send-proxy-v2 |
 | JA4PROXY-2027-0151 | CRITICAL | FIXED | go-proxy | 2027-01-09 | DecisionCache evaluated ahead of ban/blocklist checks and bypassing SNI, rate limiter, and beaconing |
+| JA4PROXY-2027-0152 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Unwired CircuitBreaker, go-redis 3x/5s retries, and synchronous hot-path dial/ban Redis RTTs |
+| JA4PROXY-2027-0153 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Unstarted PubSubHandler, channel-unbound replayable HMAC, missing _FILE expansion, unwired IntegrityKeyFile, and dial_revert defects |
+| JA4PROXY-2027-0154 | HIGH | FIXED | go-proxy | 2027-02-01 | SyncAgent inbound echo replication loop, discarded PEL 0 messages, unsigned TTLMS, and test-zset backdoor |
+| JA4PROXY-2027-0155 | HIGH | FIXED | go-proxy | 2027-02-01 | LoadSecurityLists wipes in-memory JA4/CIDR sets on transient Redis error and drops static proxy.yml entries |
+| JA4PROXY-2027-0156 | HIGH | FIXED | go-proxy | 2027-02-01 | SlidingWindow NOSCRIPT failure, unbounded ZSET/TTL=0/no hash tags, O(N) SCAN OffenseCounter, and uncached RDAP |
+| JA4PROXY-2027-0157 | LOW | FIXED | go-proxy | 2027-05-02 | cache.LRU treats negative TTL as immortal and lacks Clear() |
 
 <!-- END GENERATED -->

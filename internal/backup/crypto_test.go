@@ -113,4 +113,3 @@ func TestPBKDF2IterationsBoundsAndDefault(t *testing.T) {
 		t.Fatal("DecryptPayload should fail for 20M iterations")
 	}
 }
-

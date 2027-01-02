@@ -1,5 +1,5 @@
 schema_version: 1
-last_allocated_id: 151
+last_allocated_id: 161
 findings:
 - id: JA4PROXY-2026-0001
   title: PROXY Protocol v2 Spoofing from Untrusted Source
@@ -5105,3 +5105,255 @@ findings:
   notes: 'CWE-636. Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id001
   fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0152
+  title: Unwired CircuitBreaker, go-redis 3x/5s retries, and synchronous hot-path
+    dial/ban Redis RTTs
+  severity: CRITICAL
+  severity_rationale: CircuitBreaker.RecordFailure() has 0 production callers; go-redis
+    defaults to MaxRetries=3 and 5s timeouts; synchronous GetDial/ban checks stall
+    TLS handshakes 10-40s when Redis blackholes.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/redis/circuit_breaker_wiring_test.go::TestCircuitBreaker_BlackholeTripsFast
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: &id002
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust architectural audit baseline on main prior to Phase 877-884 remediation
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0153
+  title: Unstarted PubSubHandler, channel-unbound replayable HMAC, missing _FILE expansion,
+    unwired IntegrityKeyFile, and dial_revert defects
+  severity: CRITICAL
+  severity_rationale: PubSubHandler is never started in Serve, HMAC omits channel/ts/nonce,
+    redis.New hardcodes empty integrityKeyFile, pubsub_signing.py lacks _FILE secret
+    loading, and dial_revert omits config:dial:sig while closing shared Redis client.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879b
+  - 882e
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/redis/pubsub_test.go::TestPubSubHMAC_V2RejectsCrossChannelStaleAndDuplicateNonce
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0154
+  title: SyncAgent inbound echo replication loop, discarded PEL 0 messages, unsigned
+    TTLMS, and test-zset backdoor
+  severity: HIGH
+  severity_rationale: SyncAgent.processInbound calls maybeSync-emitting writers creating
+    infinite replication loops, drops PEL messages on startup, leaves TTLMS unsigned,
+    skips OriginTS max-age checks, and allows test-zset.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879d
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/cluster/sync/agent_loop_test.go::TestSyncAgent_InboundDoesNotEcho
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0155
+  title: LoadSecurityLists wipes in-memory JA4/CIDR sets on transient Redis error
+    and drops static proxy.yml entries
+  severity: HIGH
+  severity_rationale: LoadSecurityLists overwrites live sets with empty maps when
+    Redis SMembers fails and fails to union static proxy.yml whitelist/blacklist entries
+    on reload.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879c
+  - 881c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/security_lists_failsafe_test.go::TestLoadSecurityLists_PreservesLastKnownGoodOnRedisError
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0156
+  title: SlidingWindow NOSCRIPT failure, unbounded ZSET/TTL=0/no hash tags, O(N) SCAN
+    OffenseCounter, and uncached RDAP
+  severity: HIGH
+  severity_rationale: SlidingWindowCount never reloads on NOSCRIPT, sliding_window.lua
+    lacks ttl>=1 clamp/ZSET cap/hash tags, OffenseCounter runs SCAN plus non-atomic
+    INCR+EXPIRE, and RDAPEnricher never caches rdap:ip:<ip>.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/redis/sliding_window_resilience_test.go::TestSlidingWindow_ReloadsOnNOSCRIPTAndCapsZSET
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0157
+  title: cache.LRU treats negative TTL as immortal and lacks Clear()
+  severity: LOW
+  severity_rationale: internal/cache/local.go stores entries with ttl<0 with no expiration
+    and omits a Clear() method.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-07
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-05-02'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/cache/local_test.go::TestLRU_NegativeTTLIgnoredAndClear
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+- id: JA4PROXY-2027-0158
+  title: Server.Tarpit overwrites hard MaxLifetime deadline on every trickle read/write
+    and pins 50% of AcceptSem
+  severity: CRITICAL
+  severity_rationale: SetReadDeadline/SetWriteDeadline in the tarpit loop overwrite
+    the outer SetDeadline(MaxLifetime), pinning connections indefinitely and exhausting
+    up to 500/1000 AcceptSem slots.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: OPEN
+  supersedes: []
+  depends_on: []
+  regression_test: ''
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: &id003
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust architectural audit baseline on main prior to Phase 877-884 remediation
+- id: JA4PROXY-2027-0159
+  title: Python tarpit-server.py accepts unlimited sockets before semaphore, leaks
+    RCVBUF, exposes unauth :9099, and lacks nofile
+  severity: HIGH
+  severity_rationale: asyncio.start_server queues unlimited sockets before acquiring
+    sem causing EMFILE, never clamps SO_RCVBUF or drains input, exposes unauthenticated
+    metrics on :9099, and lacks ulimits.nofile.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880b
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: OPEN
+  supersedes: []
+  depends_on: []
+  regression_test: ''
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+- id: JA4PROXY-2027-0160
+  title: Server.Forward lacks initial write deadlines, truncates half-closed streams,
+    double-buffers 64 KiB/conn, and lacks multi-IP egress
+  severity: HIGH
+  severity_rationale: Initial PROXY/ClientHello writes lack deadlines, io.EOF closes
+    both sockets truncating responses, io.CopyBuffer disables splice(2), and single
+    egress IP hits TIME_WAIT port limits.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: OPEN
+  supersedes: []
+  depends_on: []
+  regression_test: ''
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+- id: JA4PROXY-2027-0161
+  title: DNSEnrichment uses unbounded net.LookupAddr/LookupHost and SyncAgent mTLS
+    lacks deadlines/semaphores/LimitReader
+  severity: MEDIUM
+  severity_rationale: DNSEnrichment stalls workers indefinitely on blackholed reverse-DNS
+    nameservers; SyncAgent mTLS portion fixed in Phase 879d.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879d
+  - 880d
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: OPEN
+  supersedes: []
+  depends_on: []
+  regression_test: ''
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003

@@ -3,6 +3,8 @@ package security
 import (
 	"sync"
 	"time"
+
+	"github.com/seanpor/ja4proxy/internal/metrics"
 )
 
 // CircuitBreakerState represents the current state of a circuit breaker.
@@ -13,6 +15,17 @@ const (
 	StateOpen
 	StateHalfOpen
 )
+
+func publishCircuitState(s CircuitBreakerState) {
+	switch s {
+	case StateClosed:
+		metrics.RedisCircuitState.Set(0)
+	case StateHalfOpen:
+		metrics.RedisCircuitState.Set(1)
+	case StateOpen:
+		metrics.RedisCircuitState.Set(2)
+	}
+}
 
 // CircuitBreaker implements a fast-failing latch to protect against
 // latency spikes and goroutine exhaustion when auxiliary dependencies fail.
@@ -33,6 +46,7 @@ func NewCircuitBreaker(failureThreshold int, cooldownSeconds int) *CircuitBreake
 	if cooldownSeconds <= 0 {
 		cooldownSeconds = 10
 	}
+	publishCircuitState(StateClosed)
 	return &CircuitBreaker{
 		state:            StateClosed,
 		failureThreshold: failureThreshold,
@@ -55,6 +69,7 @@ func (cb *CircuitBreaker) AllowExecution() bool {
 		if now.Sub(cb.lastStateChange) >= cb.cooldownDuration {
 			cb.state = StateHalfOpen
 			cb.lastStateChange = now
+			publishCircuitState(StateHalfOpen)
 			return true
 		}
 		return false
@@ -75,6 +90,7 @@ func (cb *CircuitBreaker) RecordSuccess() {
 	if cb.state != StateClosed {
 		cb.state = StateClosed
 		cb.lastStateChange = time.Now()
+		publishCircuitState(StateClosed)
 	}
 }
 
@@ -87,6 +103,7 @@ func (cb *CircuitBreaker) RecordFailure() {
 	if cb.state == StateHalfOpen || cb.consecutiveFails >= cb.failureThreshold {
 		cb.state = StateOpen
 		cb.lastStateChange = time.Now()
+		publishCircuitState(StateOpen)
 	}
 }
 

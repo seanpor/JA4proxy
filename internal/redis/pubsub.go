@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,9 @@ import (
 
 	rdb "github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
+
+	"github.com/seanpor/ja4proxy/internal/cache"
+	"github.com/seanpor/ja4proxy/internal/metrics"
 )
 
 const (
@@ -20,22 +24,26 @@ const (
 	ChannelConfigReload = "config:reload"
 	// ChannelDialChange is published when the dial value is updated.
 	ChannelDialChange = "config:dial:change"
+	// ChannelBanUpdate is published when an IP ban is added or lifted (Phase 879b).
+	ChannelBanUpdate = "ban:update"
 	// JA4 and CIDR update channels (parity with Python)
 	ChannelBlacklistAdd    = "ja4:blacklist:add"
 	ChannelBlacklistRemove = "ja4:blacklist:remove"
 	ChannelWhitelistAdd    = "ja4:whitelist:add"
 	ChannelWhitelistRemove = "ja4:whitelist:remove"
 	ChannelCIDRUpdate      = "geoip:cidr:update"
+
+	pubSubReplayWindowSeconds = 60
+	pubSubNonceTTL            = 120 * time.Second
+	pubSubNonceCacheCap       = 10000
 )
 
 // criticalChannels is the set of channels whose messages are HMAC-verified
-// when a secret is configured. JA4PROXY-2026-0019 — without HMAC, anyone
-// with Redis PUBLISH access can flip the dial to 0, whitelist malicious
-// JA4s, or force config reloads as a DoS primitive. These channels mutate
-// security-critical state, so unsigned messages on them are dropped.
+// when a secret is configured. JA4PROXY-2026-0019 / Phase 879b ([STATE-02]).
 var criticalChannels = map[string]struct{}{
 	ChannelConfigReload:    {},
 	ChannelDialChange:      {},
+	ChannelBanUpdate:       {},
 	ChannelBlacklistAdd:    {},
 	ChannelBlacklistRemove: {},
 	ChannelWhitelistAdd:    {},
@@ -43,13 +51,14 @@ var criticalChannels = map[string]struct{}{
 	ChannelCIDRUpdate:      {},
 }
 
-// signedPubSubMessage matches the JSON envelope produced by src/pubsub.py.
-// Data signed = "<type>:<value>" as utf-8, HMAC-SHA256, hex-encoded.
-// The `type` field duplicates routing semantics for multi-type channels;
-// on single-purpose channels we fall back to the channel name as the type.
+// signedPubSubMessage is the canonical v2 HMAC-authenticated JSON envelope
+// shared by Go (internal/redis/pubsub.go) and Python (management/api/pubsub_signing.py).
+// Data signed = "<channel>:<ts>:<nonce>:<value>" as UTF-8, HMAC-SHA256, lowercase hex.
 type signedPubSubMessage struct {
 	Type      string `json:"type"`
 	Value     string `json:"value"`
+	TS        int64  `json:"ts"`
+	Nonce     string `json:"nonce"`
 	Signature string `json:"signature"`
 }
 
@@ -59,8 +68,11 @@ type PubSubHandler struct {
 	log           *logrus.Logger
 	onReload      func()
 	onRefresh     func() // Refresh JA4/CIDR lists
+	OnDialChange  func(value string)
+	OnBanChange   func(value string)
 	hmacSecret    []byte // JA4PROXY-2026-0019
 	allowUnsigned bool   // JA4PROXY-2026-0121 — test escape hatch only
+	nonceCache    *cache.LRU
 }
 
 // NewPubSubHandler creates a handler that calls onReload or onRefresh when
@@ -70,10 +82,11 @@ func NewPubSubHandler(client *Client, log *logrus.Logger, onReload, onRefresh fu
 		log = logrus.New()
 	}
 	return &PubSubHandler{
-		client:    client,
-		log:       log,
-		onReload:  onReload,
-		onRefresh: onRefresh,
+		client:     client,
+		log:        log,
+		onReload:   onReload,
+		onRefresh:  onRefresh,
+		nonceCache: cache.New(pubSubNonceCacheCap),
 	}
 }
 
@@ -140,6 +153,7 @@ func (h *PubSubHandler) runOnce(ctx context.Context) {
 	sub := h.client.rdb.Subscribe(ctx,
 		ChannelConfigReload,
 		ChannelDialChange,
+		ChannelBanUpdate,
 		ChannelBlacklistAdd,
 		ChannelBlacklistRemove,
 		ChannelWhitelistAdd,
@@ -168,9 +182,11 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 		"pubsub_raw": msg.Payload,
 	}).Debug("pubsub: received message")
 
+	var parsedVal = msg.Payload
 	if _, critical := criticalChannels[msg.Channel]; critical {
 		if len(h.hmacSecret) == 0 {
 			if !h.allowUnsigned {
+				metrics.PubSubRejectedTotal.WithLabelValues("missing_secret").Inc()
 				h.log.WithFields(logrus.Fields{
 					"channel": msg.Channel,
 					"reason":  "unsigned message on critical channel rejected (HMAC secret required)",
@@ -178,20 +194,45 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 				return
 			}
 		} else {
-			if err := verifyPubSubHMAC(h.hmacSecret, msg.Channel, msg.Payload); err != nil {
+			env, reason, err := verifyPubSubHMACDetailed(h.hmacSecret, msg.Channel, msg.Payload, time.Now().Unix())
+			if err != nil {
+				metrics.PubSubRejectedTotal.WithLabelValues(reason).Inc()
 				h.log.WithFields(logrus.Fields{
 					"channel": msg.Channel,
 					"reason":  err.Error(),
-				}).Warn("pubsub: HMAC verification failed; dropping message (JA4PROXY-2026-0019)")
+				}).Warn("pubsub: HMAC verification failed; dropping message (JA4PROXY-2026-0019 / Phase 879b)")
 				return
 			}
+			if h.nonceCache != nil {
+				nonceKey := msg.Channel + ":" + env.Nonce
+				if _, seen := h.nonceCache.Get(nonceKey); seen {
+					metrics.PubSubRejectedTotal.WithLabelValues("duplicate_nonce").Inc()
+					h.log.WithFields(logrus.Fields{
+						"channel": msg.Channel,
+						"reason":  "duplicate_nonce",
+					}).Warn("pubsub: replayed message dropped (Phase 879b)")
+					return
+				}
+				h.nonceCache.Set(nonceKey, struct{}{}, pubSubNonceTTL)
+			}
+			parsedVal = env.Value
 		}
 	}
 
 	switch msg.Channel {
-	case ChannelConfigReload, ChannelDialChange:
+	case ChannelConfigReload:
 		if h.onReload != nil {
 			h.onReload()
+		}
+	case ChannelDialChange:
+		if h.OnDialChange != nil {
+			h.OnDialChange(parsedVal)
+		} else if h.onReload != nil {
+			h.onReload()
+		}
+	case ChannelBanUpdate:
+		if h.OnBanChange != nil {
+			h.OnBanChange(parsedVal)
 		}
 	case ChannelBlacklistAdd, ChannelBlacklistRemove, ChannelWhitelistAdd, ChannelWhitelistRemove, ChannelCIDRUpdate:
 		if h.onRefresh != nil {
@@ -202,54 +243,63 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 	}
 }
 
-// verifyPubSubHMAC parses the JSON envelope produced by src/pubsub.py and
-// recomputes HMAC-SHA256(secret, "<type>:<value>"). Returns nil on a match.
-// A missing/empty signature, a malformed envelope, or any mismatch returns
-// an error — do NOT pass the message to the handler in those cases.
+// verifyPubSubHMAC validates the v2 channel-bound timestamped HMAC envelope.
 func verifyPubSubHMAC(secret []byte, channel, payload string) error {
+	_, _, err := verifyPubSubHMACDetailed(secret, channel, payload, time.Now().Unix())
+	return err
+}
+
+func verifyPubSubHMACDetailed(secret []byte, channel, payload string, nowUnix int64) (signedPubSubMessage, string, error) {
 	if payload == "" {
-		return fmt.Errorf("empty payload")
+		return signedPubSubMessage{}, "malformed", fmt.Errorf("empty payload")
 	}
 	var env signedPubSubMessage
 	if err := json.Unmarshal([]byte(payload), &env); err != nil {
-		return fmt.Errorf("malformed JSON envelope: %w", err)
+		return signedPubSubMessage{}, "malformed", fmt.Errorf("malformed JSON envelope: %w", err)
 	}
-	if env.Signature == "" {
-		return fmt.Errorf("signature missing")
+	if env.Signature == "" || env.Nonce == "" || env.TS <= 0 {
+		return signedPubSubMessage{}, "malformed", fmt.Errorf("signature, ts, and nonce are required")
 	}
-	msgType := env.Type
-	if msgType == "" {
-		// Single-purpose channels may omit the type field; fall back to the
-		// channel name so the Go subscriber can verify payloads that the
-		// Python publisher currently writes verbatim.
-		msgType = channel
+	if env.Type != "" && env.Type != channel {
+		return signedPubSubMessage{}, "channel_mismatch", fmt.Errorf("envelope type %q does not match channel %q", env.Type, channel)
+	}
+	diff := nowUnix - env.TS
+	if diff > pubSubReplayWindowSeconds || diff < -pubSubReplayWindowSeconds {
+		return signedPubSubMessage{}, "stale_timestamp", fmt.Errorf("timestamp outside ±%ds replay window", pubSubReplayWindowSeconds)
 	}
 	want, err := hex.DecodeString(env.Signature)
 	if err != nil {
-		return fmt.Errorf("signature not hex: %w", err)
+		return signedPubSubMessage{}, "malformed", fmt.Errorf("signature not hex: %w", err)
 	}
+	canonical := fmt.Sprintf("%s:%d:%s:%s", channel, env.TS, env.Nonce, env.Value)
 	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(msgType + ":" + env.Value))
+	_, _ = mac.Write([]byte(canonical))
 	if !hmac.Equal(mac.Sum(nil), want) {
-		return fmt.Errorf("HMAC mismatch")
+		return signedPubSubMessage{}, "bad_hmac", fmt.Errorf("HMAC mismatch")
 	}
-	return nil
+	return env, "", nil
 }
 
-// SignPubSubMessage produces the JSON envelope the Python publisher emits,
-// and is used by tests (and by any future Go publisher) to build a message
-// that the verifier will accept. Returns the JSON string ready to PUBLISH.
-// If msgType or value contains invalid UTF-8 bytes, an error is returned to
-// prevent encoding/json Unicode replacement divergence with the HMAC digest.
-func SignPubSubMessage(secret []byte, msgType, value string) (string, error) {
-	if !utf8.ValidString(msgType) || !utf8.ValidString(value) {
-		return "", fmt.Errorf("pubsub: message type or value contains invalid UTF-8")
+// SignPubSubMessage produces a canonical v2 channel-bound timestamp+nonce
+// HMAC-SHA256 JSON envelope matching management/api/pubsub_signing.py.
+func SignPubSubMessage(secret []byte, channel, value string) (string, error) {
+	if !utf8.ValidString(channel) || !utf8.ValidString(value) {
+		return "", fmt.Errorf("pubsub: message channel or value contains invalid UTF-8")
 	}
+	var nonceBytes [16]byte
+	if _, err := rand.Read(nonceBytes[:]); err != nil {
+		return "", err
+	}
+	nonce := hex.EncodeToString(nonceBytes[:])
+	ts := time.Now().Unix()
+	canonical := fmt.Sprintf("%s:%d:%s:%s", channel, ts, nonce, value)
 	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(msgType + ":" + value))
+	_, _ = mac.Write([]byte(canonical))
 	env := signedPubSubMessage{
-		Type:      msgType,
+		Type:      channel,
 		Value:     value,
+		TS:        ts,
+		Nonce:     nonce,
 		Signature: hex.EncodeToString(mac.Sum(nil)),
 	}
 	b, err := json.Marshal(env)

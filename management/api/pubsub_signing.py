@@ -25,6 +25,9 @@ import json
 import logging
 import os
 import re
+import secrets
+import time
+from pathlib import Path
 
 from .proxy_config import get_proxy_config
 
@@ -35,12 +38,10 @@ _ENV_VAR_RE = re.compile(r"\$\{([^}:]+)(?::-([^}]*))?\}")
 
 
 def _expand_env_vars(s: str) -> str:
-    """Expand ``${VAR}`` / ``${VAR:-default}`` exactly as the Go loader does.
+    """Expand ``${VAR}`` / ``${VAR:-default}`` with ``${VAR}_FILE`` fallback.
 
-    The proxy expands the whole YAML before parsing, but the management API reads
-    the raw YAML, so the secret value reaches us un-expanded. We must apply the
-    identical rule (use the env value when set *and* non-empty, else the default)
-    so the secret we sign with matches the one the proxy verifies with.
+    Matches Go's ``internal/config/loader.go::expandEnvVars`` so Docker/K8s
+    secret files resolve identically in both Go and Python.
     """
 
     def repl(m: re.Match[str]) -> str:
@@ -49,6 +50,15 @@ def _expand_env_vars(s: str) -> str:
         val = os.environ.get(var)
         if val:  # set and non-empty
             return val
+        file_path = os.environ.get(f"{var}_FILE")
+        if file_path:
+            try:
+                file_val = Path(file_path).read_text(encoding="utf-8").strip()
+                if file_val:
+                    return file_val
+            except OSError as exc:
+                logger.error("pubsub_signing: failed reading %s_FILE=%s: %s", var, file_path, exc)
+                return ""
         return default
 
     return _ENV_VAR_RE.sub(repl, s)
@@ -58,8 +68,8 @@ def pubsub_hmac_secret() -> bytes | None:
     """Return the proxy's pub/sub HMAC secret, or ``None`` if not configured.
 
     Reads ``redis.pubsub_hmac_secret`` from ``config/proxy.yml`` and applies the
-    same env-var expansion the proxy uses. An unresolved ``${VAR}`` (no value, no
-    default) yields ``None`` — we never sign with a literal placeholder.
+    same env-var / ``_FILE`` expansion the proxy uses. An unresolved ``${VAR}``
+    yields ``None`` — we never sign with a literal placeholder.
     """
     cfg = get_proxy_config() or {}
     raw = ((cfg.get("redis") or {}).get("pubsub_hmac_secret") or "")
@@ -72,16 +82,17 @@ def pubsub_hmac_secret() -> bytes | None:
 
 
 def build_envelope(channel: str, value: str) -> str:
-    """Return the JSON payload to ``PUBLISH`` on *channel*.
+    """Return the canonical v2 JSON payload to ``PUBLISH`` on *channel*.
 
-    Always a ``{type, value}`` envelope; a ``signature`` field is added when a
-    pub/sub HMAC secret is configured so the proxy accepts it on a critical
-    channel. The ``value`` is informational for reload channels (the proxy
-    re-reads config regardless) but is part of the signed material.
+    Canonical signed input (mirrored byte-for-byte in ``internal/redis/pubsub.go``):
+
+        f"{channel}:{ts}:{nonce}:{value}"
     """
-    env: dict[str, str] = {"type": channel, "value": value}
+    ts = int(time.time())
+    nonce = secrets.token_hex(16)
+    env: dict[str, object] = {"type": channel, "value": value, "ts": ts, "nonce": nonce}
     secret = pubsub_hmac_secret()
     if secret is not None:
-        sig = hmac.new(secret, f"{channel}:{value}".encode(), hashlib.sha256).hexdigest()
-        env["signature"] = sig
+        canonical = f"{channel}:{ts}:{nonce}:{value}".encode()
+        env["signature"] = hmac.new(secret, canonical, hashlib.sha256).hexdigest()
     return json.dumps(env)

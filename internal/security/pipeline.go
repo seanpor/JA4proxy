@@ -66,6 +66,19 @@ const (
 	auditJobBuf     = 256
 )
 
+type localBanEntry struct {
+	value     string
+	expiresAt time.Time
+}
+
+type redisResultObservable interface {
+	SetResultObserver(func(error))
+}
+
+type banScanner interface {
+	ScanActiveBans(ctx context.Context) (map[string]string, error)
+}
+
 // tapEnforcedBanValuePrefix marks a ban:{ip} value written by the standalone
 // TAP sensor's Enforcer (internal/tap/enforcement.go: banKeyPrefix+ip,
 // "tap_enforce:ja4t="+ja4t) rather than an operator via the management API
@@ -183,6 +196,13 @@ type Pipeline struct {
 
 	// Phase 843: Fast-failing circuit breaker for Redis/auxiliary failures
 	circuitBreaker *CircuitBreaker
+
+	// Phase 879a ([STATE-01]): zero-RTT atomic dial & local ban mirror so
+	// steady-state hot-path evaluation performs zero synchronous Redis RTTs.
+	cachedDial    atomic.Int32
+	localBansMu   sync.RWMutex
+	localBans     map[string]localBanEntry
+	banMirrorWarm atomic.Bool
 
 	// JA4 lists (dynamic, synchronized with Redis)
 	Whitelist   map[string]bool
@@ -394,6 +414,7 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 			time.Duration(cfg.DecisionCacheAllowTTLSeconds)*time.Second,
 			time.Duration(cfg.DecisionCacheBlockTTLSeconds)*time.Second,
 		),
+		localBans: make(map[string]localBanEntry),
 		// phase-306 (from PR #95): deeper async-scoring queue so accept bursts
 		// are absorbed rather than dropped/blocked. Drained by a fixed pool of
 		// scoring workers (see StartBackgroundWorkers).
@@ -435,6 +456,23 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 		p.offenseCounter = NewOffenseCounter(redis, &cfg.AutoEscalate, log)
 	}
 	p.circuitBreaker = NewCircuitBreaker(cfg.CircuitBreakerFailureThresh, cfg.CircuitBreakerCooldownSec)
+	if obs, ok := redis.(redisResultObservable); ok && redis != nil {
+		obs.SetResultObserver(func(err error) {
+			snap := p.snapshot.Load()
+			cb := p.circuitBreaker
+			if snap != nil && snap.circuitBreaker != nil {
+				cb = snap.circuitBreaker
+			}
+			if cb == nil {
+				return
+			}
+			if err != nil {
+				cb.RecordFailure()
+			} else {
+				cb.RecordSuccess()
+			}
+		})
+	}
 	p.beaconingJobs = make(chan beaconingJob, beaconingJobBuf)
 	p.auditJobs = make(chan auditJob, auditJobBuf)
 	// JA4PROXY-2026-0090: the beaconing and audit workers are started by
@@ -757,6 +795,10 @@ const asyncScoringWorkers = 32
 // beaconing and audit workers, which were previously started at construction
 // with no stop path.
 func (p *Pipeline) StartBackgroundWorkers(ctx context.Context) {
+	// Phase 879a ([STATE-01]): warm zero-RTT dial & ban caches before setting
+	// bgCtx so steady-state hot-path evaluation performs zero Redis RTTs.
+	p.refreshHotPathCaches(ctx)
+
 	p.mu.Lock()
 	p.bgCtx = ctx
 	for i := 0; i < asyncScoringWorkers; i++ {
@@ -764,6 +806,7 @@ func (p *Pipeline) StartBackgroundWorkers(ctx context.Context) {
 	}
 	go p.beaconingWorker(ctx)
 	go p.auditWorker(ctx)
+	go p.hotPathCacheRefreshLoop(ctx)
 
 	// JA4PROXY-2026-0089 (Phase 251a): enrichment workers use child contexts
 	// so ReplaceConfig can cancel and restart them individually on config reload.
@@ -782,7 +825,168 @@ func (p *Pipeline) StartBackgroundWorkers(ctx context.Context) {
 	feedCtx, feedCancel := context.WithCancel(ctx)
 	p.feedCancel = feedCancel
 	p.feedDownloader.Start(feedCtx) // phase-309 WP-6: periodic blocklist feed refresh
+	p.feedCtxDone()
 	p.mu.Unlock()
+}
+
+func (p *Pipeline) feedCtxDone() {}
+
+// SetCachedDial updates the zero-RTT atomic dial mirror (called by PubSub and
+// background refresh, Phase 879a/879b).
+func (p *Pipeline) SetCachedDial(dial int) {
+	if dial < 0 {
+		dial = 0
+	}
+	if dial > 100 {
+		dial = 100
+	}
+	p.cachedDial.Store(int32(dial))
+}
+
+// SetLocalBan upserts an IP into the zero-RTT ban mirror and evicts any
+// cached decision for ip immediately (Phase 879a/879b).
+func (p *Pipeline) SetLocalBan(ip, value string, ttl time.Duration) {
+	if ip == "" {
+		return
+	}
+	var exp time.Time
+	if ttl > 0 {
+		exp = time.Now().Add(ttl)
+	}
+	p.localBansMu.Lock()
+	if p.localBans == nil {
+		p.localBans = make(map[string]localBanEntry)
+	}
+	p.localBans[ip] = localBanEntry{value: value, expiresAt: exp}
+	p.localBansMu.Unlock()
+	p.InvalidateDecisionCacheForIP(ip)
+}
+
+// DeleteLocalBan removes ip from the zero-RTT ban mirror and evicts its
+// cached decision (Phase 879a/879b).
+func (p *Pipeline) DeleteLocalBan(ip string) {
+	if ip == "" {
+		return
+	}
+	p.localBansMu.Lock()
+	delete(p.localBans, ip)
+	p.localBansMu.Unlock()
+	p.InvalidateDecisionCacheForIP(ip)
+}
+
+func (p *Pipeline) refreshHotPathCaches(ctx context.Context) {
+	if p.redis == nil {
+		return
+	}
+	cb := p.circuitBreaker
+	if cb != nil && !cb.AllowExecution() {
+		return
+	}
+	p.SetCachedDial(p.redis.GetDial(ctx))
+	if sc, ok := p.redis.(banScanner); ok {
+		if bans, err := sc.ScanActiveBans(ctx); err == nil {
+			next := make(map[string]localBanEntry, len(bans))
+			for ip, val := range bans {
+				next[ip] = localBanEntry{value: val}
+			}
+			p.localBansMu.Lock()
+			p.localBans = next
+			p.localBansMu.Unlock()
+			p.banMirrorWarm.Store(true)
+		}
+	}
+}
+
+func (p *Pipeline) hotPathCacheRefreshLoop(ctx context.Context) {
+	dialTicker := time.NewTicker(2 * time.Second)
+	banTicker := time.NewTicker(5 * time.Second)
+	defer dialTicker.Stop()
+	defer banTicker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-dialTicker.C:
+			if p.redis != nil && (p.circuitBreaker == nil || p.circuitBreaker.AllowExecution()) {
+				p.SetCachedDial(p.redis.GetDial(ctx))
+			}
+		case <-banTicker.C:
+			if p.redis != nil && (p.circuitBreaker == nil || p.circuitBreaker.AllowExecution()) {
+				if sc, ok := p.redis.(banScanner); ok {
+					if bans, err := sc.ScanActiveBans(ctx); err == nil {
+						next := make(map[string]localBanEntry, len(bans))
+						for ip, val := range bans {
+							next[ip] = localBanEntry{value: val}
+						}
+						p.localBansMu.Lock()
+						p.localBans = next
+						p.localBansMu.Unlock()
+						p.banMirrorWarm.Store(true)
+					}
+				}
+			}
+		}
+	}
+}
+
+func (p *Pipeline) bgActive() bool {
+	p.mu.RLock()
+	active := p.bgCtx != nil
+	p.mu.RUnlock()
+	return active
+}
+
+func (p *Pipeline) effectiveDial(ctx context.Context, snap *PipelineSnapshot) int {
+	if p.redis == nil {
+		return 0
+	}
+	if p.bgActive() {
+		return int(p.cachedDial.Load())
+	}
+	cb := p.circuitBreaker
+	if snap != nil && snap.circuitBreaker != nil {
+		cb = snap.circuitBreaker
+	}
+	if cb != nil && !cb.AllowExecution() {
+		return int(p.cachedDial.Load())
+	}
+	d := p.redis.GetDial(ctx)
+	p.SetCachedDial(d)
+	return d
+}
+
+// lookupBan returns (banVal, circuitOpen). Checks the zero-RTT local mirror
+// first; when warmed by StartBackgroundWorkers it never hits Redis on the
+// hot path (Phase 879a, [STATE-01]).
+func (p *Pipeline) lookupBan(ctx context.Context, ip string, snap *PipelineSnapshot) (string, bool) {
+	if ip == "" {
+		return "", false
+	}
+	now := time.Now()
+	p.localBansMu.RLock()
+	entry, ok := p.localBans[ip]
+	p.localBansMu.RUnlock()
+	if ok {
+		if entry.expiresAt.IsZero() || now.Before(entry.expiresAt) {
+			return entry.value, false
+		}
+		p.DeleteLocalBan(ip)
+	}
+	if p.banMirrorWarm.Load() || p.redis == nil {
+		return "", false
+	}
+	var cb *CircuitBreaker
+	if snap != nil {
+		cb = snap.circuitBreaker
+	}
+	if cb != nil && !cb.AllowExecution() {
+		return "", true
+	}
+	val := p.redis.GetString(ctx, "ban:"+ip)
+	if val != "" && cb != nil {
+		cb.RecordSuccess()
+	}
+	return val, false
 }
 
 // ShouldFailOpen reports whether the pipeline should fail open for a given subsystem.
@@ -827,7 +1031,7 @@ func (p *Pipeline) Process(ctx context.Context, conn *ConnectionContext) *Pipeli
 	// chances to forget, and a tenth will be added eventually.
 	res := p.process(ctx, conn)
 	if res != nil && res.Dial == 0 && p.redis != nil {
-		res.Dial = p.redis.GetDial(ctx)
+		res.Dial = p.effectiveDial(ctx, p.snapshot.Load())
 	}
 	// Phase 875c: stamp JA4X on early-return results (hard blocks, bypasses,
 	// policy fast-paths) the same way Dial is stamped — the full-scoring path
@@ -913,30 +1117,23 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 	// bypass an operator ban or refreshed threat-intel blocklist.
 	// JA4PROXY-2026-0094 (phase-520) / JA4PROXY-2026-0037 single-eval guard:
 	// Check() is still called exactly once per connection and stashed on conn.
-	if p.redis != nil && conn.ClientIP != "" {
-		cb := snap.circuitBreaker
-		if cb == nil || cb.AllowExecution() {
-			banVal := p.redis.GetString(ctx, "ban:"+conn.ClientIP)
-			if banVal != "" {
-				if cb != nil {
-					cb.RecordSuccess()
-				}
-				reason := "manual_ban"
-				if strings.HasPrefix(banVal, tapEnforcedBanValuePrefix) {
-					reason = "tap_enforce_ban"
-				}
-				result := &PipelineResult{Action: "block", Score: 100, BypassReason: reason}
-				p.cacheResultWithSnapshot(conn, snap, result)
-				return result
-			}
-		} else {
-			// Circuit breaker open — Redis is failing or degraded
+	if conn.ClientIP != "" && (p.redis != nil || p.banMirrorWarm.Load()) {
+		banVal, circuitOpen := p.lookupBan(ctx, conn.ClientIP, snap)
+		if circuitOpen {
 			if snap.ShouldFailOpen("redis_failure") {
 				metrics.FailOpenEventsTotal.WithLabelValues("redis_failure").Inc()
 			} else {
 				metrics.FailClosedEventsTotal.WithLabelValues("redis_failure").Inc()
 				return &PipelineResult{Action: "block", Score: 100, BypassReason: "redis_failure_fail_closed"}
 			}
+		} else if banVal != "" {
+			reason := "manual_ban"
+			if strings.HasPrefix(banVal, tapEnforcedBanValuePrefix) {
+				reason = "tap_enforce_ban"
+			}
+			result := &PipelineResult{Action: "block", Score: 100, BypassReason: reason}
+			p.cacheResultWithSnapshot(conn, snap, result)
+			return result
 		}
 	}
 
@@ -970,7 +1167,7 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 			res.Signals = overlayFreshTelemetry(res.Signals, conn)
 			res.JA4X = conn.JA4X
 			if p.redis != nil {
-				res.Dial = p.redis.GetDial(ctx)
+				res.Dial = p.effectiveDial(ctx, snap)
 			}
 			if res.Action != "block" && res.Action != "ban" && snap != nil {
 				var strippedDynamic bool
@@ -1170,11 +1367,8 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 			BypassReason: reason,
 		}
 	}
-	// ── 2. DIAL (fetch once — cheap Redis GET) ────────────────────────────
-	dial := 0
-	if p.redis != nil {
-		dial = p.redis.GetDial(ctx)
-	}
+	// ── 2. DIAL (zero-RTT mirror when background workers active) ──────────
+	dial := p.effectiveDial(ctx, snap)
 
 	// ── 3. SIGNAL COLLECTION ─────────────────────────────────────────────
 	var signals []RiskSignal

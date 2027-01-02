@@ -22,13 +22,16 @@ from management.api import pubsub_signing
 
 
 def _go_verify(secret: bytes, channel: str, payload: str) -> bool:
-    """Faithful reimplementation of the Go verifyPubSubHMAC accept path."""
+    """Faithful reimplementation of the Go v2 verifyPubSubHMAC accept path."""
     env = json.loads(payload)
-    if not env.get("signature"):
+    if not env.get("signature") or not env.get("nonce") or not env.get("ts"):
         return False
     msg_type = env.get("type") or channel
+    if msg_type != channel:
+        return False
     want = bytes.fromhex(env["signature"])
-    mac = hmac.new(secret, f"{msg_type}:{env['value']}".encode(), hashlib.sha256)
+    canonical = f"{channel}:{env['ts']}:{env['nonce']}:{env['value']}".encode()
+    mac = hmac.new(secret, canonical, hashlib.sha256)
     return hmac.compare_digest(mac.digest(), want)
 
 

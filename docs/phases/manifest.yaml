@@ -6755,31 +6755,35 @@ phases:
     summary: '[SEC-03] Evaluate ban:{ip} and BlocklistManager before DecisionCache, restrict cache to slow static enrichment signals, and always run SNIAnalyzer, RateLimiter, and BeaconingDetector per connection.'
   879a:
     name: Zero-RTT Atomic Dial/Ban Cache, 50ms Hot-Path Budget & Wired CircuitBreaker
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_879.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_879.md
     dependencies: []
     size: SMALL
     summary: '[STATE-01] Configure go-redis MaxRetries: -1 with 50ms read/write timeouts, wire CircuitBreaker.RecordFailure() with state gauge, and serve dial and bans from atomic/local in-memory caches with zero hot-path Redis RTTs.'
   879b:
     name: Wire PubSubHandler with Channel-Bound Replay-Safe HMAC, _FILE Secrets & Signed Dial
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_879.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_879.md
     dependencies:
     - 879a
     size: SMALL
     summary: '[STATE-02] Start PubSubHandler.Run in Server.Serve with channel-bound timestamped nonce-checked HMAC v2, wire DialHMACSecret into redis.New, add _FILE secret expansion in pubsub_signing.py, and fix dial_revert.py.'
   879c:
     name: Fail-Safe LoadSecurityLists, sliding_window.lua NOSCRIPT/Bounds, O(1) OffenseCounter & RDAP/LRU Fixes
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_879.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_879.md
     dependencies:
     - 879b
     size: SMALL
     summary: '[STATE-04, STATE-05, STATE-07] Preserve last-known-good lists on Redis errors, auto-reload sliding_window.lua on NOSCRIPT with TTL/ZSET/hash-tag bounds, replace OffenseCounter SCAN with O(1) subnet sets, cache RDAP lookups, and fix cache.LRU negative TTLs.'
   879d:
     name: SyncAgent Loop-Free SetRaw Apply, PEL 0 Drain, Signed TTLMS & mTLS Bounds
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_879.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_879.md
     dependencies:
     - 879c
     size: SMALL

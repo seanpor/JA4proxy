@@ -504,6 +504,31 @@ var (
 			Help: "PROXY protocol headers received from untrusted peers or while upstream_trust is disabled.",
 		},
 	)
+
+	// Phase 879a ([STATE-01]): Redis circuit breaker state (0=closed, 1=half_open, 2=open).
+	RedisCircuitState = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "ja4proxy_redis_circuit_state",
+			Help: "Redis circuit breaker state (0=closed, 1=half_open, 2=open).",
+		},
+	)
+
+	// Phase 879b ([STATE-02]): Rejected Pub/Sub control-plane messages by reason.
+	PubSubRejectedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_pubsub_messages_rejected_total",
+			Help: "Pub/Sub messages rejected by reason (missing_secret, malformed, channel_mismatch, stale_timestamp, duplicate_nonce, bad_hmac).",
+		},
+		[]string{"reason"},
+	)
+
+	// Phase 879c ([STATE-04]): Failed security-list reloads from Redis (last-known-good preserved).
+	SecurityListReloadErrorsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_security_list_reload_errors_total",
+			Help: "Security list reload failures from Redis where last-known-good sets were preserved.",
+		},
+	)
 )
 
 // Collectors returns all proxy prometheus collectors.
@@ -564,6 +589,10 @@ func Collectors() []prometheus.Collector {
 		// phase-878b/c
 		GeoIPLoadErrorsTotal,
 		ProxyProtocolUntrustedTotal,
+		// phase-879a/b/c
+		RedisCircuitState,
+		PubSubRejectedTotal,
+		SecurityListReloadErrorsTotal,
 	}
 }
 

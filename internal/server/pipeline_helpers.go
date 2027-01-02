@@ -344,15 +344,33 @@ func SeedSecurityLists(ctx context.Context, rc *redisclient.Client, cfg *config.
 }
 
 func LoadSecurityLists(ctx context.Context, rc *redisclient.Client, p *security.Pipeline) {
+	LoadSecurityListsWithConfig(ctx, rc, p, nil)
+}
+
+// LoadSecurityListsWithConfig fetches JA4 whitelist/blacklist and blocked CIDRs
+// from Redis. On ANY Redis error it preserves the previous in-memory sets and
+// increments ja4proxy_security_list_reload_errors_total (Phase 879c, [STATE-04]).
+// When cfg is non-nil, static proxy.yml whitelist/blacklist entries are always
+// unioned onto the loaded snapshot so reloads never drop configured entries.
+func LoadSecurityListsWithConfig(ctx context.Context, rc *redisclient.Client, p *security.Pipeline, cfg *config.Config) {
 	if rc == nil || p == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	wlRaw := rc.SMembers(ctx, "ja4:whitelist")
-	blRaw := rc.SMembers(ctx, "ja4:blacklist")
-	cidrRaw := rc.SMembers(ctx, "geoip:blocked_cidrs")
+	wlRaw, wlErr := rc.SMembersErr(ctx, "ja4:whitelist")
+	blRaw, blErr := rc.SMembersErr(ctx, "ja4:blacklist")
+	cidrRaw, cidrErr := rc.SMembersErr(ctx, "geoip:blocked_cidrs")
+	if wlErr != nil || blErr != nil || cidrErr != nil {
+		metrics.SecurityListReloadErrorsTotal.Inc()
+		logrus.WithFields(logrus.Fields{
+			"wl_err":   wlErr,
+			"bl_err":   blErr,
+			"cidr_err": cidrErr,
+		}).Error("security lists reload failed; preserving last-known-good in-memory sets")
+		return
+	}
 
 	wl := make(map[string]bool, len(wlRaw))
 	for _, fp := range wlRaw {
@@ -361,6 +379,14 @@ func LoadSecurityLists(ctx context.Context, rc *redisclient.Client, p *security.
 	bl := make(map[string]bool, len(blRaw))
 	for _, fp := range blRaw {
 		bl[fp] = true
+	}
+	if cfg != nil {
+		for _, fp := range cfg.Security.Whitelist {
+			wl[fp] = true
+		}
+		for _, fp := range cfg.Security.Blacklist {
+			bl[fp] = true
+		}
 	}
 
 	p.UpdateSets(wl, bl)

@@ -84,11 +84,18 @@ func SubjectIP(key string) (string, bool) {
 		rest := key[len(ex.prefix):]
 		raw := rest
 		if ex.last {
+			if strings.HasPrefix(rest, "{") {
+				if end := strings.IndexByte(rest, '}'); end > 1 {
+					rest = rest[1:end]
+				}
+			}
 			i := strings.LastIndexByte(rest, ':')
 			if i < 0 {
 				return "", false // e.g. beacon:suspects — not a per-IP key
 			}
 			raw = rest[:i]
+		} else if strings.HasPrefix(raw, "{") && strings.HasSuffix(raw, "}") {
+			raw = raw[1 : len(raw)-1]
 		}
 		addr, err := netip.ParseAddr(raw)
 		if err != nil {

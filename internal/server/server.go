@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,7 @@ type Server struct {
 	Log        *logrus.Logger
 	Pipeline   *security.Pipeline
 	Redis      *redisclient.Client
+	PubSub     *redisclient.PubSubHandler
 	GeoIP      *geoip2.Reader
 	Dispatcher *webhook.Dispatcher
 
@@ -151,7 +153,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		SeedSecurityLists(ctx, rc, cfg)
-		LoadSecurityLists(ctx, rc, p)
+		LoadSecurityListsWithConfig(ctx, rc, p, cfg)
 	}()
 
 	maxConns := cfg.Proxy.MaxConnections
@@ -230,6 +232,45 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		nodeID:           derivedID,
 	}
 
+	// Phase 879b ([STATE-02]): wire PubSubHandler for instant dial, ban, and
+	// security-list updates (started in Serve).
+	if rc != nil {
+		ps := redisclient.NewPubSubHandler(
+			rc,
+			log,
+			func() { _ = srv.Reload() },
+			func() {
+				srv.Mu.RLock()
+				cur := srv.Cfg
+				srv.Mu.RUnlock()
+				LoadSecurityListsWithConfig(context.Background(), srv.Redis, srv.Pipeline, cur)
+			},
+		)
+		ps.SetHMACSecret(cfg.Redis.PubSubHMACSecret)
+		ps.OnDialChange = func(val string) {
+			if d, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
+				srv.Pipeline.SetCachedDial(d)
+			} else {
+				srv.Pipeline.SetCachedDial(srv.Redis.GetDial(context.Background()))
+			}
+		}
+		ps.OnBanChange = func(val string) {
+			val = strings.TrimSpace(val)
+			if strings.HasPrefix(val, "del:") {
+				srv.Pipeline.DeleteLocalBan(strings.TrimPrefix(val, "del:"))
+				return
+			}
+			if idx := strings.IndexByte(val, '='); idx > 0 {
+				srv.Pipeline.SetLocalBan(val[:idx], val[idx+1:], 0)
+				return
+			}
+			if val != "" {
+				srv.Pipeline.SetLocalBan(val, "manual", 0)
+			}
+		}
+		srv.PubSub = ps
+	}
+
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -270,6 +311,9 @@ func (s *Server) Serve(ctx context.Context) {
 	// for minimal test servers constructed without a pipeline.
 	if s.Pipeline != nil {
 		s.Pipeline.StartBackgroundWorkers(ctx)
+	}
+	if s.PubSub != nil {
+		go s.PubSub.Run(ctx)
 	}
 	s.StartStreamEventWorkers(ctx)
 	go s.StartIntegrityWorker(ctx)
@@ -789,7 +833,10 @@ func (s *Server) Reload() error {
 	s.StreamHMACSecret = newCfg.Webhooks.StreamHMACSecret
 	s.streamHMACSecret = newCfg.Webhooks.StreamHMACSecret
 	s.Mu.Unlock()
-	LoadSecurityLists(context.Background(), s.Redis, s.Pipeline)
+	if s.PubSub != nil {
+		s.PubSub.SetHMACSecret(newCfg.Redis.PubSubHMACSecret)
+	}
+	LoadSecurityListsWithConfig(context.Background(), s.Redis, s.Pipeline, newCfg)
 	metrics.ConfigReloadsTotal.Inc()
 	UpdateTLSCertExpiryGauge(os.Getenv("JA4PROXY_TLS_CERT_FILE"), s.Log)
 	s.ReloadTrustedCIDRs(context.Background(), newCfg)

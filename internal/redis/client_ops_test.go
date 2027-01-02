@@ -450,10 +450,15 @@ func TestClient_SlidingWindowCount_NoSHA(t *testing.T) {
 	c, mr := newTestClient(t)
 	defer mr.Close()
 
+	// Phase 879c ([STATE-05]): empty SHA triggers automatic SCRIPT LOAD + execute
+	// when Redis is reachable instead of permanently disabling rate limiting.
 	c.ZeroSlidingWinSHAForTest()
 	count := c.SlidingWindowCount(context.Background(), "rate:test", 60, 120)
-	if count != 0 {
-		t.Errorf("SlidingWindowCount with no SHA: got %d, want 0", count)
+	if count != 1 {
+		t.Errorf("SlidingWindowCount with empty SHA: got %d, want 1 (auto-reloaded)", count)
+	}
+	if c.SlidingWinSHAForTest() == "" {
+		t.Error("expected sliding_window.lua SHA to be reloaded")
 	}
 }
 

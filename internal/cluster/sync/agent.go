@@ -52,22 +52,51 @@ type DialResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
+const (
+	syncMaxInboundConns  = 64
+	syncConnDeadline     = 10 * time.Second
+	syncMaxFrameBytes    = 1 << 20 // 1 MiB
+	syncMaxEventAgeMilli = 5 * 60 * 1000
+)
+
 type SyncAgent struct {
 	cfg *config.Config
 	rc  *redis.Client
 	log *logrus.Entry
 	ctx context.Context
 
-	privKey ed25519.PrivateKey
-	pubKey  ed25519.PublicKey
+	privKey    ed25519.PrivateKey
+	pubKey     ed25519.PublicKey
+	inboundSem chan struct{}
 }
 
 func NewSyncAgent(cfg *config.Config, rc *redis.Client, log *logrus.Entry) *SyncAgent {
 	return &SyncAgent{
-		cfg: cfg,
-		rc:  rc,
-		log: log,
+		cfg:        cfg,
+		rc:         rc,
+		log:        log,
+		inboundSem: make(chan struct{}, syncMaxInboundConns),
 	}
+}
+
+func (a *SyncAgent) acquireInboundSlot() bool {
+	if a.inboundSem == nil {
+		return true
+	}
+	select {
+	case a.inboundSem <- struct{}{}:
+		return true
+	default:
+		metrics.SyncErrorsTotal.WithLabelValues("conn_limit").Inc()
+		return false
+	}
+}
+
+func (a *SyncAgent) releaseInboundSlot() {
+	if a.inboundSem == nil {
+		return
+	}
+	<-a.inboundSem
 }
 
 func (a *SyncAgent) Start(ctx context.Context) error {
@@ -133,12 +162,20 @@ func (a *SyncAgent) startListener() error {
 				continue
 			}
 		}
-		go a.handleInbound(conn)
+		if !a.acquireInboundSlot() {
+			_ = conn.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer a.releaseInboundSlot()
+			a.handleInbound(c)
+		}(conn)
 	}
 }
 
 func (a *SyncAgent) handleInbound(conn net.Conn) {
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(syncConnDeadline))
 	tlsConn, ok := conn.(*tls.Conn)
 	if !ok {
 		return
@@ -156,8 +193,9 @@ func (a *SyncAgent) handleInbound(conn net.Conn) {
 	}
 	peerCN := state.PeerCertificates[0].Subject.CommonName
 
-	dec := json.NewDecoder(tlsConn)
+	dec := json.NewDecoder(io.LimitReader(tlsConn, syncMaxFrameBytes))
 	for {
+		_ = tlsConn.SetDeadline(time.Now().Add(syncConnDeadline))
 		var event SyncEvent
 		if err := dec.Decode(&event); err != nil {
 			if err == io.EOF {
@@ -179,6 +217,15 @@ func (a *SyncAgent) handleInbound(conn net.Conn) {
 }
 
 func (a *SyncAgent) verifyInboundEvent(event SyncEvent, peerCN string) bool {
+	// 0. Drop empty/self-origin events (Phase 879d, [STATE-03]).
+	if event.OriginDC == "" || event.OriginDC == a.cfg.Sync.DCID {
+		return false
+	}
+	if event.TTLMS < 0 {
+		a.log.WithField("ttl_ms", event.TTLMS).Warn("sync: negative ttl_ms - rejecting event")
+		return false
+	}
+
 	// 1. Peer-CN Identity Mapping
 	if event.OriginDC != peerCN {
 		a.log.WithFields(logrus.Fields{
@@ -188,7 +235,7 @@ func (a *SyncAgent) verifyInboundEvent(event SyncEvent, peerCN string) bool {
 		return false
 	}
 
-	// 2. Cryptographic Signature (Ed25519) - Robust JSON verification
+	// 2. Cryptographic Signature (Ed25519) - covers TTLMS
 	if !a.verifySignature(event) {
 		a.log.WithFields(logrus.Fields{
 			"key": event.Key,
@@ -197,10 +244,10 @@ func (a *SyncAgent) verifyInboundEvent(event SyncEvent, peerCN string) bool {
 		return false
 	}
 
-	// 3. Semantic Validation (Clock Drift)
+	// 3. Semantic Validation (Clock Drift & 5m Replay Window)
 	now := time.Now().UnixNano() / 1e6
-	if event.OriginTS > (now + 60000) {
-		a.log.WithField("ts", event.OriginTS).Warn("sync: future timestamp - rejecting event")
+	if event.OriginTS > (now+60000) || (now-event.OriginTS) > syncMaxEventAgeMilli {
+		a.log.WithField("ts", event.OriginTS).Warn("sync: out-of-window timestamp - rejecting event")
 		return false
 	}
 	metrics.SyncPeerSkewSeconds.WithLabelValues(event.OriginDC).Set(float64(now-event.OriginTS) / 1000.0)
@@ -237,12 +284,20 @@ func (a *SyncAgent) startDialRPCListener() error {
 				continue
 			}
 		}
-		go a.handleDialRPC(conn)
+		if !a.acquireInboundSlot() {
+			_ = conn.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer a.releaseInboundSlot()
+			a.handleDialRPC(c)
+		}(conn)
 	}
 }
 
 func (a *SyncAgent) handleDialRPC(conn net.Conn) {
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(syncConnDeadline))
 	tlsConn, ok := conn.(*tls.Conn)
 	if !ok {
 		return
@@ -259,14 +314,19 @@ func (a *SyncAgent) handleDialRPC(conn net.Conn) {
 	peerCN := state.PeerCertificates[0].Subject.CommonName
 
 	var req DialRequest
-	if err := json.NewDecoder(tlsConn).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(tlsConn, syncMaxFrameBytes)).Decode(&req); err != nil {
 		_ = json.NewEncoder(tlsConn).Encode(DialResponse{OK: false, Error: "decode failed"})
 		return
 	}
 
 	// Security: Identity & Integrity Validation
-	if req.OriginDC != peerCN {
+	if req.OriginDC == "" || req.OriginDC == a.cfg.Sync.DCID || req.OriginDC != peerCN {
 		_ = json.NewEncoder(tlsConn).Encode(DialResponse{OK: false, Error: "DC ID mismatch"})
+		return
+	}
+	now := time.Now().UnixNano() / 1e6
+	if req.OriginTS > (now+60000) || (now-req.OriginTS) > syncMaxEventAgeMilli {
+		_ = json.NewEncoder(tlsConn).Encode(DialResponse{OK: false, Error: "stale timestamp"})
 		return
 	}
 
@@ -281,7 +341,7 @@ func (a *SyncAgent) handleDialRPC(conn net.Conn) {
 	}
 
 	ctx := context.Background()
-	a.rc.Set(ctx, "config:dial", fmt.Sprintf("%d", req.Dial), 0)
+	_ = a.rc.SetRaw(ctx, "config:dial", fmt.Sprintf("%d", req.Dial), 0)
 	a.log.WithFields(logrus.Fields{
 		"dial": req.Dial,
 		"dc":   req.OriginDC,
@@ -291,11 +351,16 @@ func (a *SyncAgent) handleDialRPC(conn net.Conn) {
 }
 
 func (a *SyncAgent) processInbound(event SyncEvent) {
+	if event.OriginDC == "" || event.OriginDC == a.cfg.Sync.DCID {
+		return
+	}
+	if event.TTLMS < 0 {
+		return
+	}
 	allowed := strings.HasPrefix(event.Key, "ban:") ||
 		strings.HasPrefix(event.Key, "ja4:whitelist") ||
 		strings.HasPrefix(event.Key, "ja4:blacklist") ||
-		event.Key == "config:dial" ||
-		event.Key == "test-zset"
+		event.Key == "config:dial"
 
 	if !allowed {
 		a.log.WithField("key", event.Key).Warn("sync: forbidden key in inbound event - rejecting")
@@ -311,15 +376,15 @@ func (a *SyncAgent) processInbound(event SyncEvent) {
 
 	switch event.Op {
 	case "set":
-		a.rc.Set(ctx, event.Key, event.Value, time.Duration(event.TTLMS)*time.Millisecond)
+		_ = a.rc.SetRaw(ctx, event.Key, event.Value, time.Duration(event.TTLMS)*time.Millisecond)
 	case "sadd":
-		a.rc.SAdd(ctx, event.Key, event.Value)
+		_ = a.rc.SAddRaw(ctx, event.Key, event.Value)
 		if strings.HasSuffix(event.Key, ":removals") {
 			baseKey := strings.TrimSuffix(event.Key, ":removals")
-			a.rc.SRem(ctx, baseKey, event.Value)
+			_ = a.rc.SRemRaw(ctx, baseKey, event.Value)
 		}
 	case "srem":
-		a.rc.SRem(ctx, event.Key, event.Value)
+		_ = a.rc.SRemRaw(ctx, event.Key, event.Value)
 	case "zadd":
 		// Value is "score:member" — split on first colon (score is always a float, no colons)
 		score := 0.0
@@ -330,7 +395,7 @@ func (a *SyncAgent) processInbound(event SyncEvent) {
 				member = event.Value[idx+1:]
 			}
 		}
-		a.rc.ZAdd(ctx, event.Key, score, member)
+		_ = a.rc.ZAddRaw(ctx, event.Key, score, member)
 	}
 }
 
@@ -350,6 +415,9 @@ func (a *SyncAgent) runPeerReplicationLoop(peerAddr string) error {
 		"stream": stream,
 		"group":  group,
 	}).Info("sync: peer replication loop started")
+
+	// Drain any previously un-ACKed PEL messages on startup (Phase 879d, [STATE-03]).
+	a.handlePendingMessages(peerAddr, stream, group, consumer)
 
 	for {
 		select {
@@ -434,17 +502,55 @@ func (a *SyncAgent) runPeerReplicationLoop(peerAddr string) error {
 }
 
 func (a *SyncAgent) handlePendingMessages(peerAddr, stream, group, consumer string) {
-	msgs, err := a.rc.XReadGroup(a.ctx, &goredis.XReadGroupArgs{
-		Group:    group,
-		Consumer: consumer,
-		Streams:  []string{stream, "0"}, // Get pending messages
-		Count:    1,
-		Block:    1 * time.Second,
-	})
-	if err != nil || len(msgs) == 0 {
-		return
+	for {
+		msgs, err := a.rc.XReadGroup(a.ctx, &goredis.XReadGroupArgs{
+			Group:    group,
+			Consumer: consumer,
+			Streams:  []string{stream, "0"},
+			Count:    50,
+		})
+		if err != nil || len(msgs) == 0 || len(msgs[0].Messages) == 0 {
+			return
+		}
+		for _, msg := range msgs[0].Messages {
+			op, _ := msg.Values["op"].(string)
+			key, _ := msg.Values["key"].(string)
+			value, _ := msg.Values["value"].(string)
+			if op == "" || key == "" {
+				metrics.SyncErrorsTotal.WithLabelValues("malformed_pel").Inc()
+				_ = a.rc.XAck(a.ctx, stream, group, msg.ID)
+				continue
+			}
+			event := SyncEvent{
+				Op:       op,
+				Key:      key,
+				Value:    value,
+				OriginDC: a.cfg.Sync.DCID,
+			}
+			if tsVal, ok := msg.Values["origin_ts"]; ok {
+				if ts, ok2 := tsVal.(string); ok2 {
+					event.OriginTS, _ = strconv.ParseInt(ts, 10, 64)
+				} else if ts, ok2 := tsVal.(int64); ok2 {
+					event.OriginTS = ts
+				}
+			}
+			if ttlVal, ok := msg.Values["ttl_ms"]; ok {
+				if ttl, ok2 := ttlVal.(string); ok2 {
+					event.TTLMS, _ = strconv.ParseInt(ttl, 10, 64)
+				} else if ttl, ok2 := ttlVal.(int64); ok2 {
+					event.TTLMS = ttl
+				}
+			}
+			a.signEvent(&event)
+			if err := a.deliverToPeer(peerAddr, event); err != nil {
+				metrics.SyncErrorsTotal.WithLabelValues("replication").Inc()
+				metrics.SyncWANConnected.WithLabelValues(peerAddr).Set(0)
+				return
+			}
+			_ = a.rc.XAck(a.ctx, stream, group, msg.ID)
+			metrics.SyncWANConnected.WithLabelValues(peerAddr).Set(1)
+		}
 	}
-	// The loop in runPeerReplicationLoop will pick it up on the next iteration via ">" or "0"
 }
 
 func (a *SyncAgent) deliverToPeer(addr string, event SyncEvent) error {
@@ -634,14 +740,16 @@ func (a *SyncAgent) loadIntegrityKeys() error {
 }
 
 func (a *SyncAgent) signEvent(e *SyncEvent) {
-	// Sign JSON-encoded canonical bytes to prevent delimiter injection
+	// Sign JSON-encoded canonical bytes (including TTLMS) to prevent delimiter
+	// injection or TTL-stripping attacks (Phase 879d, [STATE-03]).
 	sigData := struct {
 		Op       string `json:"op"`
 		Key      string `json:"key"`
 		Value    string `json:"value"`
 		OriginTS int64  `json:"origin_ts"`
 		OriginDC string `json:"origin_dc"`
-	}{e.Op, e.Key, e.Value, e.OriginTS, e.OriginDC}
+		TTLMS    int64  `json:"ttl_ms"`
+	}{e.Op, e.Key, e.Value, e.OriginTS, e.OriginDC, e.TTLMS}
 
 	payload, _ := json.Marshal(sigData)
 	sig := ed25519.Sign(a.privKey, payload)
@@ -663,7 +771,8 @@ func (a *SyncAgent) verifySignature(e SyncEvent) bool {
 		Value    string `json:"value"`
 		OriginTS int64  `json:"origin_ts"`
 		OriginDC string `json:"origin_dc"`
-	}{e.Op, e.Key, e.Value, e.OriginTS, e.OriginDC}
+		TTLMS    int64  `json:"ttl_ms"`
+	}{e.Op, e.Key, e.Value, e.OriginTS, e.OriginDC, e.TTLMS}
 
 	payload, _ := json.Marshal(sigData)
 	return ed25519.Verify(a.pubKey, payload, sig)

@@ -35,10 +35,20 @@ func New(cap int) *LRU {
 	}
 }
 
-// Set stores a value with a TTL. TTL=0 means no expiry.
+// Set stores a value with a TTL. TTL=0 means no expiry. Strictly negative
+// TTLs are ignored (and evict any existing entry for key) so callers can never
+// accidentally create immortal entries (Phase 879c, [STATE-07]).
 func (c *LRU) Set(key string, value interface{}, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if ttl < 0 {
+		if el, ok := c.items[key]; ok {
+			c.order.Remove(el)
+			delete(c.items, key)
+		}
+		return
+	}
 
 	var expires time.Time
 	if ttl > 0 {
@@ -88,6 +98,14 @@ func (c *LRU) Delete(key string) {
 		c.order.Remove(el)
 		delete(c.items, key)
 	}
+}
+
+// Clear removes all entries from the cache (Phase 879c, [STATE-07]).
+func (c *LRU) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.items = make(map[string]*list.Element, c.cap)
+	c.order.Init()
 }
 
 // Len returns the number of items currently in the cache.
