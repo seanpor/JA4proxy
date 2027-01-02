@@ -21,9 +21,11 @@ thought about, which is worse than stale text someone once did.
 
 from __future__ import annotations
 
+import json
+from datetime import date
 from pathlib import Path
 
-from scripts import render_waivers
+from scripts import refresh_trivyignore_justifications, render_waivers
 from scripts.refresh_trivyignore_justifications import refresh
 
 
@@ -131,3 +133,88 @@ def test_render_waivers_is_deterministic():
     first = render_waivers.render_all(registry)
     second = render_waivers.render_all(registry)
     assert {p.name: t for p, t in first.items()} == {p.name: t for p, t in second.items()}
+
+
+def test_refresh_sees_medium_findings(tmp_path: Path) -> None:
+    """Carrier claims must be measured across the full waiver severity band.
+
+    The workflow now scans MEDIUM as well as HIGH/CRITICAL; a MEDIUM-only CVE
+    left the old HIGH/CRITICAL default blind, so its stale carrier claim was
+    never corrected.
+    """
+    registry_path = tmp_path / "waivers.yaml"
+    registry_path.write_text(
+        "version: 1\n"
+        "policy:\n"
+        "  max_window_days: 90\n"
+        "waivers:\n"
+        "  - id: CVE-2026-1111\n"
+        "    scope: third-party\n"
+        "    severity: MEDIUM\n"
+        "    source: trivy\n"
+        '    carriers: ["old:1.0"]\n'
+        "    rationale: test\n"
+        "    created: 2026-01-01\n"
+        "    expires: 2026-03-01\n",
+        encoding="utf-8",
+    )
+    scans = tmp_path / "scans"
+    scans.mkdir()
+    (scans / "alloy.json").write_text(
+        json.dumps(
+            {
+                "ArtifactName": "alloy:v1.23.0",
+                "Results": [
+                    {
+                        "Vulnerabilities": [
+                            {
+                                "VulnerabilityID": "CVE-2026-1111",
+                                "Severity": "MEDIUM",
+                                "PkgName": "p",
+                            }
+                        ]
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc = refresh_trivyignore_justifications.main(
+        ["--registry", str(registry_path), "--scan-dir", str(scans), "--check"]
+    )
+    assert rc == 1
+
+
+def test_render_waivers_refresh_carriers_sees_medium_findings(tmp_path: Path) -> None:
+    scans = tmp_path / "scans"
+    scans.mkdir()
+    (scans / "alloy.json").write_text(
+        json.dumps(
+            {
+                "ArtifactName": "alloy:v1.23.0",
+                "Results": [
+                    {
+                        "Vulnerabilities": [
+                            {
+                                "VulnerabilityID": "CVE-2026-1111",
+                                "Severity": "MEDIUM",
+                                "PkgName": "p",
+                            }
+                        ]
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    reg = _reg(
+        {
+            **_entry("CVE-2026-1111", ["old:1.0"]),
+            "severity": "MEDIUM",
+        }
+    )
+
+    changed = render_waivers.refresh_carriers(reg, scans, date(2026, 1, 2))
+    assert changed == 1
+    assert reg["waivers"][0]["carriers"] == ["alloy:v1.23.0"]

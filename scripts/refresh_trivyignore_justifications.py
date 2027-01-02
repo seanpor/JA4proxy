@@ -86,7 +86,9 @@ def main(argv: List[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        _severity, carriers_by_cve = scan_dir_findings(args.scan_dir)
+        _severity, carriers_by_cve = scan_dir_findings(
+            args.scan_dir, severities=render_waivers.SEVERITIES
+        )
     except ValueError as exc:
         print(f"✗ {exc}", file=sys.stderr)
         return 2

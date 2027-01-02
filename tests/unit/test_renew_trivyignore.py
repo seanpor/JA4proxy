@@ -179,6 +179,14 @@ def test_classify_handles_entry_with_no_declared_carriers() -> None:
     assert renew_trivyignore.classify(entry, {}, set()) == "dead"
 
 
+def test_measure_carriers_includes_medium_findings(tmp_path: Path) -> None:
+    """MEDIUM waivers must not be classified dead just because the old scan
+    band was HIGH/CRITICAL; the workflow now scans MEDIUM too."""
+    scan = _scan_dir(tmp_path, {"grafana/grafana:13.4.1-ubuntu": {"CVE-MED": "MEDIUM"}})
+    carriers, _scanned = renew_trivyignore.measure_carriers(scan)
+    assert carriers["CVE-MED"] == ["grafana/grafana:13.4.1-ubuntu"]
+
+
 def test_measure_carriers_reports_images_that_carried_nothing() -> None:
     """An image with zero findings contributes no carrier entries, so the scanned
     set must be recovered from the report's ArtifactName — otherwise a clean

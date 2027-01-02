@@ -220,6 +220,38 @@ def test_low_and_medium_findings_are_ignored(tmp_path: Path) -> None:
     assert set(severity) == {"CVE-H"}
 
 
+def test_medium_waiver_is_not_reported_dead_by_the_high_critical_canary(
+    tmp_path: Path, capsys
+) -> None:
+    """A MEDIUM waiver is not dead just because the HIGH/CRITICAL scan cannot see it.
+
+    The rendered ignorefile annotates each entry with `# Severity: ...`; the
+    drift canary scans HIGH/CRITICAL only, so it must compare only HIGH/CRITICAL
+    waivers (and not flood the daily issue with every MEDIUM entry).
+    """
+    scans = tmp_path / "scans"
+    scans.mkdir()
+    _report(scans, "img", [("CVE-2026-1111", "HIGH")])
+    ign = tmp_path / ".trivyignore.third-party"
+    ign.write_text(
+        "# why no fix\n"
+        "# Severity: HIGH\n"
+        "CVE-2026-1111 exp:2026-08-26\n"
+        "\n"
+        "# why no fix\n"
+        "# Severity: MEDIUM\n"
+        "CVE-2026-2222 exp:2026-08-26\n",
+        encoding="utf-8",
+    )
+
+    rc = main(["--scan-dir", str(scans), "--ignorefile", str(ign)])
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "CVE-2026-2222" not in out
+    assert "no gaps, no dead entries" in out
+
+
 def test_empty_scan_dir_is_an_error_not_a_pass(tmp_path: Path) -> None:
     """No reports means the scan did not run.
 

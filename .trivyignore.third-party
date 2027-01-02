@@ -29,43 +29,6 @@
 #   without evidence.
 # =============================================================================
 
-# Ubuntu 24.04 glibc (libc-bin) vulnerability in pinned Grafana container.
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}); upstream publisher must rebuild with libc-bin
-# >= 2.39-0ubuntu8.13. (Alloy v1.22.1 cleared this CVE.)
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on Ubuntu with libc-bin >=
-# 2.39-0ubuntu8.13
-CVE-2026-100290 exp:2027-03-09
-
-# Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
-# containers (no upstream Ubuntu fix published). Both bind strictly to
-# internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana and Alloy rebuild on patched Ubuntu
-# gcc-14-base
-CVE-2026-102010 exp:2027-03-09
-
-# Ubuntu 24.04 curl (8.5.0-2ubuntu10.16) vulnerability in pinned
-# grafana/grafana:13.4.1-ubuntu container (no upstream Ubuntu fix published).
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}).
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on patched Ubuntu curl
-CVE-2026-111951 exp:2027-03-13
-
 # Ubuntu 24.04 librtmp1 vulnerability in pinned Grafana container (no upstream
 # Ubuntu fix published). Grafana binds strictly to internal
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
@@ -93,6 +56,7 @@ CVE-2026-112061 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -105,6 +69,7 @@ CVE-2026-114690 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -117,6 +82,7 @@ CVE-2026-114691 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -129,6 +95,7 @@ CVE-2026-115455 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -136,24 +103,12 @@ CVE-2026-115455 exp:2027-03-09
 # gcc-14-base
 CVE-2026-115456 exp:2027-03-09
 
-# Ubuntu 24.04 glibc (libc-bin) vulnerability in pinned Grafana container.
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}); upstream publisher must rebuild with libc-bin
-# >= 2.39-0ubuntu8.13. (Alloy v1.22.1 cleared this CVE.)
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on Ubuntu with libc-bin >=
-# 2.39-0ubuntu8.13
-CVE-2026-115819 exp:2027-03-09
-
 # Ubuntu 24.04 libssl3t64 vulnerability in pinned Grafana and Alloy containers
 # (no upstream Ubuntu fix published). Both bind strictly to internal
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -166,6 +121,7 @@ CVE-2026-120666 exp:2027-03-09
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -178,91 +134,19 @@ CVE-2026-121481 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
 # Re-check when: upstream Grafana and Alloy rebuild on patched Ubuntu libc-bin
 CVE-2026-121757 exp:2027-03-09
 
-# Ubuntu 24.04 glibc (libc-bin) vulnerability in pinned Grafana container.
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}); upstream publisher must rebuild with libc-bin
-# >= 2.39-0ubuntu8.13. (Alloy v1.22.1 cleared this CVE.)
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on Ubuntu with libc-bin >=
-# 2.39-0ubuntu8.13
-CVE-2026-121758 exp:2027-03-09
-
-# Ubuntu 24.04 libsystemd0 vulnerability in pinned Grafana and Alloy
-# containers (no upstream Ubuntu fix published). Both bind strictly to
-# internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana and Alloy rebuild on patched Ubuntu
-# libsystemd0
-CVE-2026-121876 exp:2027-03-09
-
-# Ubuntu 24.04 glibc (libc-bin) vulnerability in pinned Grafana container.
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}); upstream publisher must rebuild with libc-bin
-# >= 2.39-0ubuntu8.13. (Alloy v1.22.1 cleared this CVE.)
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on Ubuntu with libc-bin >=
-# 2.39-0ubuntu8.13
-CVE-2026-124024 exp:2027-03-09
-
-# Ubuntu 24.04 curl (8.5.0-2ubuntu10.16) vulnerability in pinned
-# grafana/grafana:13.4.1-ubuntu container (no upstream Ubuntu fix published).
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}).
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on patched Ubuntu curl
-CVE-2026-124334 exp:2027-03-13
-
-# Ubuntu 24.04 libzstd1 vulnerability in pinned Grafana container (fixed in
-# 1.5.5+dfsg2-2ubuntu0.1). Grafana binds strictly to internal
-# loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on Ubuntu with libzstd1 >=
-# 1.5.5+dfsg2-2ubuntu0.1
-CVE-2026-124851 exp:2027-03-09
-
-# Ubuntu 24.04 curl (8.5.0-2ubuntu10.16) vulnerability in pinned
-# grafana/grafana:13.4.1-ubuntu container (no upstream Ubuntu fix published).
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}).
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on patched Ubuntu curl
-CVE-2026-125700 exp:2027-03-13
-
 # Ubuntu 24.04 gcc-14-base vulnerability in pinned Grafana and Alloy
 # containers (no upstream Ubuntu fix published). Both bind strictly to
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -270,24 +154,12 @@ CVE-2026-125700 exp:2027-03-13
 # gcc-14-base
 CVE-2026-125709 exp:2027-03-09
 
-# Ubuntu 24.04 glibc (libc-bin) vulnerability in pinned Grafana container.
-# Grafana binds strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}); upstream publisher must rebuild with libc-bin
-# >= 2.39-0ubuntu8.13. (Alloy v1.22.1 cleared this CVE.)
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on Ubuntu with libc-bin >=
-# 2.39-0ubuntu8.13
-CVE-2026-126765 exp:2027-03-09
-
 # Ubuntu 24.04 libgnutls30t64 vulnerability in pinned Grafana and Alloy
 # containers (no upstream Ubuntu fix published). Both bind strictly to
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -300,6 +172,7 @@ CVE-2026-127039 exp:2027-03-09
 # internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -319,20 +192,6 @@ CVE-2026-127040 exp:2027-03-09
 # go.opentelemetry.io/otel/sdk >= 1.47.0
 CVE-2026-128085 exp:2027-03-09
 
-# glibc (libc-bin/libc6) vulnerability in Ubuntu 24.04 base layers (fixed in
-# 2.39-0ubuntu8.13). grafana/grafana:13.4.1-ubuntu is the latest published
-# upstream tag. Grafana binds strictly to internal loopback/monitoring
-# networks (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted external exposure;
-# upstream publisher must rebuild on patched Ubuntu packages.
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: HIGH
-# Re-check when: upstream Grafana tag rebuilds on Ubuntu base with libc6 >=
-# 2.39-0ubuntu8.13
-CVE-2026-136270 exp:2027-03-09
-
 # Ubuntu 24.04 glibc (libc-bin/libc6 2.39-0ubuntu8.12 / .13) vulnerability in
 # grafana/alloy:v1.23.0 and grafana/grafana:13.4.1-ubuntu (no upstream Ubuntu
 # fix published). Both bind strictly to internal loopback/monitoring networks
@@ -346,16 +205,17 @@ CVE-2026-136270 exp:2027-03-09
 # Re-check when: upstream Alloy and Grafana rebuild on patched Ubuntu libc-bin
 CVE-2026-145112 exp:2027-03-16
 
-# Ubuntu 24.04 perl-base (5.38.2-3.2ubuntu0.7) vulnerability in
-# grafana/alloy:v1.23.0 (no upstream Ubuntu fix published). Alloy binds
-# strictly to internal loopback/monitoring networks
-# (${AGENT_BIND_IP:-127.0.0.1}).
+# Ubuntu 24.04 perl-base (5.38.2-3.2ubuntu0.7) vulnerability in pinned Grafana
+# and Alloy containers (no upstream Ubuntu fix published). Both bind strictly
+# to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
 #   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+#   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
-# Re-check when: upstream Alloy rebuilds on patched Ubuntu perl-base
+# Re-check when: upstream Grafana and Alloy rebuild on patched Ubuntu
+# perl-base
 CVE-2026-148636 exp:2027-03-13
 
 # Ubuntu shadow (login/passwd 1:4.13+dfsg1-4ubuntu3.2) vulnerability; Ubuntu
@@ -380,6 +240,77 @@ CVE-2026-148636 exp:2027-03-13
 # 1:4.13+dfsg1-4ubuntu3.4
 CVE-2026-150246 exp:2027-03-24
 
+# OpenTelemetry-Go OTLP retry loop duration overflow (fixed in exporter 1.48.0
+# / log exporter 0.24.0) in bundled third-party monitoring binaries.
+# Exploitation requires control of a retryable collector response or an
+# intermediary and a synchronous exporter without a deadline. All carriers are
+# pinned upstream tags bound strictly to internal loopback/monitoring networks
+# (${AGENT_BIND_IP:-127.0.0.1}) with no untrusted network ingress. Checked
+# Docker Hub on 2027-01-02: every pinned tag is the newest stable release
+# (Alloy v1.23.0, Grafana 13.4.1-ubuntu, Loki 3.7.11, Alertmanager v0.35.1,
+# Prometheus v3.17.0), so the fix only reaches us when each publisher rebuilds
+# with the patched exporters.
+#
+# Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+#   - grafana/grafana:13.4.1-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: MEDIUM
+# Re-check when: upstream monitoring images rebuild with OpenTelemetry-Go
+# exporters >= 1.48.0 / log exporters >= 0.24.0
+CVE-2026-162186 exp:2027-04-02
+
+# OpenTelemetry-Go OTLP protobuf string-field conversion accepts invalid
+# UTF-8, causing the whole export batch to fail marshaling and telemetry loss
+# (fixed in exporter 1.48.0 / log exporter 0.24.0). Impact is loss of
+# telemetry batches; application requests continue and there is no compromise
+# or disclosure. All carriers are pinned upstream monitoring images bound
+# strictly to internal loopback/monitoring networks
+# (${AGENT_BIND_IP:-127.0.0.1}). Checked Docker Hub on 2027-01-02: every
+# pinned tag is the newest stable release (Alloy v1.23.0, Grafana
+# 13.4.1-ubuntu, Loki 3.7.11, Alertmanager v0.35.1, Prometheus v3.17.0), so
+# the fix only reaches us when each publisher rebuilds with the patched
+# exporters.
+#
+# Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+#   - grafana/grafana:13.4.1-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: MEDIUM
+# Re-check when: upstream monitoring images rebuild with OpenTelemetry-Go
+# exporters >= 1.48.0 / log exporters >= 0.24.0
+CVE-2026-162188 exp:2027-04-02
+
+# Malformed OTEL_EXPORTER_OTLP_*_HEADERS settings can expose credential values
+# in OpenTelemetry-Go exporter configuration errors written to stderr (fixed
+# in exporter 1.48.0 / log exporter 0.24.0). Requires a malformed
+# credential-bearing environment setting plus an actor able to read container
+# logs; OTLP traffic cannot reach the parser. All carriers are pinned upstream
+# monitoring images bound strictly to internal loopback/monitoring networks
+# (${AGENT_BIND_IP:-127.0.0.1}). Checked Docker Hub on 2027-01-02: every
+# pinned tag is the newest stable release (Alloy v1.23.0, Grafana
+# 13.4.1-ubuntu, Loki 3.7.11, Alertmanager v0.35.1, Prometheus v3.17.0), so
+# the fix only reaches us when each publisher rebuilds with the patched
+# exporters.
+#
+# Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+#   - grafana/grafana:13.4.1-ubuntu
+#   - grafana/loki:3.7.11
+#   - prom/alertmanager:v0.35.1
+#   - prom/prometheus:v3.17.0
+# Reachability: internal-monitoring-only
+# Severity: MEDIUM
+# Re-check when: upstream monitoring images rebuild with OpenTelemetry-Go
+# exporters >= 1.48.0 / log exporters >= 0.24.0
+CVE-2026-162195 exp:2027-04-02
+
 # Vendored github.com/grafana/loki/v3 path traversal dependency in
 # grafana/alloy:v1.23.0 (newest published upstream tag). Alloy binds strictly
 # to internal loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}) with
@@ -396,25 +327,33 @@ CVE-2026-21726 exp:2027-03-16
 # DoS in the Grafana Tempo query parser. We do not deploy or configure Tempo
 # as a query source for Grafana, so the affected path is unreachable. Each
 # carrier is a pinned third-party image we cannot rebuild, so the fix only
-# reaches us when the publisher ships a new tag.
+# reaches us when the publisher ships a new tag. Re-affirmed 2027-01-01: the
+# latest stable grafana/grafana tag (v13.4.1, 13.4.1-ubuntu, published
+# 2026-12-22) still vendors github.com/grafana/tempo
+# v1.5.1-0.20260910130453-bcfe9f230c1d, with fixes published in Tempo 2.8.4 /
+# 2.9.2 / 2.10.2; no stable tag clears it yet.
 #
 # Carriers:
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: HIGH
 # Re-check when: grafana/grafana ships a tag with the Tempo parser fixed
-CVE-2026-21728 exp:2027-01-05
+CVE-2026-21728 exp:2027-04-01
 
 # Info disclosure in Tempo. Tempo integration is not deployed or used in our
 # configuration. Pinned third-party image we cannot rebuild; the fix only
-# reaches us when the publisher ships a new tag.
+# reaches us when the publisher ships a new tag. Re-affirmed 2027-01-01: the
+# latest stable grafana/grafana tag (v13.4.1, 13.4.1-ubuntu, published
+# 2026-12-22) still vendors github.com/grafana/tempo
+# v1.5.1-0.20260910130453-bcfe9f230c1d, with the fix published in Tempo
+# 2.10.3; no stable tag clears it yet.
 #
 # Carriers:
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: HIGH
 # Re-check when: grafana/grafana ships a tag with the Tempo fix
-CVE-2026-28377 exp:2027-01-05
+CVE-2026-28377 exp:2027-04-01
 
 # Ubuntu 24.04 perl-base vulnerability in pinned Grafana and Alloy containers
 # (no upstream Ubuntu fix published). Both bind strictly to internal
@@ -428,18 +367,6 @@ CVE-2026-28377 exp:2027-01-05
 # Re-check when: upstream Grafana and Alloy rebuild on patched Ubuntu
 # perl-base
 CVE-2026-40558 exp:2027-03-09
-
-# Ubuntu 24.04 bsdutils vulnerability in pinned Grafana container (fixed in
-# 2.39.3-9ubuntu6.7). Grafana binds strictly to internal loopback/monitoring
-# networks (${AGENT_BIND_IP:-127.0.0.1}).
-#
-# Carriers:
-#   - grafana/grafana:13.4.1-ubuntu
-# Reachability: internal-monitoring-only
-# Severity: MEDIUM
-# Re-check when: upstream Grafana rebuilds on Ubuntu with bsdutils >=
-# 2.39.3-9ubuntu6.7
-CVE-2026-76642 exp:2027-03-09
 
 # golang.org/x/net HTTP/2 rapid reset / frame parsing issue (fixed in 0.62.0);
 # bundled Go runtime in third-party monitoring containers. All carriers are
@@ -460,6 +387,7 @@ CVE-2026-78661 exp:2027-02-05
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -471,6 +399,7 @@ CVE-2026-91094 exp:2027-03-09
 # loopback/monitoring networks (${AGENT_BIND_IP:-127.0.0.1}).
 #
 # Carriers:
+#   - grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 #   - grafana/grafana:13.4.1-ubuntu
 # Reachability: internal-monitoring-only
 # Severity: MEDIUM
@@ -521,7 +450,7 @@ CVE-2026-97045 exp:2027-02-05
 #   - prom/alertmanager:v0.35.1
 #   - prom/prometheus:v3.17.0
 # Reachability: internal-monitoring-only
-# Severity: HIGH
+# Severity: MEDIUM
 # Re-check when: upstream monitoring images rebuild with golang.org/x/net >=
 # 0.64.0 and Go >= 1.27.5
 CVE-2026-97047 exp:2027-03-16

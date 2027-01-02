@@ -97,7 +97,9 @@ jobs:
       # structurally cannot see a CVE that did not exist last week.
       #
       # This scans every deployed third-party image with NO ignorefile and
-      # diffs measured findings against waived ones in both directions.
+      # diffs measured findings against waived ones in both directions. The
+      # scan includes MEDIUM so re-affirmation can see MEDIUM waivers too; the
+      # drift report itself still judges the HIGH/CRITICAL gate band.
       - name: Scan deployed images (no ignorefile) and diff against the waivers
         id: drift
         continue-on-error: true          # report in the PR body; see the gate below
@@ -122,7 +124,7 @@ jobs:
               -v /var/run/docker.sock:/var/run/docker.sock \
               -v /tmp/trivy-cache:/root/.cache/trivy \
               aquasec/trivy:0.71.0 image \
-                --severity HIGH,CRITICAL --scanners vuln \
+                --severity MEDIUM,HIGH,CRITICAL --scanners vuln \
                 --format json --quiet --timeout 10m \
                 "$img" > "/tmp/trivy-scans/${slug}.json" || \
               echo "::warning::scan failed for $img"

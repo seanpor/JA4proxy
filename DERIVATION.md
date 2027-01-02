@@ -338,3 +338,110 @@ Sub-phase 875c of PHASE_875.md (flow :242–273, lifecycle :276–285). Branch
   JA4PROXY-2026-0137/0138/0139 -> FIXED with regression_test entries
   (`findings_register.py validate` OK). `go vet ./...` clean, gofmt clean on
   touched files, targeted `-race` + full security/server tests green.
+
+## 2027-01-01 trivyignore re-affirmation (#817)
+
+### What changed and why
+
+- Re-affirmed the two Tempo HIGH waivers (`CVE-2026-21728`,
+  `CVE-2026-28377`) for a new 2027-01-01 → 2027-04-01 window. Fresh Trivy
+  scans confirm both still ship in the latest stable `grafana/grafana` tag,
+  `v13.4.1` / `13.4.1-ubuntu` (published 2026-12-22), vendoring
+  `github.com/grafana/tempo v1.5.1-0.20260910130453-bcfe9f230c1d`; no stable
+  tag clears them. Rationales now record that evidence.
+- Deleted 13 waivers whose CVEs are absent from the registry *and* from full
+  MEDIUM/HIGH/CRITICAL scans of all 7 deployed third-party images. The other
+  22 entries reported "DEAD" by issue #817 are live MEDIUM findings masked by
+  the workflow's HIGH/CRITICAL-only scan — they were kept.
+- Corrected `CVE-2026-97047` registry severity HIGH → MEDIUM to match the
+  measured Trivy severity; all waivers agree with their measured severity and
+  carrier list (31 at that point, 34 after the MEDIUM addendum below).
+- Refreshed carrier claims from the full scan: 13 MEDIUM entries now name both
+  `grafana/grafana:13.4.1-ubuntu` and the pinned Alloy digest; the one whose
+  rationale named only Alloy was updated to match.
+- Tooling fix so the daily re-affirmation stops misclassifying live MEDIUM
+  waivers:
+  - `check_trivyignore_drift.py` parses the rendered `# Severity:` annotation
+    per entry and compares only waivers in the HIGH/CRITICAL band it scans
+    (missing annotation defaults to HIGH for fixture compatibility).
+  - `renew_trivyignore.py`, `refresh_trivyignore_justifications.py`, and
+    `render_waivers.refresh_carriers()` measure all waiver bands
+    (`MEDIUM,HIGH,CRITICAL`).
+  - `.github/workflows/trivyignore-renewal.yml` scans
+    `--severity MEDIUM,HIGH,CRITICAL`; the drift gate itself still judges the
+    HIGH/CRITICAL gate band.
+- Added regression tests: a MEDIUM waiver is not reported DEAD by the
+  HIGH/CRITICAL canary; renewal and both carrier-refresh paths see MEDIUM
+  findings.
+- Pre-push `make preflight` re-ran `scan-regression` against the committed
+  waiver-set change (forcing all 18 surfaces to be scanned) and caught three
+  MEDIUM OpenTelemetry-Go exporter CVEs absent from
+  `security/baseline-medium.json` (recorded 2026-12-24, before the CVEs were
+  published 2026-12-29): `CVE-2026-162186`, `CVE-2026-162188`, and
+  `CVE-2026-162195` on all five monitoring images (`grafana/alloy`,
+  `grafana/grafana`, `grafana/loki`, `prom/alertmanager`, `prom/prometheus`).
+  Docker Hub checks on 2027-01-02 confirmed every pinned tag is the newest
+  stable release (Alloy v1.23.0, Grafana 13.4.1-ubuntu, Loki 3.7.11,
+  Alertmanager v0.35.1, Prometheus v3.17.0), so no image bump clears them.
+  Added three dated MEDIUM waivers (`created: 2027-01-02`,
+  `expires: 2027-04-02`, OTel exporters fixed in 1.48.0 / log exporters in
+  0.24.0) and re-rendered `.trivyignore.third-party`. Baseline files were not
+  refreshed.
+
+### Assumptions (checkable)
+
+1. Trivy's reported severity is authoritative for the registry `severity` and
+   rendered `# Severity:` annotation (verified: all 34 waivers match the full
+   scan, zero mismatches).
+2. The latest stable Grafana tag remains `v13.4.1`; `nightly-ubuntu` is not a
+   stable release and is not considered. Both Tempo CVEs are present in a
+   no-ignorefile scan of `grafana/grafana:13.4.1-ubuntu`.
+3. The rendered ignorefile always emits `# Severity: <band>` per entry; legacy
+   hand-written fixtures without it are treated as HIGH.
+4. Expiring waivers are never auto-extended: dates changed only after the
+   evidence above, per the human-reaffirmation policy.
+5. MEDIUM findings are measured for waiver truth, but remain outside the
+   HIGH/CRITICAL `make scan-images` gate band.
+6. The five monitoring image pins are the newest stable tags on Docker Hub
+   (checked 2027-01-02); the three new MEDIUM waivers carry that evidence and
+   expire 2027-04-02. `security/baseline-medium.json` was deliberately not
+   refreshed to hide them.
+
+### Checks run
+
+- `scripts/render_waivers.py` regenerated `.trivyignore.third-party`;
+  `--check` → derived files match.
+- Targeted pytest (drift, renewal, justification refresh, registry, scan
+  tooling, workflow guards, reachability) → 169 passed on the pre-addendum
+  tree; targeted pytest (drift, renewal, justification refresh, registry,
+  reachability) → 128 passed after the three MEDIUM waiver additions.
+- `ruff check` on all touched Python scripts/tests → clean.
+- `check_trivyignore_drift.py --scan-dir /tmp/opencode/trivy-scans-medium`
+  → no gaps, no dead HIGH/CRITICAL entries both before and after the
+  addendum.
+- `refresh_trivyignore_justifications.py --scan-dir … --check` → carrier
+  claims match.
+- `renew_trivyignore.py --today 2027-01-01 --within-days 5 --scan-dir … --check`
+  → nothing expiring (re-run with `--today 2027-01-02` after addendum:
+  nothing expiring within 5 days).
+- `scripts/reachability_checks.py` → 34 bound checks (33 machine-checked,
+  1 attested), 0 broken.
+- First `make preflight` passed with the waiver edits still uncommitted
+  (scan-regression saw 0 changed files and did not exercise them); the
+  pre-push re-run caught the three MEDIUM findings above at scan-regression.
+  After adding the waivers and re-rendering, `make scan-regression` scanned
+  all 18 surfaces and passed (`✓ no new findings on the surfaces this PR
+  touches`). The intervening lint/scan/test/test-race stages were unaffected
+  by the waiver-only addition, and the pre-push hook re-runs the full
+  `make preflight` on the final tree.
+- `python3 verify/gates.py run` → 8 fixtures, 0 failures, GATES PASS.
+- Independent subagent review was attempted but unusable: `verifier` exceeded
+  its 4k context cap, and the `critic` response referenced files that do not
+  exist in this repo; both reports were discarded rather than counted.
+
+### Model
+
+- Session model: `opencode/deepseek-v4.1-flash-free`.
+- Repo pin (`.opencode/model-pins.json`): `opencode/deepseek-v4-flash-free` /
+  `deepseek-v4-flash-free-2026-08`; author family `qwen`, reviewer family
+  `deepseek-r1`.
