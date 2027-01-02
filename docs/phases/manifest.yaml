@@ -6670,3 +6670,269 @@ phases:
       ja4proxy-haproxy (upstream tag heads shipped already-fixed Alpine CVEs with no
       newer tag to pin), plus grafana 13.4.1, test-stack redis alignment, and a
       36-finding alpine/openssl init image replaced in redis-tls. Waivers 58 to 44.
+  877a:
+    name: Lossless Multi-Record ReassembleClientHello Walker & Reload Snapshot Safety
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_877.md
+    dependencies:
+    - 875
+    size: SMALL
+    summary: '[TLS-01, MEM-06] Rewrite ReassembleClientHello as a lossless single-buffer TLS record walker handling coalesced partial records and 1-3 byte handshake headers, and snapshot s.Cfg and s.StreamHMACSecret safely across Server.Reload().'
+  877b:
+    name: ParseClientHello Multi-Record 16 KiB Bounds & Zero-Alias String Detachment
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_877.md
+    dependencies:
+    - 875
+    - 877a
+    size: SMALL
+    summary: '[TLS-02] Enforce 0 < recLen <= 16384 in ParseClientHello multi-record coalescing and replace unsafe.String aliasing on SNI/ALPN in the single-record path with detached string copies.'
+  877c:
+    name: PolicyEngine Sibling-Predicate Evaluation & Negated-Country Validation
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_877.md
+    dependencies:
+    - 875
+    - 877b
+    size: SMALL
+    summary: '[TLS-03] Compile PolicyEngine sibling leaf predicates and multiple combinators as logical AND nodes, and reject De Morgan country_known inside not: in validatePolicyMatch.'
+  877d:
+    name: ja4-tap TLS Framing Parity & SNIAnalyzer RFC/IPv6/Case Normalization
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_877.md
+    dependencies:
+    - 877c
+    size: SMALL
+    summary: '[TLS-04] Raise ja4-tap ClientHello cap to 64 KiB, accept 0x0300-0x0304 and reject leading non-0x01 handshakes; order netip.ParseAddr ahead of regex, allow trailing-dot/SRV labels, and lowercase ExpectedHostnames in SNIAnalyzer.'
+  877e:
+    name: RFC 9001 QUIC Initial Decryption, Canonical JA4Q & UDP Spoof Eviction
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_877.md
+    dependencies:
+    - 877d
+    size: SMALL
+    summary: '[TLS-05] Implement RFC 9001 DCID-derived Initial decryption with header protection removal, compute GREASE-filtered canonical q13 JA4 without raw SNI, and add LRU eviction at MaxActive.'
+  878a:
+    name: Complete BuildPipelineConfig Wiring, TCPAnalyzer Hooks & Reflection Guard
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_878.md
+    dependencies:
+    - 875
+    size: SMALL
+    summary: '[SEC-01, TEST-01] Wire all Group 4-6 config fields, BuildBlocklistFeeds, and BuildStaticAllowlist in BuildPipelineConfig, hook TCPAnalyzer open/close lifecycle in HandleConn, and add a reflect-based zero-dropped-field guard test.'
+  878b:
+    name: Reconcile proxy.yml Schema, GeoIP .mmdb Validation, UnixSocketPath & Startup Validate()
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_878.md
+    dependencies:
+    - 878a
+    size: SMALL
+    summary: '[SEC-01, SEC-08, TEST-01] Align config/proxy.yml with loader.go under KnownFields(true), add REDIS_UNIX_SOCKET_PATH support, validate MaxMind .mmdb magic bytes against IP2Location .BIN, and call cfg.Validate() on startup and reload.'
+  878c:
+    name: Gate PROXY Protocol Trust on upstream_trust.enabled & Align HAProxy send-proxy-v2
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_878.md
+    dependencies:
+    - 878b
+    size: SMALL
+    summary: '[SEC-02] Return nil trusted CIDRs when upstream_trust.enabled is false, default static_cidrs to empty, enforce proxy.IsTrustedProxySource with telemetry, and add send-proxy-v2 to config/haproxy.cfg.'
+  878d:
+    name: Re-Architect DecisionCache Behind Live Ban/Blocklist & Per-Connection Evaluators
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_878.md
+    dependencies:
+    - 878c
+    size: SMALL
+    summary: '[SEC-03] Evaluate ban:{ip} and BlocklistManager before DecisionCache, restrict cache to slow static enrichment signals, and always run SNIAnalyzer, RateLimiter, and BeaconingDetector per connection.'
+  879a:
+    name: Zero-RTT Atomic Dial/Ban Cache, 50ms Hot-Path Budget & Wired CircuitBreaker
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_879.md
+    dependencies: []
+    size: SMALL
+    summary: '[STATE-01] Configure go-redis MaxRetries: -1 with 50ms read/write timeouts, wire CircuitBreaker.RecordFailure() with state gauge, and serve dial and bans from atomic/local in-memory caches with zero hot-path Redis RTTs.'
+  879b:
+    name: Wire PubSubHandler with Channel-Bound Replay-Safe HMAC, _FILE Secrets & Signed Dial
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_879.md
+    dependencies:
+    - 879a
+    size: SMALL
+    summary: '[STATE-02] Start PubSubHandler.Run in Server.Serve with channel-bound timestamped nonce-checked HMAC v2, wire DialHMACSecret into redis.New, add _FILE secret expansion in pubsub_signing.py, and fix dial_revert.py.'
+  879c:
+    name: Fail-Safe LoadSecurityLists, sliding_window.lua NOSCRIPT/Bounds, O(1) OffenseCounter & RDAP/LRU Fixes
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_879.md
+    dependencies:
+    - 879b
+    size: SMALL
+    summary: '[STATE-04, STATE-05, STATE-07] Preserve last-known-good lists on Redis errors, auto-reload sliding_window.lua on NOSCRIPT with TTL/ZSET/hash-tag bounds, replace OffenseCounter SCAN with O(1) subnet sets, cache RDAP lookups, and fix cache.LRU negative TTLs.'
+  879d:
+    name: SyncAgent Loop-Free SetRaw Apply, PEL 0 Drain, Signed TTLMS & mTLS Bounds
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_879.md
+    dependencies:
+    - 879c
+    size: SMALL
+    summary: '[STATE-03, MEM-05] Add non-echoing *Raw Redis writers for SyncAgent inbound events, drain pending PEL 0 messages on startup, sign TTLMS with OriginTS max-age check, remove test-zset, and bound mTLS listeners.'
+  880a:
+    name: Clamp Server.Tarpit Deadlines, Isolate TarpitSem from AcceptSem & Instrument Dial Errors
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_880.md
+    dependencies: []
+    size: SMALL
+    summary: '[MEM-01, OBS-03] Clamp every tarpit read/write deadline to immutable hardExpiry, isolate TarpitSem from AcceptSem so tarpitting cannot starve legitimate traffic, and emit TarpitBackendErrorsTotal.'
+  880b:
+    name: Harden tarpit-server.py Against EMFILE Exhaustion, RCVBUF Bloat & Unauth :9099
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_880.md
+    dependencies:
+    - 880a
+    size: SMALL
+    summary: '[MEM-02, TEST-04] Reject overflow tarpit sockets immediately without queuing, clamp SO_RCVBUF and drain unread bytes, authenticate :9099/metrics, set ulimits.nofile, and pin prometheus_client in src/tarpit/requirements.txt.'
+  880c:
+    name: Server.Forward Initial Write Deadlines, CloseWrite Half-Close, Zero-Copy splice(2) & Multi-IP Egress
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_880.md
+    dependencies:
+    - 880b
+    size: SMALL
+    summary: '[MEM-03] Set write deadlines on initial PROXY/ClientHello writes, use CloseWrite() with drain deadline on EOF, release readBuf for zero-copy io.Copy splice(2), and support round-robin backend.source_ips.'
+  880d:
+    name: Context-Bounded DNSEnrichment, ASN-Gated PTR Scoring & MTLSVerifier ClientAuth EKU
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_880.md
+    dependencies:
+    - 880c
+    size: SMALL
+    summary: '[MEM-05, SEC-07] Use context-bounded net.Resolver with negative caching in DNSEnrichment, remove spoofable residential-PTR score reductions on unknown/datacenter ASNs, and enforce ExtKeyUsageClientAuth in MTLSVerifier.'
+  881a:
+    name: Native CIDR Trie Bans & Strict /bans/{ip} Validation
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_881.md
+    dependencies: []
+    size: SMALL
+    summary: '[SEC-04] Replace O(2^64) IPv6 host expansion in POST /api/v1/bans with single canonical ja4proxy:ban_cidrs entries loaded into Go cidranger, and enforce IP/private/TTL validation on /bans/{ip}.'
+  881b:
+    name: Close All 3 MFA Bypasses, Atomic TOTP Replay/Lockout & O(1) Bearer Token Lookup
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_881.md
+    dependencies:
+    - 881a
+    size: SMALL
+    summary: '[SEC-05] Require POST and MFA verification for TOTP rotation via pending key, recognize WebAuthn in require_mfa_verified, MFA-gate /api/v1/tokens, use atomic SET NX EX with 5/5m lockout, and index ja4p_<id>_<secret> bearer tokens.'
+  881c:
+    name: Escape SSE Live-Feed XSS, Nonce-Based CSP, Auditor RBAC & Canonical-List Reaping
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_881.md
+    dependencies:
+    - 881b
+    size: SMALL
+    summary: '[SEC-06, STATE-04] HTML-escape all _build_row interpolations, switch CSP from unsafe-inline/unsafe-eval to per-request nonces, restrict finding dismissal from Role.auditor, and actively SREM expired canonical_lists.py entries.'
+  881d:
+    name: Paginate 6 Unbounded XRANGE Endpoints & Single-Reader SSE Broadcaster
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_881.md
+    dependencies:
+    - 881c
+    size: SMALL
+    summary: '[MEM-04] Replace all 6 bare xrange("events:connection") calls with cursor-paginated count=1000 iteration, multiplex SSE clients over one bounded EventStreamBroadcaster reader, and raise Redis pool max_connections to 100.'
+  881e:
+    name: Outbound TI, NetBox, Feed, Webhook & SafeResolver SSRF/Truncation Guards
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_881.md
+    dependencies:
+    - 881d
+    size: SMALL
+    summary: '[SEC-07] Prevent AbuseIPDB non-200 zero-caching and nil-Redis panics, restrict NetBox pagination next URLs, detect truncated feeds and reject broad /0 prefixes in BuildRanger, and block CGNAT/NAT64/mapped IPv6 SSRF in webhook and SafeResolver.'
+  882a:
+    name: Decouple events:connection Emission, Wire Dispatcher.Run & Fix FINDING_SCHEMA
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_882.md
+    dependencies: []
+    size: SMALL
+    summary: '[OBS-01] Emit events:connection even when s.Dispatcher is nil, start Dispatcher.Run fixing redis.Nil exit and single-marshal body HMAC, and add ja4_intelligence and distributed_client to FINDING_SCHEMA.'
+  882b:
+    name: Split /livez vs /readyz Probes, Fix HAProxy/Helm & Eliminate Health SCAN/KEYS
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_882.md
+    dependencies:
+    - 882a
+    size: SMALL
+    summary: '[STATE-06, OBS-02] Split dependency-free /livez from readiness /readyz, align HAProxy httpchk and Helm probes, remove SCAN/KEYS from /health/deep and /api/v1/health, and fix MetricsAuthMiddleware ordering.'
+  882c:
+    name: Async Hot-Path Logging, Cached Hostname & Bounded Prometheus Label Hygiene
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_882.md
+    dependencies:
+    - 882b
+    size: SMALL
+    summary: '[OBS-03, OBS-04, OBS-06] Cache os.Hostname(), move hot-path stdout logs to a non-blocking writer with drop counter, emit TLS parse and blocklist hard-block metrics, whitelist SyncAgent event.Op labels, clean dead collectors, and fix ClassifyConnError/severityMap.'
+  882d:
+    name: Fix Audit-Log WRONGTYPE, PackBuilder/Snapshot Schemas, SignalClassifier & PageIterator
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_882.md
+    dependencies:
+    - 882c
+    size: SMALL
+    summary: '[OBS-05] Read management:audit_log via LRANGE, align Go events:connection field names across UI partials/snapshots/PciDssPackBuilder, sync all 12 SignalClassifier names, and fix PageIterator cursor advancement.'
+  882e:
+    name: Production Container, Go 1.27 Seccomp, Redis ACL/volatile-lru & Helm Hardening
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_882.md
+    dependencies:
+    - 882d
+    size: SMALL
+    summary: '[SEC-08, STATE-02] Switch Dockerfile.go-proxy to distroless nonroot, add Go 1.27 syscalls to seccomp/proxy.json, fix redis_acl.conf.template ordering, mount proxy.yml:ro, switch Redis to volatile-lru + AOF, drop CAP_DAC_OVERRIDE/CONTAINERS=1/enable-lifecycle, and fix Helm manifests.'
+  883a:
+    name: Complete GDPR Art. 17 dsar_erase Coverage & Peppered HMAC Tombstones
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_883.md
+    dependencies:
+    - 881d
+    size: SMALL
+    summary: '[PRIV-01] Canonicalize IPv4/IPv6/mapped forms in dsar_erase, scrub events:connection via XDEL plus all 18+ Go/Python per-IP stores, and write peppered HMAC-SHA256 tombstones to management:gdpr_erasure_log.'
+  883b:
+    name: Harden ja4p restore Lock Isolation, Composite-Set Tombstones & Archive-Age TTL Decay
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_883.md
+    dependencies:
+    - 883a
+    size: SMALL
+    summary: '[PRIV-02] Preserve restore lock on --force, fail closed on tombstone read error, filter HMAC tombstones across composite sets/streams using inclusive timestamps, and decay TTLs while skipping expired/PTTL=0 volatile keys.'
+  883c:
+    name: Schedule GDPRPurge, Wire SensitiveFieldRedactor & Harden Vector SIEM/CSV Exports
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_883.md
+    dependencies:
+    - 883b
+    size: SMALL
+    summary: '[PRIV-03, PRIV-04, PRIV-05] Schedule GDPRPurge with Unix-second beaconing cutoffs and return_visitor:* support, wire default-ON SensitiveFieldRedactor with error inspection and IP/SNI pseudonymization, and apply TLS/escaping/formula-neutralization across Vector and CSV exports.'
+  884a:
+    name: Fix FuzzProtocolSmuggling, Multi-Record FuzzFragmentation Oracle, FuzzExtractJA4X & Hypothesis
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_884.md
+    dependencies:
+    - 877e
+    - 881a
+    size: SMALL
+    summary: '[TEST-02] Enable EnforceTLSRecord in FuzzProtocolSmuggling, add 64 KiB byte+JA4 oracle to FuzzFragmentation, add bidirectional crypto/tls differential checks and FuzzExtractJA4X, and fix Hypothesis API schemas including /api/v1/bans.'
+  884b:
+    name: Unmask runtime_pollWait/time.Sleep Leak Checks, Blackhole-Redis Chaos & Active Benchmarks
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_884.md
+    dependencies:
+    - 879a
+    - 884a
+    size: SMALL
+    summary: '[TEST-03, TEST-05] Remove runtime_pollWait/time.Sleep goleak masks, add always-on CI socket/timer leak gate, replace tautological chaos assertions with a blackholed-Redis TLS forwarding test, and start workers in BenchmarkPipeline_Score.'
+  884c:
+    name: Expand CI mypy/bandit/ruff/pip-audit to management/ & src/tarpit/ & Add Prod Compose Boot Gate
+    status: PROPOSED
+    action_plan: docs/phases/PHASE_884.md
+    dependencies:
+    - 880b
+    - 882e
+    - 884b
+    size: SMALL
+    summary: '[TEST-04, TEST-01] Split dev/test deps out of management/requirements.txt, enforce ruff/mypy/bandit/pip-audit on management/ and src/tarpit/, and add scripts/smoke/test_prod_compose_boot.sh to CI.'
