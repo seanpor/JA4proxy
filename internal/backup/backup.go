@@ -291,13 +291,12 @@ func (e *Engine) dumpBatch(ctx context.Context, keys []string) ([]Entry, error) 
 		// Preserve Redis PTTL semantics (-1 = persistent, -2/0 = expired/missing).
 		// go-redis returns -1ns/-2ns for -1/-2, whose .Milliseconds() collapses to 0.
 		var ttlMillis int64
-		switch {
-		case ttl == -1 || ttl == -time.Millisecond:
+		if ttl == -1 || ttl == -time.Millisecond {
 			ttlMillis = -1
-		case ttl == -2 || ttl == -2*time.Millisecond || ttl == 0:
+		} else if ttl == -2 || ttl == -2*time.Millisecond || ttl == 0 {
 			// Expired or vanished between DUMP and PTTL — never emit ttl=0 (immortal).
 			continue
-		default:
+		} else {
 			ttlMillis = ttl.Milliseconds()
 			if ttlMillis <= 0 {
 				continue

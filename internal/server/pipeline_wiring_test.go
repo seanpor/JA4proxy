@@ -27,7 +27,7 @@ func populateAllConfigFields(v reflect.Value, depth int) {
 		return
 	}
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if v.IsNil() {
 			v.Set(reflect.New(v.Type().Elem()))
 		}

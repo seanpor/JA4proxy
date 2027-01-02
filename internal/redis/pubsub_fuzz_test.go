@@ -238,7 +238,7 @@ func TestProperty_SinglePurposeChannelTypeFallback(t *testing.T) {
 		ts := time.Now().Unix()
 		nonce := "00112233445566778899aabbccddeeff"
 		mac := hmac.New(sha256.New, secret)
-		mac.Write([]byte(fmt.Sprintf("%s:%d:%s:%s", channel, ts, nonce, value)))
+		fmt.Fprintf(mac, "%s:%d:%s:%s", channel, ts, nonce, value)
 		expectedSig := hex.EncodeToString(mac.Sum(nil))
 
 		// Envelope with empty Type

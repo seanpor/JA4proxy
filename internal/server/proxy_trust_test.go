@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -43,56 +42,6 @@ func makeProxyV2IPv4(srcIP, dstIP net.IP, srcPort, dstPort uint16) []byte {
 	_ = binary.Write(&b, binary.BigEndian, srcPort)
 	_ = binary.Write(&b, binary.BigEndian, dstPort)
 	return b.Bytes()
-}
-
-func runOneHandleConnWithPeer(t *testing.T, cfg *config.Config, peerIP string, payload []byte) (seenIP string) {
-	t.Helper()
-	log := logrus.New()
-	log.SetOutput(&bytes.Buffer{})
-	p := security.NewPipeline(BuildPipelineConfig(cfg), nil, log)
-	p.Sync = true
-	gotIP := make(chan string, 1)
-	p.OnScored = func(conn *security.ConnectionContext, _ *security.PipelineResult) {
-		select {
-		case gotIP <- conn.ClientIP:
-		default:
-		}
-	}
-	srv := &Server{
-		Cfg:          cfg,
-		Log:          log,
-		Pipeline:     p,
-		HealthState:  health.New(health.Config{FailThreshold: 3}),
-		AcceptSem:    make(chan struct{}, 16),
-		TarpitPerIP:  make(map[string]int),
-		TrustedCIDRs: config.BuildTrustedCIDRs(cfg),
-	}
-	srv.ReloadTrustedCIDRs(context.Background(), cfg)
-
-	clientSide, serverSide := net.Pipe()
-	wrapped := &fakeAddrConn{
-		Conn:   serverSide,
-		remote: &net.TCPAddr{IP: net.ParseIP(peerIP), Port: 54321},
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		srv.HandleConn(context.Background(), wrapped)
-	}()
-	_, _ = clientSide.Write(payload)
-	_ = clientSide.Close()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("HandleConn timed out")
-	}
-	// Capture ClientIP from log output if OnScored isn't called in Sync mode.
-	select {
-	case seenIP = <-gotIP:
-		return seenIP
-	default:
-	}
-	return seenIP
 }
 
 func runHandleConnCaptureIP(t *testing.T, cfg *config.Config, peerIP string, payload []byte) string {
@@ -165,7 +114,7 @@ func TestHandleConn_RejectsProxyHeaderWhenUpstreamTrustDisabled(t *testing.T) {
 
 	before := metricCounterVal(t, metrics.ProxyProtocolUntrustedTotal)
 	payload := append(
-		[]byte(fmt.Sprintf("PROXY TCP4 127.0.0.1 10.0.0.1 12345 443\r\n")),
+		[]byte("PROXY TCP4 127.0.0.1 10.0.0.1 12345 443\r\n"),
 		makeMinimalTLS13ClientHelloWithSessionID()...,
 	)
 	gotIP := runHandleConnCaptureIP(t, cfg, "10.1.2.3", payload)

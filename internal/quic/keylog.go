@@ -201,14 +201,17 @@ func UnprotectAndDecryptInitial(rawPacket []byte, pnOffset, pktEnd int, version 
 	// Long header: low 4 bits are protected (RFC 9001 §5.4.1).
 	pkt[0] ^= mask[0] & 0x0f
 	pnLen := int(pkt[0]&0x03) + 1
-	if pnOffset+pnLen+16 > pktEnd {
+	if pnLen > 4 || pnOffset+pnLen+16 > pktEnd {
 		return nil, fmt.Errorf("quic: truncated packet number or GCM tag")
 	}
 	var nonce [12]byte
 	copy(nonce[:], iv)
-	for i := 0; i < pnLen; i++ {
-		pkt[pnOffset+i] ^= mask[1+i]
-		nonce[12-pnLen+i] ^= pkt[pnOffset+i]
+	maskBytes := mask[1 : 1+pnLen]
+	nonceTail := nonce[12-pnLen : 12]
+	pktPN := pkt[pnOffset : pnOffset+pnLen]
+	for i, m := range maskBytes {
+		pktPN[i] ^= m
+		nonceTail[i] ^= pktPN[i]
 	}
 	ad := pkt[:pnOffset+pnLen]
 	ct := pkt[pnOffset+pnLen : pktEnd]
@@ -243,10 +246,10 @@ func hkdfExpandLabel(secret, label, context []byte, length uint16) []byte {
 
 	hkdfLabel := make([]byte, 2+1+len(labelFull)+1+len(context))
 	binary.BigEndian.PutUint16(hkdfLabel[0:2], length)
-	hkdfLabel[2] = byte(len(labelFull))
+	hkdfLabel[2] = byte(len(labelFull) & 0xff)
 	copy(hkdfLabel[3:], labelFull)
 	off := 3 + len(labelFull)
-	hkdfLabel[off] = byte(len(context))
+	hkdfLabel[off] = byte(len(context) & 0xff)
 	copy(hkdfLabel[off+1:], context)
 
 	return hkdfExpand(secret, hkdfLabel, int(length))

@@ -17,8 +17,7 @@ func TestNetBox_RejectsCleartextAndCrossOriginNextURL(t *testing.T) {
 	}))
 	defer evilSrv.Close()
 
-	var nbSrv *httptest.Server
-	nbSrv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	nbSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next := evilSrv.URL + "/steal"
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"results": []map[string]string{{"prefix": "203.0.113.0/24"}},

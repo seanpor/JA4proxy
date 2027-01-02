@@ -364,13 +364,7 @@ func LoadSecurityListsWithConfig(ctx context.Context, rc *redisclient.Client, p 
 	wlRaw, wlErr := rc.SMembersErr(ctx, "ja4:whitelist")
 	blRaw, blErr := rc.SMembersErr(ctx, "ja4:blacklist")
 	cidrRaw, cidrErr := rc.SMembersErr(ctx, "geoip:blocked_cidrs")
-	var banCIDRs map[string]string
-	var banCIDRErr error
-	if raw := rc.Raw(); raw != nil {
-		banCIDRs, banCIDRErr = raw.HGetAll(ctx, "ja4proxy:ban_cidrs").Result()
-	} else {
-		banCIDRs = rc.HGetAll(ctx, "ja4proxy:ban_cidrs")
-	}
+	banCIDRs, banCIDRErr := rc.Raw().HGetAll(ctx, "ja4proxy:ban_cidrs").Result()
 	if wlErr != nil || blErr != nil || cidrErr != nil || banCIDRErr != nil {
 		metrics.SecurityListReloadErrorsTotal.Inc()
 		logrus.WithFields(logrus.Fields{

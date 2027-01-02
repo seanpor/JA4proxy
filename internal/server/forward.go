@@ -107,7 +107,6 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 		return
 	}
 	_ = backendConn.SetWriteDeadline(time.Time{})
-	initialData = nil
 
 	// Phase 880c ([MEM-03]) + Phase 306 + JA4PROXY-2026-0068:
 	// Use locally captured readTimeout/writeTimeout refreshed on every Read/Write
