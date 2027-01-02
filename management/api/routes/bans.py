@@ -284,7 +284,7 @@ async def create_ban(
     ip = urllib.parse.unquote(ip)
 
     if body is None:
-        body = BanCreateRequest(ttl=3600, reason="Manual ban via management API", allow_private=False)
+        body = BanCreateRequest(ttl=3600, reason="manual", allow_private=False)
 
     if body.ttl > _MAX_BAN_TTL_SECONDS:
         raise HTTPException(
