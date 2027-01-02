@@ -126,7 +126,9 @@ def measure_carriers(scan_dir: Path) -> tuple[dict[str, list[str]], set[str]]:
     gone" and delete a live waiver — silently narrowing an exemption, which is
     exactly the failure Phase 847d exists to remove.
     """
-    _severity, carriers = render_waivers.scan_dir_findings(scan_dir)
+    _severity, carriers = render_waivers.scan_dir_findings(
+        scan_dir, severities=render_waivers.SEVERITIES
+    )
     # An image that carried nothing at all contributes no carriers entries, so it
     # is invisible in the map above; `covered_images` recovers it from the
     # report itself.

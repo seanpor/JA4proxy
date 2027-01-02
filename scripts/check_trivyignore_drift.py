@@ -52,6 +52,7 @@ THIRD_PARTY_IGNORE = _ROOT / ".trivyignore.third-party"
 # malformed entry must fail to match entirely, so it surfaces as an unwaived gap
 # (loud) rather than as a corrupted waiver (silent).
 _ENTRY = re.compile(r"^(?P<id>CVE-\d{4}-\d+|GHSA-[\w-]{4,})(?=\s|$)")
+_SEVERITY_LINE = re.compile(r"^#\s*Severity:\s*(\w+)\s*$")
 
 SEVERITIES = ("HIGH", "CRITICAL")
 
@@ -62,16 +63,35 @@ SEVERITIES = ("HIGH", "CRITICAL")
 _SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 
 
+def waived_findings(ignorefile: Path) -> Dict[str, str]:
+    """Every waived CVE/GHSA id mapped to the severity recorded above it.
+
+    The rendered ignorefile carries a `# Severity: <band>` comment per entry.
+    Entries from hand-written fixtures that omit it default to HIGH, matching
+    the gate's historical band. This lets `main()` compare only the waivers
+    belonging to the band it actually scans — otherwise every MEDIUM waiver
+    reads as DEAD against a HIGH/CRITICAL-only report.
+    """
+    if not ignorefile.exists():
+        return {}
+    out: Dict[str, str] = {}
+    severity = "HIGH"
+    for line in ignorefile.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        m_sev = _SEVERITY_LINE.match(stripped)
+        if m_sev:
+            severity = m_sev.group(1).upper()
+            continue
+        m = _ENTRY.match(stripped)
+        if m:
+            out[m.group("id")] = severity
+            severity = "HIGH"
+    return out
+
+
 def waived_ids(ignorefile: Path) -> Set[str]:
     """Every CVE/GHSA id the ignorefile waives."""
-    if not ignorefile.exists():
-        return set()
-    out = set()
-    for line in ignorefile.read_text(encoding="utf-8").splitlines():
-        m = _ENTRY.match(line.strip())
-        if m:
-            out.add(m.group("id"))
-    return out
+    return set(waived_findings(ignorefile))
 
 
 class VulnRow(NamedTuple):
@@ -174,9 +194,14 @@ def severity_set(severities: Iterable[str] | str | None) -> set[str]:
     return {str(part).strip() for part in severities if str(part).strip()}
 
 
-def findings_from_scan(path: Path) -> Dict[str, str]:
-    """Return {cve_id: severity} for HIGH/CRITICAL in one Trivy JSON report."""
-    return {row.cve: row.severity for row in vuln_rows(load_report(path))}
+def findings_from_scan(
+    path: Path, severities: Iterable[str] | str | None = None
+) -> Dict[str, str]:
+    """Return {cve_id: severity} for the requested band in one Trivy JSON report."""
+    return {
+        row.cve: row.severity
+        for row in vuln_rows(load_report(path), severities)
+    }
 
 
 def _artifact_name(path: Path) -> str:
@@ -188,8 +213,14 @@ def _artifact_name(path: Path) -> str:
     return doc.get("ArtifactName") or path.stem
 
 
-def scan_dir_findings(scan_dir: Path) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+def scan_dir_findings(
+    scan_dir: Path, severities: Iterable[str] | str | None = None
+) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
     """Union the findings across every *.json report in `scan_dir`.
+
+    `severities` defaults to HIGH/CRITICAL (the image gate's band). Callers
+    that judge the whole registry pass all waiver bands so MEDIUM findings are
+    not mistaken for absent ones.
 
     Returns (severity_by_id, carriers_by_id). The carrier map is what makes a
     DEAD entry actionable and a justification honest — "which image is this
@@ -207,7 +238,7 @@ def scan_dir_findings(scan_dir: Path) -> Tuple[Dict[str, str], Dict[str, List[st
         # a safe filename, and that mapping is not reversible — it produced
         # carrier claims reading "gcr.io_cadvisor_cadvisor_v0.52.1".
         image = _artifact_name(report)
-        for cve, sev in findings_from_scan(report).items():
+        for cve, sev in findings_from_scan(report, severities).items():
             if severity.get(cve) != "CRITICAL":
                 severity[cve] = sev
             carriers.setdefault(cve, []).append(image)
@@ -260,7 +291,7 @@ def main(argv: List[str] | None = None) -> int:
         type=Path,
         required=True,
         help="directory of Trivy JSON reports, one per deployed image "
-        "(scan with NO ignorefile, --severity HIGH,CRITICAL)",
+        "(scan with NO ignorefile; reports may include MEDIUM, the check judges HIGH/CRITICAL)",
     )
     parser.add_argument(
         "--ignorefile",
@@ -283,7 +314,12 @@ def main(argv: List[str] | None = None) -> int:
         print(f"✗ {exc}", file=sys.stderr)
         return 2
 
-    waived = waived_ids(args.ignorefile)
+    band = severity_set(SEVERITIES)
+    waived = {
+        wid
+        for wid, sev in waived_findings(args.ignorefile).items()
+        if sev in band
+    }
     gaps, dead = drift(waived, severity)
 
     print(f"waived entries            : {len(waived)}")

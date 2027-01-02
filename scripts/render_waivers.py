@@ -655,7 +655,9 @@ def refresh_carriers(
     registry: Dict[str, Any], scan_dir: Path, today: date
 ) -> int:
     """Rewrite each trivy entry's `carriers:` from measured scan data (Phase 829b)."""
-    _severity, carriers_by_cve = scan_dir_findings(scan_dir)
+    _severity, carriers_by_cve = scan_dir_findings(
+        scan_dir, severities=SEVERITIES
+    )
     updated = 0
     for w in registry.get("waivers") or []:
         if w.get("source") != "trivy":
