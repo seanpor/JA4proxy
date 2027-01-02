@@ -522,6 +522,14 @@ var (
 		[]string{"reason"},
 	)
 
+	// Coalesced Pub/Sub reload triggers dropped because a reload signal is already queued.
+	PubSubReloadCoalescedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_pubsub_reload_coalesced_total",
+			Help: "Total Pub/Sub config reload triggers coalesced while a reload was already pending.",
+		},
+	)
+
 	// Phase 879c ([STATE-04]): Failed security-list reloads from Redis (last-known-good preserved).
 	SecurityListReloadErrorsTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
@@ -628,6 +636,7 @@ func Collectors() []prometheus.Collector {
 		// phase-879a/b/c
 		RedisCircuitState,
 		PubSubRejectedTotal,
+		PubSubReloadCoalescedTotal,
 		SecurityListReloadErrorsTotal,
 		// phase-880a/d
 		TarpitBackendErrorsTotal,

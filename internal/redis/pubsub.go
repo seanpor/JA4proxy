@@ -249,6 +249,7 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 				select {
 				case h.reloadCh <- struct{}{}:
 				default:
+					metrics.PubSubReloadCoalescedTotal.Inc()
 				}
 			} else {
 				h.onReload()
@@ -262,6 +263,7 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 				select {
 				case h.reloadCh <- struct{}{}:
 				default:
+					metrics.PubSubReloadCoalescedTotal.Inc()
 				}
 			} else {
 				h.onReload()
