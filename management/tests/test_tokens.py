@@ -1040,3 +1040,43 @@ async def test_two_tokens_authenticate_independently(fake_redis) -> None:
         assert r_b_after.status_code == 200, "Unrevoked token B must still authenticate"
 
     await _redis_module.close_redis()
+
+
+@pytest.mark.asyncio
+async def test_bearer_token_last_used_failure_does_not_log_token_or_id(
+    authenticated_client: AsyncClient,
+    test_client: AsyncClient,
+    fake_redis,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Regression test for CodeQL #112: last_used_at update errors must not log token_id or secret."""
+    import logging
+
+    created = await _create_token(authenticated_client, name="log-safety", role="auditor")
+    plaintext = created["token"]
+    token_id = created["id"]
+    orig_hset = fake_redis.hset
+
+    async def _fail_last_used(key, field=None, value=None, mapping=None, *args, **kwargs):
+        if field == "last_used_at":
+            raise ConnectionError("boom")
+        return await orig_hset(key, field, value, mapping=mapping, *args, **kwargs)
+
+    fake_redis.hset = _fail_last_used
+    try:
+        with caplog.at_level(logging.DEBUG, logger="management.api.auth"):
+            r = await test_client.get(
+                "/api/v1/dial",
+                headers={
+                    "Authorization": f"Bearer {plaintext}",
+                    "Accept": "application/json",
+                },
+            )
+    finally:
+        fake_redis.hset = orig_hset
+
+    assert r.status_code == 200, f"expected 200 despite last_used_at failure, got {r.status_code}: {r.text}"
+    assert "ConnectionError" in caplog.text
+    assert token_id not in caplog.text
+    assert plaintext not in caplog.text
+    assert "boom" not in caplog.text

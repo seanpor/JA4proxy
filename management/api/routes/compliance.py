@@ -641,7 +641,7 @@ async def dsar_erase(
                 erased_keys.append(f"beacon:suspects:{mem}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("compliance | event=dsar_beacon_suspects_error | error=%s", exc)
-        partial_failures.append(f"beacon:suspects: {exc}")
+        partial_failures.append("beacon:suspects")
 
     # 4. Paginated XDEL across events:connection and webhooks:dlq.
     xdel_ids: list[str] = []
@@ -699,7 +699,7 @@ async def dsar_erase(
             erased_keys.append(f"webhooks:dlq:xdel:{len(dlq_del)}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("compliance | event=dsar_webhooks_dlq_error | error=%s", exc)
-        partial_failures.append(f"webhooks:dlq: {exc}")
+        partial_failures.append("webhooks:dlq")
 
     # 5. Watchlist entries — exact match erased, CIDR match skipped.
     cursor = 0

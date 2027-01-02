@@ -846,13 +846,14 @@ func (p *Pipeline) feedCtxDone() {}
 // SetCachedDial updates the zero-RTT atomic dial mirror (called by PubSub and
 // background refresh, Phase 879a/879b).
 func (p *Pipeline) SetCachedDial(dial int) {
-	if dial < 0 {
-		dial = 0
+	switch {
+	case dial <= 0:
+		p.cachedDial.Store(0)
+	case dial >= 100:
+		p.cachedDial.Store(100)
+	default:
+		p.cachedDial.Store(int32(dial))
 	}
-	if dial > 100 {
-		dial = 100
-	}
-	p.cachedDial.Store(int32(dial))
 }
 
 // GetCachedDial returns the zero-RTT atomic dial mirror.

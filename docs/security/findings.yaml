@@ -4650,7 +4650,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/reassemble_multirecord_test.go::TestReassembleClientHello_CoalescedPartialSecondRecord
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   github_issue: 829
 - id: JA4PROXY-2027-0144
   title: Data races on Server.Cfg in ReassembleClientHello and Server.StreamHMACSecret during Server.Reload()
@@ -4675,7 +4675,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/reassemble_multirecord_test.go::TestServerReload_ZeroConfigAndHMACRaces
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   github_issue: 830
 - id: JA4PROXY-2027-0145
   title: ParseClientHello multi-record coalescing bypasses RFC 8446 16 KiB and zero-length record bounds
@@ -4701,7 +4701,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/tls/parser_test.go::TestParseClientHello_DetachesStringsFromCallerBuffer
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   github_issue: 831
 - id: JA4PROXY-2027-0146
   title: Declarative PolicyEngine drops sibling leaf predicates on combinator nodes and enforces inverted
@@ -4728,7 +4728,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/policy_engine_test.go::TestPolicyEngine_SiblingPredicatesWithCombinators
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   github_issue: 832
 - id: JA4PROXY-2027-0147
   title: Cross-component TLS parser differentials between ja4pd, ja4-tap, and SNIAnalyzer (0x0304, >16
@@ -4755,7 +4755,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/tap/tlsparse_parity_test.go::TestExtractFirstHandshake_ParityWithInlineParser
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   github_issue: 833
 - id: JA4PROXY-2027-0148
   title: QUIC Initial decryption and ComputeJA4Q violate RFC 9001 and FoxIO JA4 specification and allow
@@ -4782,7 +4782,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/quic/rfc9001_vectors_test.go::TestDecodeInitial_DecryptsRFC9001ProtectedPacketWithoutKeyLog
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   github_issue: 834
 - id: JA4PROXY-2027-0149
   title: Truncated BuildPipelineConfig wiring, proxy.yml schema split-brain, and GeoIP .BIN/.mmdb mismatch
@@ -4805,7 +4805,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/pipeline_wiring_test.go::TestBuildPipelineConfig_ZeroDroppedFields
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'CWE-1188. Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: &id001
     git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
@@ -4833,7 +4833,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/proxy_trust_test.go::TestHandleConn_RejectsProxyHeaderWhenUpstreamTrustDisabled
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'CWE-348. Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id001
   fixed_date: '2027-01-02'
@@ -4858,7 +4858,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/cache_ordering_test.go::TestDecisionCache_LiveBanOverridesWarmAllow
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'CWE-636. Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id001
   fixed_date: '2027-01-02'
@@ -4882,7 +4882,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/redis/circuit_breaker_wiring_test.go::TestCircuitBreaker_BlackholeTripsFast
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: &id002
     git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
@@ -4912,7 +4912,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/redis/pubsub_test.go::TestPubSubHMAC_V2RejectsCrossChannelStaleAndDuplicateNonce
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id002
   fixed_date: '2027-01-02'
@@ -4938,7 +4938,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/cluster/sync/agent_loop_test.go::TestSyncAgent_InboundDoesNotEcho
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id002
   fixed_date: '2027-01-02'
@@ -4964,7 +4964,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/security_lists_failsafe_test.go::TestLoadSecurityLists_PreservesLastKnownGoodOnRedisError
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id002
   fixed_date: '2027-01-02'
@@ -4990,7 +4990,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/redis/sliding_window_resilience_test.go::TestSlidingWindow_ReloadsOnNOSCRIPTAndCapsZSET
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id002
   fixed_date: '2027-01-02'
@@ -5014,7 +5014,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/cache/local_test.go::TestLRU_NegativeTTLIgnoredAndClear
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id002
   fixed_date: '2027-01-02'
@@ -5039,7 +5039,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/tarpit_lifetime_test.go::TestServerTarpit_EnforcesHardMaxLifetimeUnderTrickle
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: &id003
     git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
@@ -5067,7 +5067,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/unit/test_tarpit_server.py::test_overflow_closes_immediately_without_waiting
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5092,7 +5092,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/forward_halfclose_test.go::TestForward_HalfClosePreservesReversePayload
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5117,7 +5117,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/dns_enrichment_test.go::TestDNSEnrichment_CancelsStalledLookup
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5141,7 +5141,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_bans_security.py::test_ban_ipv6_64_stored_as_single_cidr_entry
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5166,7 +5166,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_mfa_and_token_security.py::test_bearer_lookup_is_o1_single_bcrypt
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5191,7 +5191,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_xss_csp_rbac.py::test_sse_build_row_escapes_html_payload
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5215,7 +5215,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_stream_bounds_and_sse.py::test_all_xrange_calls_pass_bounded_count
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5241,7 +5241,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/ssrf_feed_test.go::TestAbuseIPDB_Non200DoesNotCacheZeroAndNilRedisSafe
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5266,7 +5266,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/obs_probes_test.go::TestEmitConnectionEvent_WritesStreamWhenDispatcherNil
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5290,7 +5290,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/obs_probes_test.go::TestLivez_IgnoresRedisOutage
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5314,7 +5314,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_health_no_keys.py::test_health_makes_zero_keys_calls
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5339,7 +5339,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/logging/async_writer_test.go::TestAsyncLogWriter_NeverBlocksWhenFull
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5363,7 +5363,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/cluster/sync/sanitize_test.go::TestSanitizeSyncOp_CollapsesUnknownToUnknown
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5388,7 +5388,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_health_no_keys.py::test_panel5_reads_audit_log_list_without_wrongtype
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5412,7 +5412,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/obs_probes_test.go::TestClassifyConnError_AllSourcesMapped
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5438,7 +5438,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/unit/test_phase882_obs_and_infra.py::test_prod_infra_hardening_invariants
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5464,7 +5464,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_dsar_complete_erasure.py::test_dsar_erase_scrubs_streams_all_keys_ipv6_and_writes_hmac_tombstone
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5489,7 +5489,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/backup/restore_gdpr_test.go::TestRestore_FiltersHMACTombstonesInCompositeSetsAndStreams
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5514,7 +5514,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: management/tests/test_gdpr_purge_and_csv.py::test_gdpr_purge_preserves_live_beaconing_seconds_and_cleans_return_visitor
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5539,7 +5539,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/logging/redactor_phase883_test.go::TestSensitiveFieldRedactor_DefaultsOnAndRedactsErrorsAndAllowPII
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5565,7 +5565,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/unit/test_vector_integrations.py::test_vector_integrations_tls_escaping_and_fallible_vrl
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5592,7 +5592,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/unit/test_prod_compose_boot_contract.py::test_prod_compose_boot_script_and_ci_wiring
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5618,7 +5618,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: cmd/ja4pd/splice_invariant_test.go::TestInvariant_Splice_MultiRecordLargeClientHelloParity
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5642,7 +5642,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: cmd/ja4pd/leak_gate_test.go::TestHandleConn_ZeroSocketAndTimerLeaks
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5668,7 +5668,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/unit/test_prod_compose_boot_contract.py::test_prod_compose_boot_script_and_ci_wiring
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
@@ -5692,7 +5692,7 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: tests/chaos/test_go_proxy_chaos.py::test_go_proxy_blackholed_redis_tls_forwarding_and_circuit_breaker
-  closed_commit: ''
+  closed_commit: 3d186e29e9439cdc4f33c22ce79bbe91dccdef20
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
   fixed_date: '2027-01-02'
