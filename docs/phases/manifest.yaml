@@ -6790,35 +6790,39 @@ phases:
     summary: '[STATE-03, MEM-05] Add non-echoing *Raw Redis writers for SyncAgent inbound events, drain pending PEL 0 messages on startup, sign TTLMS with OriginTS max-age check, remove test-zset, and bound mTLS listeners.'
   880a:
     name: Clamp Server.Tarpit Deadlines, Isolate TarpitSem from AcceptSem & Instrument Dial Errors
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_880.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_880.md
     dependencies: []
     size: SMALL
     summary: '[MEM-01, OBS-03] Clamp every tarpit read/write deadline to immutable hardExpiry, isolate TarpitSem from AcceptSem so tarpitting cannot starve legitimate traffic, and emit TarpitBackendErrorsTotal.'
+    completed: '2027-01-02'
   880b:
     name: Harden tarpit-server.py Against EMFILE Exhaustion, RCVBUF Bloat & Unauth :9099
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_880.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_880.md
     dependencies:
     - 880a
     size: SMALL
     summary: '[MEM-02, TEST-04] Reject overflow tarpit sockets immediately without queuing, clamp SO_RCVBUF and drain unread bytes, authenticate :9099/metrics, set ulimits.nofile, and pin prometheus_client in src/tarpit/requirements.txt.'
+    completed: '2027-01-02'
   880c:
-    name: Server.Forward Initial Write Deadlines, CloseWrite Half-Close, Zero-Copy splice(2) & Multi-IP Egress
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_880.md
+    name: Server.Forward Initial Write Deadlines, CloseWrite Half-Close, 16 KiB Pool & Multi-IP Egress
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_880.md
     dependencies:
     - 880b
     size: SMALL
-    summary: '[MEM-03] Set write deadlines on initial PROXY/ClientHello writes, use CloseWrite() with drain deadline on EOF, release readBuf for zero-copy io.Copy splice(2), and support round-robin backend.source_ips.'
+    summary: '[MEM-03] Set write deadlines on initial PROXY/ClientHello writes, use CloseWrite() with 15s drain deadline on EOF, switch steady-state copy to 16 KiB forwardBufPool with locally captured per-read/per-write idle deadlines (avoiding splice pipe2 FD bloat and idle-reaper regressions), and support round-robin backend.source_ips.'
+    completed: '2027-01-02'
   880d:
     name: Context-Bounded DNSEnrichment, ASN-Gated PTR Scoring & MTLSVerifier ClientAuth EKU
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_880.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_880.md
     dependencies:
     - 880c
     size: SMALL
     summary: '[MEM-05, SEC-07] Use context-bounded net.Resolver with negative caching in DNSEnrichment, remove spoofable residential-PTR score reductions on unknown/datacenter ASNs, and enforce ExtKeyUsageClientAuth in MTLSVerifier.'
+    completed: '2027-01-02'
   881a:
     name: Native CIDR Trie Bans & Strict /bans/{ip} Validation
     status: PROPOSED

@@ -5275,16 +5275,17 @@ findings:
   lane: go-proxy
   discovered: '2027-01-02'
   due: '2027-01-09'
-  status: OPEN
+  status: FIXED
   supersedes: []
   depends_on: []
-  regression_test: ''
+  regression_test: internal/server/tarpit_lifetime_test.go::TestServerTarpit_EnforcesHardMaxLifetimeUnderTrickle
   closed_commit: ''
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: &id003
     git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
     config_sha256: 424817b227889f20
     note: Zero-trust architectural audit baseline on main prior to Phase 877-884 remediation
+  fixed_date: '2027-01-02'
 - id: JA4PROXY-2027-0159
   title: Python tarpit-server.py accepts unlimited sockets before semaphore, leaks
     RCVBUF, exposes unauth :9099, and lacks nofile
@@ -5302,13 +5303,14 @@ findings:
   lane: infrastructure
   discovered: '2027-01-02'
   due: '2027-02-01'
-  status: OPEN
+  status: FIXED
   supersedes: []
   depends_on: []
-  regression_test: ''
+  regression_test: tests/unit/test_tarpit_server.py::test_overflow_closes_immediately_without_waiting
   closed_commit: ''
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
+  fixed_date: '2027-01-02'
 - id: JA4PROXY-2027-0160
   title: Server.Forward lacks initial write deadlines, truncates half-closed streams,
     double-buffers 64 KiB/conn, and lacks multi-IP egress
@@ -5326,13 +5328,14 @@ findings:
   lane: go-proxy
   discovered: '2027-01-02'
   due: '2027-02-01'
-  status: OPEN
+  status: FIXED
   supersedes: []
   depends_on: []
-  regression_test: ''
+  regression_test: internal/server/forward_halfclose_test.go::TestForward_HalfClosePreservesReversePayload
   closed_commit: ''
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
+  fixed_date: '2027-01-02'
 - id: JA4PROXY-2027-0161
   title: DNSEnrichment uses unbounded net.LookupAddr/LookupHost and SyncAgent mTLS
     lacks deadlines/semaphores/LimitReader
@@ -5350,10 +5353,11 @@ findings:
   lane: go-proxy
   discovered: '2027-01-02'
   due: '2027-03-03'
-  status: OPEN
+  status: FIXED
   supersedes: []
   depends_on: []
-  regression_test: ''
+  regression_test: internal/security/dns_enrichment_test.go::TestDNSEnrichment_CancelsStalledLookup
   closed_commit: ''
   notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
   found_against: *id003
+  fixed_date: '2027-01-02'

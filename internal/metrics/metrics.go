@@ -529,6 +529,28 @@ var (
 			Help: "Security list reload failures from Redis where last-known-good sets were preserved.",
 		},
 	)
+
+	// Phase 880a ([MEM-01], [OBS-03]): Tarpit isolation and backend dial errors.
+	TarpitBackendErrorsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_tarpit_backend_errors_total",
+			Help: "Failed TCP dials to the tarpit backend.",
+		},
+	)
+	TarpitOverflowDroppedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_tarpit_overflow_dropped_total",
+			Help: "Tarpit connections dropped immediately because TarpitSem was saturated.",
+		},
+	)
+
+	// Phase 880d ([MEM-05]): Context-bounded DNS lookup timeouts.
+	DNSEnrichmentTimeoutsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_dns_enrichment_timeouts_total",
+			Help: "DNS PTR/FCrDNS lookups aborted on context timeout.",
+		},
+	)
 )
 
 // Collectors returns all proxy prometheus collectors.
@@ -593,6 +615,10 @@ func Collectors() []prometheus.Collector {
 		RedisCircuitState,
 		PubSubRejectedTotal,
 		SecurityListReloadErrorsTotal,
+		// phase-880a/d
+		TarpitBackendErrorsTotal,
+		TarpitOverflowDroppedTotal,
+		DNSEnrichmentTimeoutsTotal,
 	}
 }
 

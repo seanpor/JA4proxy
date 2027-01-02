@@ -28,13 +28,13 @@ flowchart TD
 ## Sub-Phase 880a: Clamp `Server.Tarpit` Lifetime Deadlines, Isolate Tarpit Budget from `AcceptSem` & Instrument Dial Errors (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[MEM-01]` (Critical)**, **`[OBS-03]` (Medium — tarpit dial error metric)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[MEM-01]` (Critical)**, **`[OBS-03]` (Medium — tarpit dial error metric)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (`AcceptSem` protection), Observable Graceful Degradation.
 
 ### Files & Symbols Touch List
-- Modify: [tarpit.go](../../internal/server/tarpit.go#L65-L122)
-- Modify: [server.go](../../internal/server/server.go#L351-L393)
-- Modify: [metrics.go](../../internal/metrics/metrics.go) (add `TarpitBackendErrorsTotal`)
+- Modify: [tarpit.go](../../../internal/server/tarpit.go#L65-L122)
+- Modify: [server.go](../../../internal/server/server.go#L351-L393)
+- Modify: [metrics.go](../../../internal/metrics/metrics.go) (add `TarpitBackendErrorsTotal`)
 - Create: `internal/server/tarpit_lifetime_test.go`
 
 ### Root Cause Walk-Through
@@ -104,14 +104,14 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/s
 ## Sub-Phase 880b: Harden Python `tarpit-server.py` Against `EMFILE` FD Exhaustion, RCVBUF Bloat & Unauthenticated `:9099` (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[MEM-02]` (High)**, **`[TEST-04]` (High — pinned tarpit dependency)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[MEM-02]` (High)**, **`[TEST-04]` (High — pinned tarpit dependency)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (`EMFILE` / kernel buffer bloat), Security Boundary Integrity (no public `:9099`).
 
 ### Files & Symbols Touch List
-- Modify: [tarpit-server.py](../../src/tarpit/tarpit-server.py#L51-L106)
-- Modify: [Dockerfile](../../src/tarpit/Dockerfile#L13)
+- Modify: [tarpit-server.py](../../../src/tarpit/tarpit-server.py#L51-L106)
+- Modify: [Dockerfile](../../../src/tarpit/Dockerfile#L13)
 - Create: `src/tarpit/requirements.txt` (pinned `prometheus_client==...`)
-- Modify: [docker-compose.prod.yml](../../deploy/docker/docker-compose.prod.yml#L249-L271)
+- Modify: [docker-compose.prod.yml](../../../deploy/docker/docker-compose.prod.yml#L249-L271)
 - Create: `tests/unit/test_tarpit_server.py`
 
 ### Root Cause Walk-Through
@@ -173,12 +173,12 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools ruff check src/tarpit/tarp
 ## Sub-Phase 880c: `Server.Forward` Initial Write Deadlines, `CloseWrite()` Half-Close, Zero-Copy `splice(2)` & Multi-IP Egress (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[MEM-03]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[MEM-03]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (no hung writers, half `64 KiB/conn` buffer overhead, avoid `TIME_WAIT` port ceiling), Accuracy Over Throughput (no truncated half-closed responses).
 
 ### Files & Symbols Touch List
-- Modify: [forward.go](../../internal/server/forward.go#L25-L99)
-- Modify: [loader.go](../../internal/config/loader.go) (add optional `backend.source_ips`)
+- Modify: [forward.go](../../../internal/server/forward.go#L25-L99)
+- Modify: [loader.go](../../../internal/config/loader.go) (add optional `backend.source_ips`)
 - Create: `internal/server/forward_halfclose_test.go`
 
 ### Root Cause Walk-Through
@@ -202,11 +202,11 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -v ./internal/server 
 
 #### Step 2 (GREEN — Code Fix Blueprint)
 1. Call `backendConn.SetWriteDeadline(time.Now().Add(writeTimeout))` before writing PROXY header and `initialData`. Clear or set idle deadline before steady-state forwarding.
-2. Release `readBuf` back to `BufferPool` **before** calling `io.Copy(dst, src)` (passing raw `*net.TCPConn` endpoints unlocks Go's Linux `splice(2)` fast path — verify `forward_halfclose_test.go` passes under `splice`).
-3. On each directional copy completion (`err == nil`):
-   - Call `if tc, ok := dst.(*net.TCPConn); ok { _ = tc.CloseWrite() }`.
-   - Set a bounded half-close drain deadline (`dst.SetReadDeadline(time.Now().Add(15 * time.Second))` / reverse peer deadline) so a peer that ignores FIN cannot linger forever.
-   - Wait for `wg.Wait()` and then close both `clientConn` and `backendConn`.
+2. Replace the `32 KiB` per-direction `BufferPool` checkout with a `16 KiB + 5` (`16389` byte) `forwardBufPool` (halving steady-state userspace pool overhead without allocating Linux `splice(2)` `pipe2` FDs per direction or sacrificing per-read idle reaping). Keep locally captured `ReadTimeout`/`WriteTimeout` refreshed on every `Read`/`Write` (`JA4PROXY-2026-0068` + Phase 306). Release `initialData = nil` before spawning copy goroutines.
+3. On each directional copy completion (`rerr == io.EOF`):
+   - Atomically arm `halfCloseExpiry` (`15s` drain deadline).
+   - Call `CloseWrite()` on `dst` without closing `dst`/`src` so trailing reverse-direction payload arrives intact.
+   - Ensure the reverse reader wakes within `halfCloseDrain` so peers ignoring FIN cannot linger.
 4. Add optional `backend.source_ips: []string` to `loader.go`, cycling `LocalAddr: &net.TCPAddr{IP: ip, Port: 0}` atomically via `atomic.Uint64` counter (setting `IP_BIND_ADDRESS_NO_PORT` on Linux via `net.Dialer.Control`).
 
 #### Step 3 (REFACTOR — Benchmark & Docs)
@@ -225,7 +225,7 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/s
 ### Acceptance Criteria
 - [ ] Stalled upstream during initial PROXY/`initialData` write times out within configured deadline.
 - [ ] Client `CloseWrite()` still receives backend's trailing response bytes before socket close.
-- [ ] `Forward()` uses `io.Copy` (enabling `splice(2)`) and releases `readBuf` prior to steady-state copy.
+- [ ] `Forward()` uses `16389`-byte `forwardBufPool` buffers with locally captured per-read/per-write idle deadlines, releasing `initialData` prior to steady-state copy (avoiding bare `io.Copy`/`splice(2)` `pipe2` FD overhead and idle-reaper regressions).
 - [ ] `backend.source_ips` round-robins egress source IPs cleanly.
 
 ### Out of Scope
@@ -236,12 +236,12 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/s
 ## Sub-Phase 880d: Context-Bounded `DNSEnrichment` Lookups, ASN-Gated PTR Scoring & `MTLSVerifier` ClientAuth EKU (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[MEM-05]` (Medium — DNS half)**, **`[SEC-07]` (High — FCrDNS & mTLS half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[MEM-05]` (Medium — DNS half)**, **`[SEC-07]` (High — FCrDNS & mTLS half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (prevent worker pool freeze), Security Boundary Integrity (no PTR score spoofing, no server-cert-as-client-cert confusion).
 
 ### Files & Symbols Touch List
-- Modify: [dns_enrichment.go](../../internal/security/dns_enrichment.go#L97-L136)
-- Modify: [mtls.go](../../internal/security/mtls.go#L49)
+- Modify: [dns_enrichment.go](../../../internal/security/dns_enrichment.go#L97-L136)
+- Modify: [mtls.go](../../../internal/security/mtls.go#L49)
 - Create: `internal/security/dns_enrichment_test.go`
 - Modify: `internal/security/mtls_test.go`
 

@@ -2,23 +2,33 @@ package security
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/seanpor/ja4proxy/internal/metrics"
 	"github.com/sirupsen/logrus"
 )
 
+// dnsResolver abstracts net.Resolver for deterministic timeout tests (Phase 880d).
+type dnsResolver interface {
+	LookupAddr(ctx context.Context, addr string) ([]string, error)
+	LookupHost(ctx context.Context, host string) ([]string, error)
+}
+
 // DNSEnrichmentConfig configures DNS PTR/FCrDNS enrichment.
 type DNSEnrichmentConfig struct {
 	Enabled           bool
-	Workers           int // default 4
-	NoPTRScore        int // default 15
-	FCrDNSFailedScore int // default 20
-	ResidentialScore  int // default -10 (negative — reduces risk)
-	TTL               int // default 3600
+	Workers           int           // default 4
+	NoPTRScore        int           // default 15
+	FCrDNSFailedScore int           // default 20
+	ResidentialScore  int           // default -10 (negative — reduces risk)
+	TTL               int           // default 3600
+	LookupTimeout     time.Duration // default 2s (Phase 880d, [MEM-05])
+	NegativeTTLSec    int           // default 300s (Phase 880d)
 }
 
 // RedisWriter adds write operations needed by enrichment modules.
@@ -30,11 +40,12 @@ type RedisWriter interface {
 // DNSEnrichment performs async PTR lookups and caches results in Redis.
 // Port of src/security/dns_enrichment.py.
 type DNSEnrichment struct {
-	cfg   *DNSEnrichmentConfig
-	redis RedisWriter
-	log   *logrus.Logger
-	queue chan string
-	wg    sync.WaitGroup
+	cfg      *DNSEnrichmentConfig
+	redis    RedisWriter
+	resolver dnsResolver
+	log      *logrus.Logger
+	queue    chan string
+	wg       sync.WaitGroup
 }
 
 // NewDNSEnrichment creates a DNSEnrichment with the given configuration.
@@ -46,10 +57,11 @@ func NewDNSEnrichment(cfg *DNSEnrichmentConfig, redis RedisWriter, log *logrus.L
 		cfg = &DNSEnrichmentConfig{}
 	}
 	return &DNSEnrichment{
-		cfg:   cfg,
-		redis: redis,
-		log:   log,
-		queue: make(chan string, 1000),
+		cfg:      cfg,
+		redis:    redis,
+		resolver: net.DefaultResolver,
+		log:      log,
+		queue:    make(chan string, 1000),
 	}
 }
 
@@ -86,28 +98,68 @@ func (d *DNSEnrichment) worker(ctx context.Context) {
 	}
 }
 
+func (d *DNSEnrichment) lookupTimeout() time.Duration {
+	if d.cfg.LookupTimeout > 0 {
+		return d.cfg.LookupTimeout
+	}
+	return 2 * time.Second
+}
+
+func (d *DNSEnrichment) negativeTTL() int {
+	if d.cfg.NegativeTTLSec > 0 {
+		return d.cfg.NegativeTTLSec
+	}
+	return 300
+}
+
 func (d *DNSEnrichment) enrich(ctx context.Context, clientIP string) {
+	if d.redis == nil {
+		return
+	}
 	ttl := d.cfg.TTL
 	if ttl == 0 {
 		ttl = 3600
 	}
 	key := fmt.Sprintf("dns:fcrdns:%s", clientIP)
+	res := d.resolver
+	if res == nil {
+		res = net.DefaultResolver
+	}
 
-	// PTR lookup
-	names, err := net.LookupAddr(clientIP)
-	if err != nil || len(names) == 0 {
+	// Context-bounded PTR lookup (Phase 880d, [MEM-05]).
+	ptrCtx, ptrCancel := context.WithTimeout(ctx, d.lookupTimeout())
+	names, err := res.LookupAddr(ptrCtx, clientIP)
+	ptrCancel()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			metrics.DNSEnrichmentTimeoutsTotal.Inc()
+			d.redis.SetString(ctx, key, "lookup_timeout", d.negativeTTL())
+			return
+		}
 		metrics.DNSPTRErrorsTotal.WithLabelValues("no_ptr").Inc()
-		d.redis.SetString(ctx, key, "no_ptr", ttl)
+		d.redis.SetString(ctx, key, "no_ptr", d.negativeTTL())
+		return
+	}
+	if len(names) == 0 {
+		metrics.DNSPTRErrorsTotal.WithLabelValues("no_ptr").Inc()
+		d.redis.SetString(ctx, key, "no_ptr", d.negativeTTL())
 		return
 	}
 
 	hostname := strings.TrimSuffix(names[0], ".")
 
-	// FCrDNS: forward lookup must resolve back to the same IP
-	addrs, err := net.LookupHost(hostname)
+	// Context-bounded FCrDNS forward verification.
+	fwdCtx, fwdCancel := context.WithTimeout(ctx, d.lookupTimeout())
+	addrs, err := res.LookupHost(fwdCtx, hostname)
+	fwdCancel()
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			metrics.DNSEnrichmentTimeoutsTotal.Inc()
+			d.redis.SetString(ctx, key, "lookup_timeout", d.negativeTTL())
+			return
+		}
 		metrics.DNSResolverErrorsTotal.Inc()
-		d.redis.SetString(ctx, key, "fcrdns_failed", ttl)
+		d.redis.SetString(ctx, key, "fcrdns_failed", d.negativeTTL())
 		return
 	}
 
@@ -146,6 +198,21 @@ func (d *DNSEnrichment) enrich(ctx context.Context, clientIP string) {
 	}
 }
 
+// isVerifiedResidentialASN rejects spoofable PTR discounts when ASN is unknown
+// or looks like a cloud/hosting/datacenter provider (Phase 880d, [SEC-07]).
+func isVerifiedResidentialASN(asn uint32, org string) bool {
+	if asn == 0 {
+		return false
+	}
+	lower := strings.ToLower(org)
+	for _, bad := range []string{"amazon", "aws", "google cloud", "microsoft", "azure", "digitalocean", "linode", "vultr", "hetzner", "ovh", "oracle", "cloud", "hosting", "datacenter", "server", "vps"} {
+		if strings.Contains(lower, bad) {
+			return false
+		}
+	}
+	return true
+}
+
 // GetSignal returns the cached DNS risk signal for the connection's IP.
 // If no cached result, enqueues a lookup and returns nil.
 // Never blocks; browser traffic (h2/h1) is never enqueued.
@@ -169,9 +236,12 @@ func (d *DNSEnrichment) GetSignal(ctx context.Context, conn *ConnectionContext) 
 		metrics.DNSEnrichmentTotal.WithLabelValues("fcrdns_failed").Inc()
 		return &RiskSignal{Name: "fcrdns_failed", Score: fcrdnsScore, Reason: "FCrDNS verification failed", Weight: 1.0}
 	case "confirmed_residential":
+		if !isVerifiedResidentialASN(conn.ASN, conn.ASNOrg) {
+			return nil
+		}
 		metrics.DNSEnrichmentTotal.WithLabelValues("residential").Inc()
 		return &RiskSignal{Name: "residential_ptr", Score: residentialScore, Reason: "confirmed residential PTR", Weight: 1.0}
-	case "confirmed_datacenter", "confirmed_unknown":
+	case "confirmed_datacenter", "confirmed_unknown", "lookup_timeout":
 		metrics.DNSEnrichmentTotal.WithLabelValues("benign").Inc()
 		return nil // no additional signal
 	default:

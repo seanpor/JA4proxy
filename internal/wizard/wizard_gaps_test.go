@@ -169,18 +169,18 @@ func TestBuildPublicEnv_AllOptionalFields(t *testing.T) {
 	env := buildPublicEnv(a)
 
 	checks := map[string]string{
-		"MONITORING_STACK":          "true",
-		"FIREWALL_BACKEND":          "ufw",
-		"FAIL2BAN_ENABLED":          "true",
-		"CROWDSEC_ENABLED":          "true",
-		"LOG_FORWARDING":            "syslog",
-		"JA4PROXY_DIAL":             "50",
-		"UPSTREAM_LB":               "true",
-		"UPSTREAM_TRUSTED_CIDRS":    "10.0.0.0/8",
-		"WRITE_PROXY_PROTOCOL":      "true",
+		"MONITORING_STACK":             "true",
+		"FIREWALL_BACKEND":             "ufw",
+		"FAIL2BAN_ENABLED":             "true",
+		"CROWDSEC_ENABLED":             "true",
+		"LOG_FORWARDING":               "syslog",
+		"JA4PROXY_DIAL":                "50",
+		"UPSTREAM_LB":                  "true",
+		"UPSTREAM_TRUSTED_CIDRS":       "10.0.0.0/8",
+		"WRITE_PROXY_PROTOCOL":         "true",
 		"WRITE_PROXY_PROTOCOL_VERSION": "2",
-		"TLS_CERT_PATH":             "/etc/certs/cert.pem",
-		"TLS_KEY_PATH":              "/etc/certs/key.pem",
+		"TLS_CERT_PATH":                "/etc/certs/cert.pem",
+		"TLS_KEY_PATH":                 "/etc/certs/key.pem",
 	}
 	for k, want := range checks {
 		if got := env[k]; got != want {
@@ -315,8 +315,8 @@ func TestRun_NonInteractive(t *testing.T) {
 			BackendHost: "10.0.0.1",
 			BackendPort: 443,
 			Mode:        "container",
-			LaneName:    "",  // triggers default → "default"
-			Lane:        -1,  // triggers clamp → 0
+			LaneName:    "", // triggers default → "default"
+			Lane:        -1, // triggers clamp → 0
 			DryRun:      true,
 		},
 	}

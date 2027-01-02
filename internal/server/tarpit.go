@@ -7,19 +7,65 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"github.com/seanpor/ja4proxy/internal/config"
 	"github.com/seanpor/ja4proxy/internal/metrics"
 )
+
+// effectiveTarpitCap isolates tarpit concurrency to at most 20% of
+// MaxConnections so tarpitted bots can never starve AcceptSem (Phase 880a, [MEM-01]).
+func effectiveTarpitCap(cfg *config.Config) int {
+	acceptCap := 1000
+	maxTarpit := 500
+	if cfg != nil {
+		if cfg.Proxy.MaxConnections > 0 {
+			acceptCap = cfg.Proxy.MaxConnections
+		}
+		if cfg.Tarpit.MaxActiveConnections > 0 {
+			maxTarpit = cfg.Tarpit.MaxActiveConnections
+		}
+	}
+	budget := acceptCap / 5
+	if budget < 1 {
+		budget = 1
+	}
+	if maxTarpit > budget {
+		return budget
+	}
+	if maxTarpit < 1 {
+		return 1
+	}
+	return maxTarpit
+}
 
 func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 	s.Mu.RLock()
 	cfg := s.Cfg
 	s.Mu.RUnlock()
 
-	maxConcurrent := cfg.Tarpit.MaxActiveConnections
+	maxConcurrent := effectiveTarpitCap(cfg)
 	maxPerIP := cfg.Tarpit.MaxPerIP
+	if maxPerIP <= 0 {
+		maxPerIP = 3
+	}
 	overflowAction := cfg.Tarpit.OverflowAction
 	if overflowAction == "" {
 		overflowAction = "block"
+	}
+
+	if s.TarpitSem != nil {
+		select {
+		case s.TarpitSem <- struct{}{}:
+			defer func() { <-s.TarpitSem }()
+		default:
+			metrics.TarpitOverflowDroppedTotal.Inc()
+			metrics.TarpitOverflowTotal.WithLabelValues(overflowAction).Inc()
+			if overflowAction == "allow" {
+				s.Forward(clientConn, data, clientIP, RemotePort(clientConn))
+			} else if tcpConn, ok := clientConn.(*net.TCPConn); ok {
+				_ = tcpConn.SetLinger(0)
+			}
+			return
+		}
 	}
 
 	acquired := false
@@ -38,6 +84,7 @@ func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 	s.TarpitMu.Unlock()
 
 	if !acquired {
+		metrics.TarpitOverflowDroppedTotal.Inc()
 		metrics.TarpitOverflowTotal.WithLabelValues(overflowAction).Inc()
 		s.Log.WithFields(logrus.Fields{
 			"ip":     clientIP,
@@ -46,6 +93,8 @@ func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 
 		if overflowAction == "allow" {
 			s.Forward(clientConn, data, clientIP, RemotePort(clientConn))
+		} else if tcpConn, ok := clientConn.(*net.TCPConn); ok {
+			_ = tcpConn.SetLinger(0)
 		}
 		return
 	}
@@ -69,15 +118,11 @@ func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 	tarpitAddr := net.JoinHostPort(cfg.Proxy.TarpitHost, fmt.Sprintf("%d", cfg.Proxy.TarpitPort.Int()))
 	tarpitConn, err := net.DialTimeout("tcp", tarpitAddr, 5*time.Second)
 	if err != nil {
+		metrics.TarpitBackendErrorsTotal.Inc()
 		s.Log.WithError(err).Debug("proxy: tarpit connect failed; closing connection")
 		return
 	}
 	defer tarpitConn.Close()
-
-	if _, err := tarpitConn.Write(data); err != nil {
-		s.Log.WithError(err).Debug("proxy: write to tarpit failed")
-		return
-	}
 
 	inactivity := time.Duration(cfg.Tarpit.InactivityTimeoutSeconds) * time.Second
 	if inactivity <= 0 {
@@ -85,33 +130,61 @@ func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 	}
 	lifetime := time.Duration(cfg.Tarpit.MaxLifetimeSeconds) * time.Second
 	if lifetime <= 0 {
-		lifetime = 300 * time.Second // JA4PROXY-2026-0116: default hard ceiling to prevent indefinite hold
+		lifetime = 300 * time.Second // JA4PROXY-2026-0116: hard ceiling
 	}
-	deadline := time.Now().Add(lifetime)
-	_ = clientConn.SetDeadline(deadline)
-	_ = tarpitConn.SetDeadline(deadline)
+	hardExpiry := time.Now().Add(lifetime)
+	// clamp ensures per-iteration inactivity deadlines NEVER extend past the
+	// immutable hardExpiry (Phase 880a, [MEM-01]).
+	clamp := func(idle time.Duration) (time.Time, bool) {
+		now := time.Now()
+		if !now.Before(hardExpiry) {
+			return time.Time{}, false
+		}
+		d := now.Add(idle)
+		if d.After(hardExpiry) {
+			return hardExpiry, true
+		}
+		return d, true
+	}
+
+	if d, ok := clamp(inactivity); ok {
+		_ = tarpitConn.SetWriteDeadline(d)
+	} else {
+		return
+	}
+	if _, err := tarpitConn.Write(data); err != nil {
+		s.Log.WithError(err).Debug("proxy: write to tarpit failed")
+		return
+	}
+
+	_ = clientConn.SetDeadline(hardExpiry)
+	_ = tarpitConn.SetDeadline(hardExpiry)
 
 	done := make(chan struct{}, 2)
 	copyOne := func(dst, src net.Conn) {
+		defer func() { done <- struct{}{} }()
 		buf := make([]byte, 512)
 		for {
-			if inactivity > 0 {
-				_ = src.SetReadDeadline(time.Now().Add(inactivity))
+			rd, ok := clamp(inactivity)
+			if !ok {
+				return
 			}
+			_ = src.SetReadDeadline(rd)
 			n, err := src.Read(buf)
 			if n > 0 {
-				if inactivity > 0 {
-					_ = dst.SetWriteDeadline(time.Now().Add(inactivity))
+				wd, wok := clamp(inactivity)
+				if !wok {
+					return
 				}
+				_ = dst.SetWriteDeadline(wd)
 				if _, werr := dst.Write(buf[:n]); werr != nil {
-					break
+					return
 				}
 			}
 			if err != nil {
-				break
+				return
 			}
 		}
-		done <- struct{}{}
 	}
 	go copyOne(tarpitConn, clientConn)
 	go copyOne(clientConn, tarpitConn)

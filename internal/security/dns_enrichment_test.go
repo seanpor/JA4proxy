@@ -2,8 +2,10 @@ package security
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
+	"time"
 )
 
 // mockRedisRW extends mockRedisKV to implement the full RedisWriter interface.
@@ -84,9 +86,14 @@ func TestDNSEnrichment_CachedResidential_NegativeSignal(t *testing.T) {
 	r := newMockRedisRW()
 	r.strings["dns:fcrdns:1.2.3.4"] = "confirmed_residential"
 	d := NewDNSEnrichment(defaultDNSEnrichmentCfg(), r, nil)
-	sig := d.GetSignal(context.Background(), &ConnectionContext{ParsedIP: net.ParseIP("1.2.3.4"), ClientIP: "1.2.3.4"})
+	sig := d.GetSignal(context.Background(), &ConnectionContext{
+		ParsedIP: net.ParseIP("1.2.3.4"),
+		ClientIP: "1.2.3.4",
+		ASN:      7922,
+		ASNOrg:   "Comcast Cable",
+	})
 	if sig == nil {
-		t.Fatal("confirmed_residential: expected signal")
+		t.Fatal("confirmed_residential on verified residential ASN: expected signal")
 	}
 	if sig.Name != "residential_ptr" {
 		t.Errorf("expected 'residential_ptr', got %q", sig.Name)
@@ -138,5 +145,56 @@ func TestDNSEnrichment_RedisDown_FailOpen(t *testing.T) {
 	sig := d.GetSignal(context.Background(), &ConnectionContext{ParsedIP: net.ParseIP("10.0.0.1"), ClientIP: "10.0.0.1", ALPN: "tls"})
 	if sig != nil {
 		t.Errorf("redis down: expected nil signal (fail open), got %v", sig)
+	}
+}
+
+type stubDNSResolver struct {
+	ptrFn  func(ctx context.Context, addr string) ([]string, error)
+	hostFn func(ctx context.Context, host string) ([]string, error)
+}
+
+func (s *stubDNSResolver) LookupAddr(ctx context.Context, addr string) ([]string, error) {
+	return s.ptrFn(ctx, addr)
+}
+
+func (s *stubDNSResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+	return s.hostFn(ctx, host)
+}
+
+func TestDNSEnrichment_CancelsStalledLookup(t *testing.T) {
+	r := newMockRedisRW()
+	cfg := defaultDNSEnrichmentCfg()
+	cfg.LookupTimeout = 150 * time.Millisecond
+	cfg.NegativeTTLSec = 300
+	d := NewDNSEnrichment(cfg, r, nil)
+	d.resolver = &stubDNSResolver{
+		ptrFn: func(ctx context.Context, _ string) ([]string, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		hostFn: func(_ context.Context, _ string) ([]string, error) {
+			return nil, errors.New("unreachable")
+		},
+	}
+
+	start := time.Now()
+	d.enrich(context.Background(), "198.51.100.55")
+	if elapsed := time.Since(start); elapsed > 400*time.Millisecond {
+		t.Fatalf("stalled DNS lookup took %v, want < 400ms", elapsed)
+	}
+	if got := r.strings["dns:fcrdns:198.51.100.55"]; got != "lookup_timeout" {
+		t.Fatalf("expected negative cache lookup_timeout, got %q", got)
+	}
+}
+
+func TestDNSEnrichment_NoDiscountForDatacenterASNWithHomePTR(t *testing.T) {
+	r := newMockRedisRW()
+	r.strings["dns:fcrdns:198.51.100.99"] = "confirmed_residential"
+	d := NewDNSEnrichment(defaultDNSEnrichmentCfg(), r, nil)
+	if sig := d.GetSignal(context.Background(), &ConnectionContext{ClientIP: "198.51.100.99", ASN: 0}); sig != nil {
+		t.Fatalf("expected no residential PTR discount on unknown ASN, got %+v", sig)
+	}
+	if sig := d.GetSignal(context.Background(), &ConnectionContext{ClientIP: "198.51.100.99", ASN: 16509, ASNOrg: "Amazon Cloud"}); sig != nil {
+		t.Fatalf("expected no residential PTR discount on datacenter ASN, got %+v", sig)
 	}
 }

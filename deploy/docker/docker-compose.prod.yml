@@ -274,8 +274,13 @@ services:
       - TARPIT_PORT=8888
       - TARPIT_DURATION=60
       - TARPIT_METRICS_PORT=9099
+      - TARPIT_METRICS_TOKEN_FILE=/run/secrets/metrics_auth_token
       - PYTHONUNBUFFERED=1
       - PYTHONDONTWRITEBYTECODE=1
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     networks:
       - ja4proxy-backend
     restart: unless-stopped

@@ -96,7 +96,7 @@ func TestReassembleClientHello_NonHandshakeFragment(t *testing.T) {
 	// data[6:9] = handshake length 0x000064 = 100 bytes
 	initial := []byte{
 		0x16, 0x03, 0x03, 0x00, 0x04, // TLS record header, record len=4
-		0x01,       // ClientHello type
+		0x01,             // ClientHello type
 		0x00, 0x00, 0x64, // handshake length = 100
 	}
 

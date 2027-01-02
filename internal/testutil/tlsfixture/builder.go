@@ -115,7 +115,7 @@ func Build(s Spec) []byte {
 
 	// Handshake Record Header (4 bytes: Type=1 ClientHello, Length=len(body))
 	var hsHead [4]byte
-	hsHead[0] = 0x01 // ClientHello
+	hsHead[0] = 0x01                  // ClientHello
 	hsHead[1] = byte(len(body) >> 16) // #nosec G115 -- handshake body length byte 1
 	hsHead[2] = byte(len(body) >> 8)  // #nosec G115 -- handshake body length byte 2
 	hsHead[3] = byte(len(body))       // #nosec G115 -- handshake body length byte 3

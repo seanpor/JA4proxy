@@ -102,13 +102,13 @@ get forgotten.
 
 ## Register snapshot (2027-01-02)
 
-**Total:** 155 canonical finding(s).
+**Total:** 159 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 22 | OPEN | 0 |
-| HIGH | 48 | IN_PROGRESS | 0 |
-| MEDIUM | 56 | FIXED | 90 |
+| CRITICAL | 23 | OPEN | 0 |
+| HIGH | 50 | IN_PROGRESS | 0 |
+| MEDIUM | 57 | FIXED | 94 |
 | LOW | 29 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
@@ -404,5 +404,9 @@ get forgotten.
 | JA4PROXY-2027-0155 | HIGH | FIXED | go-proxy | 2027-02-01 | LoadSecurityLists wipes in-memory JA4/CIDR sets on transient Redis error and drops static proxy.yml entries |
 | JA4PROXY-2027-0156 | HIGH | FIXED | go-proxy | 2027-02-01 | SlidingWindow NOSCRIPT failure, unbounded ZSET/TTL=0/no hash tags, O(N) SCAN OffenseCounter, and uncached RDAP |
 | JA4PROXY-2027-0157 | LOW | FIXED | go-proxy | 2027-05-02 | cache.LRU treats negative TTL as immortal and lacks Clear() |
+| JA4PROXY-2027-0158 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Server.Tarpit overwrites hard MaxLifetime deadline on every trickle read/write and pins 50% of AcceptSem |
+| JA4PROXY-2027-0159 | HIGH | FIXED | infrastructure | 2027-02-01 | Python tarpit-server.py accepts unlimited sockets before semaphore, leaks RCVBUF, exposes unauth :9099, and lacks nofile |
+| JA4PROXY-2027-0160 | HIGH | FIXED | go-proxy | 2027-02-01 | Server.Forward lacks initial write deadlines, truncates half-closed streams, double-buffers 64 KiB/conn, and lacks multi-IP egress |
+| JA4PROXY-2027-0161 | MEDIUM | FIXED | go-proxy | 2027-03-03 | DNSEnrichment uses unbounded net.LookupAddr/LookupHost and SyncAgent mTLS lacks deadlines/semaphores/LimitReader |
 
 <!-- END GENERATED -->

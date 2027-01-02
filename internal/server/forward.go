@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/seanpor/ja4proxy/internal/metrics"
@@ -21,16 +23,49 @@ var BufferPool = sync.Pool{
 	},
 }
 
+// forwardBufPool pools 16 KiB + 5 byte buffers (one maximum TLS record) for
+// steady-state forwarding, halving userspace memory vs two 32 KiB buffers
+// per connection while preserving per-read idle deadlines without allocating
+// pipe2 FDs per direction (Phase 880c, [MEM-03]).
+var forwardBufPool = sync.Pool{
+	New: func() interface{} {
+		b := make([]byte, 16389)
+		return &b
+	},
+}
+
 func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, srcPort int) {
 	s.Mu.RLock()
 	cfg := s.Cfg
 	s.Mu.RUnlock()
 
 	backendAddr := net.JoinHostPort(cfg.Proxy.BackendHost, fmt.Sprintf("%d", cfg.Proxy.BackendPort.Int()))
+	connTimeout := time.Duration(cfg.Proxy.ConnectionTimeout) * time.Second
+	if connTimeout <= 0 {
+		connTimeout = 5 * time.Second
+	}
+	readTimeout := time.Duration(cfg.Proxy.ReadTimeout) * time.Second
+	if readTimeout <= 0 {
+		readTimeout = 30 * time.Second
+	}
+	writeTimeout := time.Duration(cfg.Proxy.WriteTimeout) * time.Second
+	if writeTimeout <= 0 {
+		writeTimeout = 5 * time.Second
+	}
+	writeProxyProtocol := cfg.Proxy.WriteProxyProtocol
+	writeProxyProtocolVersion := cfg.Proxy.WriteProxyProtocolVersion
+	sourceIPs := cfg.Backend.SourceIPs
+	dialer := net.Dialer{Timeout: connTimeout}
+	if n := len(sourceIPs); n > 0 {
+		idx := s.egressIdx.Add(1) - 1
+		if localIP := net.ParseIP(strings.TrimSpace(sourceIPs[idx%uint64(n)])); localIP != nil {
+			dialer.LocalAddr = &net.TCPAddr{IP: localIP, Port: 0}
+			setBindAddressNoPort(&dialer)
+		}
+	}
 
 	t3 := time.Now()
-	backendConn, err := net.DialTimeout("tcp", backendAddr,
-		time.Duration(cfg.Proxy.ConnectionTimeout)*time.Second)
+	backendConn, err := dialer.Dial("tcp", backendAddr)
 	t6 := time.Now()
 	if os.Getenv("JA4PROXY_FORENSIC") == "true" {
 		_, lport, _ := net.SplitHostPort(clientConn.RemoteAddr().String())
@@ -48,14 +83,17 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 	}
 	defer backendConn.Close()
 
-	if cfg.Proxy.WriteProxyProtocol {
+	// Phase 880c ([MEM-03]): bound initial PROXY header and ClientHello writes
+	// so a stalled upstream can never hang goroutines indefinitely.
+	if writeProxyProtocol {
 		var dstIP net.IP
 		dstPort := 0
 		if la, ok := clientConn.LocalAddr().(*net.TCPAddr); ok {
 			dstIP = la.IP
 			dstPort = la.Port
 		}
-		hdr := proxypkg.BuildBackendProxyHeader(cfg.Proxy.WriteProxyProtocolVersion, net.ParseIP(srcIP), srcPort, dstIP, dstPort)
+		hdr := proxypkg.BuildBackendProxyHeader(writeProxyProtocolVersion, net.ParseIP(srcIP), srcPort, dstIP, dstPort)
+		_ = backendConn.SetWriteDeadline(time.Now().Add(writeTimeout))
 		if _, err := backendConn.Write(hdr); err != nil {
 			metrics.ConnectionErrorsTotal.WithLabelValues(ClassifyConnError("backend_proxy_header", err)).Inc()
 			s.Log.WithError(err).Warn("proxy: write PROXY header to backend failed")
@@ -63,38 +101,89 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 		}
 	}
 
+	_ = backendConn.SetWriteDeadline(time.Now().Add(writeTimeout))
 	if _, err := backendConn.Write(initialData); err != nil {
+		metrics.ConnectionErrorsTotal.WithLabelValues(ClassifyConnError("backend_write", err)).Inc()
 		s.Log.WithError(err).Warn("proxy: write initial data to backend failed")
 		return
+	}
+	_ = backendConn.SetWriteDeadline(time.Time{})
+	initialData = nil
+
+	// Phase 880c ([MEM-03]) + Phase 306 + JA4PROXY-2026-0068:
+	// Use locally captured readTimeout/writeTimeout refreshed on every Read/Write
+	// so idle connections are reaped promptly without cutting off active >30s
+	// TLS transfers, while propagating TCP half-close via CloseWrite() with a
+	// bounded drain deadline (and avoiding Go splice pipe2 FD/memory overhead).
+	const halfCloseDrain = 15 * time.Second
+	var halfCloseExpiry atomic.Int64
+	nextReadDeadline := func() (time.Time, bool) {
+		now := time.Now()
+		d := now.Add(readTimeout)
+		if exp := halfCloseExpiry.Load(); exp != 0 {
+			expTime := time.Unix(0, exp)
+			if !now.Before(expTime) {
+				return time.Time{}, false
+			}
+			if d.After(expTime) {
+				return expTime, true
+			}
+		}
+		return d, true
 	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
-		bp := BufferPool.Get().(*[]byte)
-		defer BufferPool.Put(bp)
+		bp := forwardBufPool.Get().(*[]byte)
+		defer forwardBufPool.Put(bp)
 		buf := *bp
 		for {
-			_ = src.SetReadDeadline(time.Now().Add(time.Duration(cfg.Proxy.ReadTimeout) * time.Second))
+			rd, ok := nextReadDeadline()
+			if !ok {
+				_ = dst.Close()
+				_ = src.Close()
+				return
+			}
+			_ = src.SetReadDeadline(rd)
 			n, rerr := src.Read(buf)
 			if n > 0 {
-				_ = dst.SetWriteDeadline(time.Now().Add(time.Duration(cfg.Proxy.WriteTimeout) * time.Second))
-				if _, werr := dst.Write(buf[:n]); werr != nil {
-					break
+				written := 0
+				for written < n {
+					_ = dst.SetWriteDeadline(time.Now().Add(writeTimeout))
+					nw, werr := dst.Write(buf[written:n])
+					written += nw
+					if werr != nil || nw == 0 {
+						_ = dst.Close()
+						_ = src.Close()
+						return
+					}
 				}
 			}
+			if rerr == io.EOF {
+				halfCloseExpiry.CompareAndSwap(0, time.Now().Add(halfCloseDrain).UnixNano())
+				if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+					_ = cw.CloseWrite()
+				}
+				// Ensure the peer reading the reverse direction wakes within halfCloseDrain.
+				if exp := halfCloseExpiry.Load(); exp != 0 {
+					_ = dst.SetReadDeadline(time.Unix(0, exp))
+				}
+				return
+			}
 			if rerr != nil {
-				break
+				_ = dst.Close()
+				_ = src.Close()
+				return
 			}
 		}
-		_ = dst.Close()
-		_ = src.Close()
 	}
 
 	go cp(backendConn, clientConn)
 	go cp(clientConn, backendConn)
 	wg.Wait()
+	_ = clientConn.Close()
 }
 
 func (s *Server) ReassembleClientHello(clientConn net.Conn, data, buf []byte) []byte {

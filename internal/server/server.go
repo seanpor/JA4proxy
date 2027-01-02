@@ -51,6 +51,8 @@ type Server struct {
 	geoIPMu sync.RWMutex
 
 	AcceptSem chan struct{}
+	TarpitSem chan struct{}
+	egressIdx atomic.Uint64
 
 	TarpitConcurrent int
 	TarpitPerIP      map[string]int
@@ -208,6 +210,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		GeoIP:            geoReader,
 		Dispatcher:       disp,
 		AcceptSem:        make(chan struct{}, maxConns),
+		TarpitSem:        make(chan struct{}, effectiveTarpitCap(cfg)),
 		TarpitPerIP:      make(map[string]int),
 		TrustedCIDRs:     initialTrusted,
 		HealthState:      health.New(health.Config{FailThreshold: 3}),
@@ -411,7 +414,13 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 		atomic.AddInt64(&s.ActiveConns, 1)
 		atomic.AddInt64(&s.activeConns, 1)
 		go func() {
-			defer func() { <-s.AcceptSem }()
+			var released atomic.Bool
+			releaseAccept := func() {
+				if released.CompareAndSwap(false, true) {
+					<-s.AcceptSem
+				}
+			}
+			defer releaseAccept()
 			defer func() {
 				if r := recover(); r != nil {
 					if s.Log != nil {
@@ -420,7 +429,7 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 					metrics.HandlerPanicsTotal.Inc()
 				}
 			}()
-			s.HandleConn(ctx, conn)
+			s.HandleConnWithRelease(ctx, conn, releaseAccept)
 		}()
 	}
 }
@@ -465,6 +474,10 @@ func (s *Server) LookupCountry(ip net.IP) string {
 }
 
 func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
+	s.HandleConnWithRelease(ctx, clientConn, nil)
+}
+
+func (s *Server) HandleConnWithRelease(ctx context.Context, clientConn net.Conn, releaseAccept func()) {
 	s.Mu.RLock()
 	cfg := s.Cfg
 	s.Mu.RUnlock()
@@ -718,6 +731,11 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 	case "allow", "flag", "rate_limit":
 		s.Forward(clientConn, initialData, connCtx.ClientIP, connCtx.ClientPort)
 	case "tarpit":
+		// Release AcceptSem before holding the socket in Tarpit so tarpitted
+		// bots can never starve legitimate traffic (Phase 880a, [MEM-01]).
+		if releaseAccept != nil {
+			releaseAccept()
+		}
 		s.Tarpit(clientConn, initialData, connCtx.ClientIP)
 	case "block", "ban":
 		if tcpConn, ok := clientConn.(*net.TCPConn); ok {

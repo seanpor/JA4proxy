@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"pgregory.net/rapid"
 	"github.com/seanpor/ja4proxy/internal/proxy"
+	"pgregory.net/rapid"
 )
 
 // proxyV2Signature is the 12-byte PROXY protocol v2 magic preamble.

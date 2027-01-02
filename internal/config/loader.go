@@ -581,6 +581,7 @@ func DefaultConfig() *Config {
 // Config is the top-level configuration structure. Field names match proxy.yml.
 type Config struct {
 	Proxy                  ProxyConfig                  `yaml:"proxy"`
+	Backend                BackendConfig                `yaml:"backend"` // phase-880c
 	Redis                  RedisConfig                  `yaml:"redis"`
 	Security               SecurityConfig               `yaml:"security"`
 	MonitorMode            MonitorModeConfig            `yaml:"monitor_mode"`
@@ -1650,6 +1651,11 @@ type NetBoxSourceConfig struct {
 	Token           string `yaml:"token"`
 	Tag             string `yaml:"tag"`
 	RefreshOnSIGHUP bool   `yaml:"refresh_on_sighup"`
+}
+
+// BackendConfig holds optional outbound backend pool/egress settings (Phase 880c).
+type BackendConfig struct {
+	SourceIPs []string `yaml:"source_ips"`
 }
 
 // ProxyConfig holds network listener and connection settings.

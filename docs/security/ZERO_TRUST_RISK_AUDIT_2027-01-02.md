@@ -682,11 +682,11 @@ All 42 findings (`13 Critical`, `20 High`, `7 Medium`, `2 Low`) are decomposed i
 | `[TLS-03]` | 1. TLS Parsing | **Critical** | `877c` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
 | `[TLS-04]` | 1. TLS Parsing | **High** | `877d` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
 | `[TLS-05]` | 1. TLS Parsing | **High** | `877e` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
-| `[MEM-01]` | 2. Memory & Concurrency | **Critical** | `880a` | [PHASE_880.md](../phases/PHASE_880.md) |
-| `[MEM-02]` | 2. Memory & Concurrency | **High** | `880b` | [PHASE_880.md](../phases/PHASE_880.md) |
-| `[MEM-03]` | 2. Memory & Concurrency | **High** | `880c` | [PHASE_880.md](../phases/PHASE_880.md) |
+| `[MEM-01]` | 2. Memory & Concurrency | **Critical** | `880a` | [PHASE_880.md](../phases/complete/PHASE_880.md) |
+| `[MEM-02]` | 2. Memory & Concurrency | **High** | `880b` | [PHASE_880.md](../phases/complete/PHASE_880.md) |
+| `[MEM-03]` | 2. Memory & Concurrency | **High** | `880c` | [PHASE_880.md](../phases/complete/PHASE_880.md) |
 | `[MEM-04]` | 2. Memory & Concurrency | **High** | `881d` | [PHASE_881.md](../phases/PHASE_881.md) |
-| `[MEM-05]` | 2. Memory & Concurrency | **Medium** | `879d`, `880d` | [PHASE_879.md](../phases/complete/PHASE_879.md), [PHASE_880.md](../phases/PHASE_880.md) |
+| `[MEM-05]` | 2. Memory & Concurrency | **Medium** | `879d`, `880d` | [PHASE_879.md](../phases/complete/PHASE_879.md), [PHASE_880.md](../phases/complete/PHASE_880.md) |
 | `[MEM-06]` | 2. Memory & Concurrency | **Medium** | `877a` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
 | `[SEC-01]` | 3. Cybersecurity | **Critical** | `878a`, `878b` | [PHASE_878.md](../phases/complete/PHASE_878.md) |
 | `[SEC-02]` | 3. Cybersecurity | **Critical** | `878c` | [PHASE_878.md](../phases/complete/PHASE_878.md) |
@@ -694,7 +694,7 @@ All 42 findings (`13 Critical`, `20 High`, `7 Medium`, `2 Low`) are decomposed i
 | `[SEC-04]` | 3. Cybersecurity | **Critical** | `881a` | [PHASE_881.md](../phases/PHASE_881.md) |
 | `[SEC-05]` | 3. Cybersecurity | **Critical** | `881b` | [PHASE_881.md](../phases/PHASE_881.md) |
 | `[SEC-06]` | 3. Cybersecurity | **High** | `881c` | [PHASE_881.md](../phases/PHASE_881.md) |
-| `[SEC-07]` | 3. Cybersecurity | **High** | `880d`, `881e` | [PHASE_880.md](../phases/PHASE_880.md), [PHASE_881.md](../phases/PHASE_881.md) |
+| `[SEC-07]` | 3. Cybersecurity | **High** | `880d`, `881e` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_881.md](../phases/PHASE_881.md) |
 | `[SEC-08]` | 3. Cybersecurity | **High** | `878b`, `882e` | [PHASE_878.md](../phases/complete/PHASE_878.md), [PHASE_882.md](../phases/PHASE_882.md) |
 | `[STATE-01]` | 4. Redundancy & State | **Critical** | `879a` | [PHASE_879.md](../phases/complete/PHASE_879.md) |
 | `[STATE-02]` | 4. Redundancy & State | **Critical** | `879b`, `882e` | [PHASE_879.md](../phases/complete/PHASE_879.md), [PHASE_882.md](../phases/PHASE_882.md) |
@@ -705,7 +705,7 @@ All 42 findings (`13 Critical`, `20 High`, `7 Medium`, `2 Low`) are decomposed i
 | `[STATE-07]` | 4. Redundancy & State | **Low** | `879c` | [PHASE_879.md](../phases/complete/PHASE_879.md) |
 | `[OBS-01]` | 5. Observability | **Critical** | `882a` | [PHASE_882.md](../phases/PHASE_882.md) |
 | `[OBS-02]` | 5. Observability | **High** | `882b` | [PHASE_882.md](../phases/PHASE_882.md) |
-| `[OBS-03]` | 5. Observability | **Medium** | `880a`, `882c` | [PHASE_880.md](../phases/PHASE_880.md), [PHASE_882.md](../phases/PHASE_882.md) |
+| `[OBS-03]` | 5. Observability | **Medium** | `880a`, `882c` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_882.md](../phases/PHASE_882.md) |
 | `[OBS-04]` | 5. Observability | **Medium** | `882c` | [PHASE_882.md](../phases/PHASE_882.md) |
 | `[OBS-05]` | 5. Observability | **Medium** | `882d` | [PHASE_882.md](../phases/PHASE_882.md) |
 | `[OBS-06]` | 5. Observability | **Low** | `882c` | [PHASE_882.md](../phases/PHASE_882.md) |
@@ -717,5 +717,5 @@ All 42 findings (`13 Critical`, `20 High`, `7 Medium`, `2 Low`) are decomposed i
 | `[TEST-01]` | 7. Testing & Ops | **Critical** | `878a`, `878b`, `884c` | [PHASE_878.md](../phases/complete/PHASE_878.md), [PHASE_884.md](../phases/PHASE_884.md) |
 | `[TEST-02]` | 7. Testing & Ops | **High** | `884a` | [PHASE_884.md](../phases/PHASE_884.md) |
 | `[TEST-03]` | 7. Testing & Ops | **High** | `884b` | [PHASE_884.md](../phases/PHASE_884.md) |
-| `[TEST-04]` | 7. Testing & Ops | **High** | `880b`, `884c` | [PHASE_880.md](../phases/PHASE_880.md), [PHASE_884.md](../phases/PHASE_884.md) |
+| `[TEST-04]` | 7. Testing & Ops | **High** | `880b`, `884c` | [PHASE_880.md](../phases/complete/PHASE_880.md), [PHASE_884.md](../phases/PHASE_884.md) |
 | `[TEST-05]` | 7. Testing & Ops | **Medium** | `884b` | [PHASE_884.md](../phases/PHASE_884.md) |
