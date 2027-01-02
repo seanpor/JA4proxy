@@ -125,29 +125,33 @@ def test_built_image_runs_as_uid_1000() -> None:
         build.returncode == 0
     ), f"docker build failed:\nSTDOUT:\n{build.stdout}\nSTDERR:\n{build.stderr}"
 
-    # Distroless static debug has /busybox/sh, standard alpine had /bin/sh.
-    # Check id -u using busybox sh or inspect.
-    entrypoint = "/busybox/sh" if "distroless" in DOCKERFILE.read_text() else "/bin/sh"
-    run = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--entrypoint",
-            entrypoint,
-            tag,
-            "-c",
-            "id -u",
-        ],
+    # Phase 882e (JA4PROXY-2027-0174 / [SEC-08]): distroless/static-debian12
+    # intentionally contains no shell (/busybox/sh or /bin/sh). Verify the
+    # effective container User via image metadata and confirm no shell exists.
+    inspect = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Config.User}}", tag],
         capture_output=True,
         text=True,
         timeout=30,
     )
     assert (
-        run.returncode == 0
-    ), f"docker run failed:\nSTDOUT:\n{run.stdout}\nSTDERR:\n{run.stderr}"
-    uid = run.stdout.strip()
-    assert uid == "1000", (
-        f"Built image runs as UID {uid!r}, expected '1000'. "
-        f"Fix the `adduser`/`USER` directives in {DOCKERFILE.name}."
+        inspect.returncode == 0
+    ), f"docker image inspect failed:\nSTDOUT:\n{inspect.stdout}\nSTDERR:\n{inspect.stderr}"
+    user = inspect.stdout.strip()
+    assert user in ("1000", "1000:1000"), (
+        f"Built image runs as User {user!r}, expected '1000' or '1000:1000'. "
+        f"Fix the `USER` directive in {DOCKERFILE.name}."
     )
+
+    if "distroless" in DOCKERFILE.read_text() and ":debug" not in DOCKERFILE.read_text():
+        for shell in ("/busybox/sh", "/bin/sh"):
+            probe = subprocess.run(
+                ["docker", "run", "--rm", "--entrypoint", shell, tag, "-c", "id -u"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert probe.returncode != 0, (
+                f"distroless production image must not ship shell {shell!r} "
+                "(JA4PROXY-2027-0174 / SEC-08)"
+            )
