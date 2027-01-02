@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/seanpor/ja4proxy/internal/metrics"
 	"github.com/sirupsen/logrus"
@@ -131,6 +130,12 @@ func BuildRanger(r io.Reader, format string) (cidranger.Ranger, int, error) {
 		if err != nil {
 			continue
 		}
+		// Phase 881e ([SEC-07]): reject overly broad prefixes (IPv4 < /8, IPv6 < /16)
+		// so a poisoned or truncated feed can never blackhole the entire internet.
+		ones, bits := network.Mask.Size()
+		if (bits == 32 && ones < 8) || (bits == 128 && ones < 16) {
+			continue
+		}
 		if err := ranger.Insert(cidranger.NewBasicRangerEntry(*network)); err != nil {
 			continue
 		}
@@ -197,10 +202,6 @@ func (m *BlocklistManager) ReplaceFeed(name string, ranger cidranger.Ranger) boo
 // hardBlock=true means block immediately; signals will be nil.
 // Returns (nil, false) if no feed matched.
 func (m *BlocklistManager) Check(ip net.IP) (signals []RiskSignal, hardBlock bool) {
-	start := time.Now()
-	defer func() {
-		metrics.PipelineDurationSeconds.Observe(float64(time.Since(start).Seconds()))
-	}()
 	if ip == nil {
 		return nil, false
 	}
@@ -217,10 +218,10 @@ func (m *BlocklistManager) Check(ip net.IP) (signals []RiskSignal, hardBlock boo
 		if err != nil || !contains {
 			continue
 		}
+		metrics.BlocklistMatchesTotal.WithLabelValues(feed.name).Inc()
 		if feed.isBypass && feed.action == "block" {
 			return nil, true
 		}
-		metrics.BlocklistMatchesTotal.WithLabelValues(feed.name).Inc()
 		return []RiskSignal{{
 			Name:   fmt.Sprintf("blocklist_%s", feed.name),
 			Score:  feed.score,

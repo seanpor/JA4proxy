@@ -47,10 +47,16 @@ async def health(
     try:
         await redis.ping()
         redis_status = "ok"
-        # Estimate proxy instances via a heartbeat key pattern.
-        # Proxy instances write "proxy:heartbeat:{instance_id}" keys periodically.
-        keys = await redis.keys("proxy:heartbeat:*")
-        proxy_instances = len(keys) if keys else 0
+        # Estimate proxy instances via bounded SCAN (Phase 882b, [OBS-02]: never KEYS).
+        cursor = 0
+        seen_keys: set[str] = set()
+        for _ in range(10):
+            cursor, batch = await redis.scan(cursor=cursor, match="proxy:heartbeat:*", count=100)
+            for k in batch or []:
+                seen_keys.add(k)
+            if cursor == 0:
+                break
+        proxy_instances = len(seen_keys)
     except Exception as exc:  # noqa: BLE001
         logger.warning("health | event=redis_unavailable | error=%s", exc)
 

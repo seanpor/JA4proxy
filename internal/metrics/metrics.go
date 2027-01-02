@@ -486,6 +486,93 @@ var (
 		},
 		[]string{"version", "mode", "action"},
 	)
+
+	// Phase 878b ([SEC-01]): GeoIP DB load/format errors (e.g. IP2Location .BIN
+	// supplied to the MaxMind .mmdb reader).
+	GeoIPLoadErrorsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_geoip_load_errors_total",
+			Help: "GeoIP database load and format validation errors (e.g. non-MaxMind .BIN file).",
+		},
+	)
+
+	// Phase 878c ([SEC-02]): PROXY protocol v1/v2 preambles received from
+	// untrusted peers (or while upstream_trust.enabled is false).
+	ProxyProtocolUntrustedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_proxy_protocol_untrusted_total",
+			Help: "PROXY protocol headers received from untrusted peers or while upstream_trust is disabled.",
+		},
+	)
+
+	// Phase 879a ([STATE-01]): Redis circuit breaker state (0=closed, 1=half_open, 2=open).
+	RedisCircuitState = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "ja4proxy_redis_circuit_state",
+			Help: "Redis circuit breaker state (0=closed, 1=half_open, 2=open).",
+		},
+	)
+
+	// Phase 879b ([STATE-02]): Rejected Pub/Sub control-plane messages by reason.
+	PubSubRejectedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_pubsub_messages_rejected_total",
+			Help: "Pub/Sub messages rejected by reason (missing_secret, malformed, channel_mismatch, stale_timestamp, duplicate_nonce, bad_hmac).",
+		},
+		[]string{"reason"},
+	)
+
+	// Coalesced Pub/Sub reload triggers dropped because a reload signal is already queued.
+	PubSubReloadCoalescedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_pubsub_reload_coalesced_total",
+			Help: "Total Pub/Sub config reload triggers coalesced while a reload was already pending.",
+		},
+	)
+
+	// Phase 879c ([STATE-04]): Failed security-list reloads from Redis (last-known-good preserved).
+	SecurityListReloadErrorsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_security_list_reload_errors_total",
+			Help: "Security list reload failures from Redis where last-known-good sets were preserved.",
+		},
+	)
+
+	// Phase 880a ([MEM-01], [OBS-03]): Tarpit isolation and backend dial errors.
+	TarpitBackendErrorsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_tarpit_backend_errors_total",
+			Help: "Failed TCP dials to the tarpit backend.",
+		},
+	)
+	TarpitOverflowDroppedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_tarpit_overflow_dropped_total",
+			Help: "Tarpit connections dropped immediately because TarpitSem was saturated.",
+		},
+	)
+
+	// Phase 880d ([MEM-05]): Context-bounded DNS lookup timeouts.
+	DNSEnrichmentTimeoutsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_dns_enrichment_timeouts_total",
+			Help: "DNS PTR/FCrDNS lookups aborted on context timeout.",
+		},
+	)
+	// Phase 882c ([OBS-03]): non-blocking logger drop counter and TLS parse error counter.
+	LogDroppedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_log_dropped_total",
+			Help: "Structured log lines dropped because the async log writer queue was full.",
+		},
+	)
+	TLSParseErrorsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ja4proxy_tls_parse_errors_total",
+			Help: "ClientHello parse failures by closed error reason.",
+		},
+		[]string{"reason"},
+	)
 )
 
 // Collectors returns all proxy prometheus collectors.
@@ -543,6 +630,20 @@ func Collectors() []prometheus.Collector {
 		DatacenterPolicyActionsTotal,
 		// phase-875a: TLS version policy events
 		TLSVersPolicyEventsTotal,
+		// phase-878b/c
+		GeoIPLoadErrorsTotal,
+		ProxyProtocolUntrustedTotal,
+		// phase-879a/b/c
+		RedisCircuitState,
+		PubSubRejectedTotal,
+		PubSubReloadCoalescedTotal,
+		SecurityListReloadErrorsTotal,
+		// phase-880a/d
+		TarpitBackendErrorsTotal,
+		TarpitOverflowDroppedTotal,
+		DNSEnrichmentTimeoutsTotal,
+		LogDroppedTotal,
+		TLSParseErrorsTotal,
 	}
 }
 

@@ -47,7 +47,7 @@ func NewTCPAnalyzer(cfg *TCPAnalyzerConfig, redis RedisReader, log *logrus.Logge
 // Analyze returns risk signals for TCP/connection-level behavior.
 // Never returns an error; fails open.
 func (a *TCPAnalyzer) Analyze(ctx context.Context, conn *ConnectionContext) []RiskSignal {
-	if !a.cfg.Enabled {
+	if !a.cfg.Enabled || a.redis == nil {
 		return nil
 	}
 	var signals []RiskSignal

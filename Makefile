@@ -447,7 +447,7 @@ lint: ## Phase 146 — Run all linters (Python, Go, Infra, Docs)
 
 # Security scanning with bandit (medium/high severity, skip B104 bind-all)
 lint-security: bandit-image  ## bandit SAST (medium/high severity)
-	@$(BANDIT_RUN) bandit -r src/analytics/ -ll --skip B104 && echo "  ✓ lint-security passed"
+	@$(BANDIT_RUN) bandit -r src/analytics/ src/tarpit/ management/ -ll --skip B104 && echo "  ✓ lint-security passed"
 
 # Type checking with mypy (suppress output)
 lint-types:  ## Run mypy type checker on src/
@@ -461,13 +461,13 @@ lint-types:  ## Run mypy type checker on src/
 #   pip-audit: CVE scan of requirements.txt; urllib3 CVEs acknowledged (transitive, tracked backlog)
 lint-static: tools-image bandit-image  ## mypy + bandit + ruff + pip-audit
 	@echo "=== mypy: type checking ==="
-	@$(TOOLS_RUN) mypy src/analytics/ && echo "  ✓ mypy passed"
+	@$(TOOLS_RUN) mypy src/analytics/ src/tarpit/ management/api/ management/compliance/ management/tasks/ && echo "  ✓ mypy passed"
 	@echo ""
 	@echo "=== bandit: SAST (medium/high, Python 3.11 — see Dockerfile.bandit) ==="
-	@$(BANDIT_RUN) bandit -r src/analytics/ -ll -q --skip B104 && echo "  ✓ bandit passed"
+	@$(BANDIT_RUN) bandit -r src/analytics/ src/tarpit/ management/ -ll -q --skip B104 && echo "  ✓ bandit passed"
 	@echo ""
 	@echo "=== ruff: linting ==="
-	@$(TOOLS_RUN) ruff check src/analytics/ && echo "  ✓ ruff passed (tests advisory only)"
+	@$(TOOLS_RUN) ruff check src/analytics/ src/tarpit/ management/ && echo "  ✓ ruff passed"
 	@echo ""
 	@echo "=== pip-audit: CVE dependency scan ==="
 	@# phase-311: resilient wrapper — retries transient PyPI/OSV outages and
@@ -486,9 +486,15 @@ lint-static: tools-image bandit-image  ## mypy + bandit + ruff + pip-audit
 	@# gained a published port (or a dev dependency promoted into a runtime image)
 	@# fails the gate and demands re-justification instead of drifting silently.
 	@$(TOOLS_RUN) python scripts/reachability_checks.py >/dev/null && echo "  ✓ waiver reachability premises hold"
-	@$(TOOLS_RUN) bash scripts/pip-audit-resilient.sh -r requirements.txt \
+	@$(TOOLS_RUN) bash scripts/pip-audit-resilient.sh -r requirements.txt --strict \
 	  $$(grep -v '^[[:space:]]*#' .pip-audit-ignores) \
-	  && echo "  ✓ pip-audit passed (waived CVEs: see security/waivers.yaml)"
+	  && echo "  ✓ pip-audit (root) passed (waived CVEs: see security/waivers.yaml)"
+	@$(TOOLS_RUN) bash scripts/pip-audit-resilient.sh -r management/requirements.txt --strict \
+	  $$(grep -v '^[[:space:]]*#' .pip-audit-ignores) \
+	  && echo "  ✓ pip-audit (management) passed"
+	@$(TOOLS_RUN) bash scripts/pip-audit-resilient.sh -r src/tarpit/requirements.txt --strict \
+	  $$(grep -v '^[[:space:]]*#' .pip-audit-ignores) \
+	  && echo "  ✓ pip-audit (tarpit) passed"
 	@echo ""
 	@echo "✓ All static analysis gates passed"
 
@@ -546,6 +552,7 @@ lint-docker:  ## hadolint + `docker compose config --quiet` (all overlays)
 		docker compose -f deploy/docker/docker-compose.monitoring.yml config --quiet \
 		&& echo "  deploy/docker/docker-compose.monitoring.yml               OK"
 	@BACKEND_HOST=lint-placeholder ANALYTICS_REDIS_PASSWORD=lint-placeholder TAP_INTERFACE=lint-placeholder \
+		HAPROXY_STATS_USER=lint-placeholder HAPROXY_STATS_PASSWORD=lint-placeholder \
 		docker compose -f deploy/docker/docker-compose.prod.yml config --quiet \
 		&& echo "  deploy/docker/docker-compose.prod.yml                     OK"
 	@BACKEND_HOST=lint-placeholder REDIS_PASSWORD=lint-placeholder ANALYTICS_REDIS_PASSWORD=lint-placeholder \
@@ -927,6 +934,8 @@ lint-deps: tools-image scan-container  ## pip-audit (Python in container) + gose
 	@$(TOOLS_RUN) pip-audit -r requirements.txt || true
 	@$(TOOLS_RUN) pip-audit -r requirements-test.txt || true
 	@$(TOOLS_RUN) pip-audit -r requirements-analytics.txt || true
+	@$(TOOLS_RUN) pip-audit -r management/requirements.txt --strict || true
+	@$(TOOLS_RUN) pip-audit -r src/tarpit/requirements.txt --strict || true
 	@echo "  (CVEs above are advisory — pinned versions may lag; update requirements.txt to remediate)"
 	@echo ""
 	@echo ""
@@ -1375,6 +1384,7 @@ test-go-fuzz-smoke:  ## Run Go native fuzz smoke tests across all targets
 	$(GO) test -run='^$$' -fuzz='^FuzzProtocolSmuggling$$' -fuzztime=5s ./cmd/ja4pd/
 	$(GO) test -run='^$$' -fuzz='^FuzzParseClientHello$$' -fuzztime=5s ./internal/tls/
 	$(GO) test -run='^$$' -fuzz='^FuzzDifferentialClientHello$$' -fuzztime=5s ./internal/tls/
+	$(GO) test -run='^$$' -fuzz='^FuzzExtractJA4X$$' -fuzztime=5s ./internal/tls/
 	$(GO) test -run='^$$' -fuzz='^FuzzParseClientHelloFeatures$$' -fuzztime=5s ./internal/quic/
 	$(GO) test -run='^$$' -fuzz='^FuzzReadVarint$$' -fuzztime=5s ./internal/quic/
 	$(GO) test -run='^$$' -fuzz='^FuzzParseCRYPTOFrames$$' -fuzztime=5s ./internal/quic/

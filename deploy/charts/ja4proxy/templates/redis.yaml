@@ -21,7 +21,6 @@ spec:
       app: ja4proxy-redis
   template:
     metadata:
-  namespace: {{ .Values.namespace | default "ja4proxy" }}
       labels:
         app: ja4proxy-redis
     spec:

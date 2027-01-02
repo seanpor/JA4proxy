@@ -305,9 +305,24 @@ func TestConnectionPolicy_GuardrailErrors(t *testing.T) {
 			"country_known",
 		},
 		{
-			"not-country-with-country-known-ok",
-			"connection_policy:\n  rules:\n    - name: n1\n      match:\n        not:\n          country: [US]\n          country_known: true\n      action: block\n",
+			"not-country-with-outer-country-known-ok",
+			"connection_policy:\n  rules:\n    - name: n1\n      match:\n        country_known: true\n        not:\n          country: [US]\n      action: block\n",
 			"\x00",
+		},
+		{
+			"not-country-with-inner-country-known-rejected",
+			"connection_policy:\n  rules:\n    - name: n1\n      match:\n        not:\n          country: [US]\n          country_known: true\n      action: block\n",
+			"De Morgan",
+		},
+		{
+			"not-country-inside-all-with-sibling-country-known-ok",
+			"connection_policy:\n  rules:\n    - name: n1\n      match:\n        all:\n          - country_known: true\n          - not:\n              country: [US]\n      action: block\n",
+			"\x00",
+		},
+		{
+			"not-country-inside-any-with-sibling-country-known-rejected",
+			"connection_policy:\n  rules:\n    - name: n1\n      match:\n        any:\n          - country_known: true\n          - not:\n              country: [US]\n      action: block\n",
+			"country_known",
 		},
 		{
 			"not-country-with-allow-unknown-ok",

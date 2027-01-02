@@ -181,7 +181,100 @@ func Load(path string) (*Config, error) {
 	if err := validateConnectionPolicy(cfg); err != nil {
 		return nil, err
 	}
+	// Phase 878b ([SEC-01]): bridge proxy.yml nested rate_limit_strategies and
+	// nested tcp_analyzer sub-blocks into the flat Go runtime structs when the
+	// flat forms were not supplied explicitly.
+	normalizeNestedRuntimeBlocks(cfg, &root)
 	return cfg, nil
+}
+
+// normalizeNestedRuntimeBlocks bridges config/proxy.yml nested blocks
+// (security.rate_limit_strategies and tcp_analyzer.{session_resumption,...})
+// into cfg.RateLimiter and cfg.TCPAnalyzer flat fields (Phase 878b).
+func normalizeNestedRuntimeBlocks(cfg *Config, root *yaml.Node) {
+	if cfg == nil {
+		return
+	}
+	// Determine whether top-level rate_limiter: was present in the YAML doc.
+	hasTopRateLimiter := false
+	if root != nil && root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		m := root.Content[0]
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if m.Content[i].Value == "rate_limiter" {
+				hasTopRateLimiter = true
+				break
+			}
+		}
+	}
+	if !hasTopRateLimiter && cfg.Security.RateLimiting {
+		strats := cfg.Security.RateLimitStrategies
+		if strats.ByIP.Enabled || strats.ByJA4.Enabled || strats.ByIPJA4Pair.Enabled {
+			cfg.RateLimiter.Enabled = true
+			if strats.ByIP.Enabled {
+				cfg.RateLimiter.ByIP = bridgeRateStrategy(strats.ByIP)
+			}
+			if strats.ByJA4.Enabled {
+				cfg.RateLimiter.ByJA4 = bridgeRateStrategy(strats.ByJA4)
+			}
+			if strats.ByIPJA4Pair.Enabled {
+				cfg.RateLimiter.ByIPJA4 = bridgeRateStrategy(strats.ByIPJA4Pair)
+			}
+		}
+	}
+	// Support both by_ip_ja4 and by_ip_ja4_pair on top-level rate_limiter.
+	if cfg.RateLimiter.ByIPJA4 == (RateLimiterStrategyYAML{}) && cfg.RateLimiter.ByIPJA4Pair != (RateLimiterStrategyYAML{}) {
+		cfg.RateLimiter.ByIPJA4 = cfg.RateLimiter.ByIPJA4Pair
+	}
+	// Bridge nested tcp_analyzer sub-blocks when present.
+	ta := &cfg.TCPAnalyzer
+	if ta.SessionResumption != nil {
+		ta.SessionResumptionEnabled = ta.SessionResumption.Enabled
+		if ta.SessionResumption.MinConnections > 0 {
+			ta.MinConnectionsForSessionCheck = ta.SessionResumption.MinConnections
+		}
+	}
+	if ta.ConnectionLifespan != nil {
+		ta.ShortLifespanEnabled = ta.ConnectionLifespan.Enabled
+		if ta.ConnectionLifespan.ThresholdMS > 0 {
+			ta.ShortLifespanThresholdMS = ta.ConnectionLifespan.ThresholdMS
+		}
+	}
+	if ta.ConcurrentConnections != nil {
+		ta.ConcurrencyEnabled = ta.ConcurrentConnections.Enabled
+		if ta.ConcurrentConnections.Thresholds.Moderate > 0 {
+			ta.ConcurrencyModerate = ta.ConcurrentConnections.Thresholds.Moderate
+		}
+		if ta.ConcurrentConnections.Thresholds.High > 0 {
+			ta.ConcurrencyHigh = ta.ConcurrentConnections.Thresholds.High
+		}
+		if ta.ConcurrentConnections.Thresholds.Severe > 0 {
+			ta.ConcurrencySevere = ta.ConcurrentConnections.Thresholds.Severe
+		}
+	}
+	if ta.ReturnVisitor != nil {
+		ta.ReturnVisitorEnabled = ta.ReturnVisitor.Enabled
+		if ta.ReturnVisitor.TrustedDays > 0 {
+			ta.ReturnVisitorMinDays = ta.ReturnVisitor.TrustedDays
+		}
+		if ta.ReturnVisitor.TrustedAllowRate > 0 {
+			ta.ReturnVisitorMinAllowRate = ta.ReturnVisitor.TrustedAllowRate
+		}
+	}
+}
+
+func bridgeRateStrategy(s SecurityRateStrategyYAML) RateLimiterStrategyYAML {
+	window := s.Window
+	if window <= 0 {
+		window = 1.0
+	}
+	return RateLimiterStrategyYAML{
+		Enabled:    s.Enabled,
+		Suspicious: s.Thresholds.Suspicious,
+		Block:      s.Thresholds.Block,
+		Ban:        s.Thresholds.Ban,
+		Window:     window,
+		TTL:        s.BanDuration,
+	}
 }
 
 // expandEnvVars replaces ${VAR} and ${VAR:-default} in s with the corresponding
@@ -354,11 +447,13 @@ func DefaultConfig() *Config {
 			ResolverTimeoutSeconds: 5,
 			FCrDNS: struct {
 				Enabled                   bool `yaml:"enabled"`
+				CacheTTLSeconds           int  `yaml:"cache_ttl_seconds"`
 				NoPTRScore                int  `yaml:"no_ptr_score"`
 				FCrDNSFailedScore         int  `yaml:"fcrdns_failed_score"`
 				ResidentialScoreReduction int  `yaml:"residential_score_reduction"`
 			}{
 				Enabled:                   true,
+				CacheTTLSeconds:           21600,
 				NoPTRScore:                15,
 				FCrDNSFailedScore:         20,
 				ResidentialScoreReduction: 10,
@@ -371,13 +466,15 @@ func DefaultConfig() *Config {
 			ObservationWindowSeconds: 3600,
 			Score:                    35,
 			LongWindow: struct {
-				Enabled       bool `yaml:"enabled"`
-				WindowSeconds int  `yaml:"window_seconds"`
-				Score         int  `yaml:"score"`
+				Enabled         bool `yaml:"enabled"`
+				WindowSeconds   int  `yaml:"window_seconds"`
+				MinObservations int  `yaml:"min_observations"`
+				Score           int  `yaml:"score"`
 			}{
-				Enabled:       true,
-				WindowSeconds: 86400,
-				Score:         20,
+				Enabled:         true,
+				WindowSeconds:   86400,
+				MinObservations: 5,
+				Score:           20,
 			},
 		},
 		AbuseIPDB: AbuseIPDBConfigYAML{
@@ -412,7 +509,14 @@ func DefaultConfig() *Config {
 				Score:      20,
 			},
 			BlockExpansion: struct {
-				Enabled bool `yaml:"enabled"`
+				Enabled                 bool `yaml:"enabled"`
+				MinTriggerScore         int  `yaml:"min_trigger_score"`
+				MaxPrefixLengthV4       int  `yaml:"max_prefix_length_v4"`
+				MaxPrefixLengthV6       int  `yaml:"max_prefix_length_v6"`
+				RequireNoBrowserTraffic bool `yaml:"require_no_browser_traffic"`
+				RequireKnownBadOrg      bool `yaml:"require_known_bad_org"`
+				ExpansionBanDuration    int  `yaml:"expansion_ban_duration"`
+				MaxExpansionsPerHour    int  `yaml:"max_expansions_per_hour"`
 			}{
 				Enabled: false,
 			},
@@ -421,9 +525,11 @@ func DefaultConfig() *Config {
 			JA4X: struct {
 				Enabled        bool `yaml:"enabled"`
 				BlacklistScore int  `yaml:"blacklist_score"`
+				EmitInLogs     bool `yaml:"emit_in_logs"`
 			}{
 				Enabled:        true,
 				BlacklistScore: 80,
+				EmitInLogs:     true,
 			},
 		},
 		TCPAnalyzer: TCPAnalyzerConfigYAML{
@@ -475,6 +581,7 @@ func DefaultConfig() *Config {
 // Config is the top-level configuration structure. Field names match proxy.yml.
 type Config struct {
 	Proxy                  ProxyConfig                  `yaml:"proxy"`
+	Backend                BackendConfig                `yaml:"backend"` // phase-880c
 	Redis                  RedisConfig                  `yaml:"redis"`
 	Security               SecurityConfig               `yaml:"security"`
 	MonitorMode            MonitorModeConfig            `yaml:"monitor_mode"`
@@ -500,12 +607,96 @@ type Config struct {
 	Monitoring             MonitoringConfig             `yaml:"monitoring"`               // phase-88
 	Sync                   SyncAgentConfig              `yaml:"sync"`                     // phase-88
 	TrustedUpstreamSources TrustedUpstreamSourcesConfig `yaml:"trusted_upstream_sources"` // phase-94i2
+	UpstreamTrust          UpstreamTrustConfig          `yaml:"upstream_trust"`           // phase-878c
+	LocalCache             LocalCacheConfigYAML         `yaml:"local_cache"`              // phase-878b
+	MTLS                   MTLSConfigYAML               `yaml:"mtls"`                     // phase-878b
 	TapConsumer            TapConsumerConfigYAML        `yaml:"tap_consumer"`             // phase-203a
 	JA4TConsumer           JA4TConsumerConfigYAML       `yaml:"ja4t_consumer"`            // phase-316c
 	AutoEscalate           AutoEscalateConfig           `yaml:"auto_escalate"`            // phase-248
 	DatacenterPolicy       DatacenterPolicyConfig       `yaml:"datacenter_policy"`        // phase-249
 	DecisionCache          DecisionCacheConfig          `yaml:"decision_cache"`           // phase-515
 	ConnectionPolicy       ConnectionPolicyConfig       `yaml:"connection_policy"`        // phase-875b
+
+	// Shared config/proxy.yml sections consumed by Python management/analytics
+	// services or standalone cmd/ja4-tap (Phase 878b KnownFields(true) parity).
+	Backup             map[string]any `yaml:"backup"`
+	Management         map[string]any `yaml:"management"`
+	ConfigSection      map[string]any `yaml:"config"`
+	EDL                map[string]any `yaml:"edl"`
+	Attribution        map[string]any `yaml:"attribution"`
+	Behavioral         map[string]any `yaml:"behavioral"`
+	GreyNoise          map[string]any `yaml:"greynoise"`
+	AlienVault         map[string]any `yaml:"alienvault"`
+	MISP               map[string]any `yaml:"misp"`
+	ThreatFox          map[string]any `yaml:"threatfox"`
+	VirusTotal         map[string]any `yaml:"virustotal"`
+	ThreatIntelligence map[string]any `yaml:"threat_intelligence"`
+	Telemetry          map[string]any `yaml:"telemetry"`
+	Deception          map[string]any `yaml:"deception"`
+	Runtime            map[string]any `yaml:"runtime"`
+	Integrity          map[string]any `yaml:"integrity"`
+	GDPR               map[string]any `yaml:"gdpr"`
+	Reporting          map[string]any `yaml:"reporting"`
+	ThreatIntel        map[string]any `yaml:"threat_intel"`
+	Tap                map[string]any `yaml:"tap"`
+}
+
+// UpstreamTrustEnabled reports whether PROXY protocol trust is explicitly
+// enabled via top-level upstream_trust.enabled or legacy proxy.upstream_trust.enabled
+// (Phase 878c, [SEC-02]).
+func (c *Config) UpstreamTrustEnabled() bool {
+	if c == nil {
+		return false
+	}
+	return c.UpstreamTrust.Enabled || c.Proxy.UpstreamTrust.Enabled
+}
+
+// BuildTrustedCIDRs returns the effective list of trusted PROXY protocol source
+// CIDRs. Returns nil unconditionally when UpstreamTrustEnabled() is false so
+// static_cidrs can never be trusted by default (Phase 878c, [SEC-02]).
+func BuildTrustedCIDRs(cfg *Config) []string {
+	if cfg == nil || !cfg.UpstreamTrustEnabled() {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, list := range [][]string{
+		cfg.UpstreamTrust.TrustedCIDRs,
+		cfg.Proxy.UpstreamTrust.TrustedCIDRs,
+		cfg.TrustedUpstreamSources.StaticCIDRs,
+	} {
+		for _, c := range list {
+			c = strings.TrimSpace(c)
+			if c == "" || seen[c] {
+				continue
+			}
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// LocalCacheEntryYAML describes one cache tier under local_cache:.
+type LocalCacheEntryYAML struct {
+	MaxSize    int `yaml:"max_size"`
+	TTLSeconds int `yaml:"ttl_seconds"`
+}
+
+// LocalCacheConfigYAML holds local_cache settings from proxy.yml.
+type LocalCacheConfigYAML struct {
+	WhitelistDecisions LocalCacheEntryYAML `yaml:"whitelist_decisions"`
+	BlockDecisions     LocalCacheEntryYAML `yaml:"block_decisions"`
+	AbuseIPDBScores    LocalCacheEntryYAML `yaml:"abuseipdb_scores"`
+	ASNClass           LocalCacheEntryYAML `yaml:"asn_class"`
+}
+
+// MTLSConfigYAML holds mTLS settings from proxy.yml.
+type MTLSConfigYAML struct {
+	Enabled           bool     `yaml:"enabled"`
+	CACertPath        string   `yaml:"ca_cert_path"`
+	RequireClientCert bool     `yaml:"require_client_cert"`
+	CertCNAllowlist   []string `yaml:"cert_cn_allowlist"`
 }
 
 // ── Phase 875b: declarative connection policy (Layer 2) ───────────────────
@@ -1077,6 +1268,10 @@ func validateConnectionPolicy(cfg *Config) error {
 // policyMaxMatchDepth, PHASE_875.md :218). totalNodes accumulates across all
 // rules for the 1024-node budget.
 func validatePolicyMatch(m *PolicyMatchYAML, depth int, totalNodes *int, cp *ConnectionPolicyConfig) error {
+	return validatePolicyMatchWithCtx(m, depth, totalNodes, cp, false)
+}
+
+func validatePolicyMatchWithCtx(m *PolicyMatchYAML, depth int, totalNodes *int, cp *ConnectionPolicyConfig, outerCountryKnown bool) error {
 	*totalNodes++
 	if depth > policyMaxMatchDepth {
 		return fmt.Errorf("match nesting depth %d exceeds the maximum of %d", depth, policyMaxMatchDepth)
@@ -1224,12 +1419,20 @@ func validatePolicyMatch(m *PolicyMatchYAML, depth int, totalNodes *int, cp *Con
 	if present == 0 && m.All == nil && m.Any == nil && m.Not == nil {
 		return fmt.Errorf("empty match: at least one predicate or combinator is required")
 	}
+	hereKnown := outerCountryKnown || (m.CountryKnown != nil && *m.CountryKnown)
 	if m.All != nil {
 		if len(m.All) == 0 {
 			return fmt.Errorf("all: must contain at least one match")
 		}
+		allKnown := hereKnown
 		for i := range m.All {
-			if err := validatePolicyMatch(&m.All[i], depth+1, totalNodes, cp); err != nil {
+			if m.All[i].CountryKnown != nil && *m.All[i].CountryKnown {
+				allKnown = true
+				break
+			}
+		}
+		for i := range m.All {
+			if err := validatePolicyMatchWithCtx(&m.All[i], depth+1, totalNodes, cp, allKnown); err != nil {
 				return fmt.Errorf("all[%d]: %w", i, err)
 			}
 		}
@@ -1239,23 +1442,27 @@ func validatePolicyMatch(m *PolicyMatchYAML, depth int, totalNodes *int, cp *Con
 			return fmt.Errorf("any: must contain at least one match")
 		}
 		for i := range m.Any {
-			if err := validatePolicyMatch(&m.Any[i], depth+1, totalNodes, cp); err != nil {
+			if err := validatePolicyMatchWithCtx(&m.Any[i], depth+1, totalNodes, cp, hereKnown); err != nil {
 				return fmt.Errorf("any[%d]: %w", i, err)
 			}
 		}
 	}
 	if m.Not != nil {
-		if err := validatePolicyMatch(m.Not, depth+1, totalNodes, cp); err != nil {
-			return fmt.Errorf("not: %w", err)
-		}
-		// PHASE_875.md :212 — negating a country predicate flips unknown-country
-		// connections into the rule (naive negation). Require either
-		// country_known: true inside the negated match or an explicit
-		// allow_unknown_country: true at the top level.
+		// JA4PROXY-2027-0146 ([TLS-03]): placing country_known: true INSIDE
+		// `not:` matches 100% of unknown-country connections by De Morgan's Law
+		// (!(country == X && country_known) == (country != X || !country_known)).
+		// Require country_known: true as an outer AND sibling of `not:` instead
+		// (or explicit allow_unknown_country: true at the policy level).
 		if matchContainsCountry(m.Not) && !cp.AllowUnknownCountry {
-			if m.Not.CountryKnown == nil || !*m.Not.CountryKnown {
-				return fmt.Errorf("not: negates a country predicate without country_known: true in the negated match or allow_unknown_country: true at the policy level — unknown-country connections would match the negation naively")
+			if m.Not.CountryKnown != nil && *m.Not.CountryKnown {
+				return fmt.Errorf("not: placing country_known: true inside 'not:' matches all unknown-country connections by De Morgan's Law; move 'country_known: true' outside 'not:' as an AND sibling or set allow_unknown_country: true")
 			}
+			if !hereKnown {
+				return fmt.Errorf("not: negates a country predicate without an outer AND sibling 'country_known: true' or allow_unknown_country: true at the policy level — unknown-country connections would match the negation naively")
+			}
+		}
+		if err := validatePolicyMatchWithCtx(m.Not, depth+1, totalNodes, cp, hereKnown); err != nil {
+			return fmt.Errorf("not: %w", err)
 		}
 	}
 	return nil
@@ -1446,24 +1653,32 @@ type NetBoxSourceConfig struct {
 	RefreshOnSIGHUP bool   `yaml:"refresh_on_sighup"`
 }
 
+// BackendConfig holds optional outbound backend pool/egress settings (Phase 880c).
+type BackendConfig struct {
+	SourceIPs []string `yaml:"source_ips"`
+}
+
 // ProxyConfig holds network listener and connection settings.
 // BackendPort and BackendHost use FlexInt/FlexString to handle env var expansion
 // which can produce quoted strings in YAML (e.g. "${BACKEND_PORT:-443}" → "443").
 type ProxyConfig struct {
-	BindHost            string              `yaml:"bind_host"`
-	BindPort            FlexInt             `yaml:"bind_port"`
-	BackendHost         string              `yaml:"backend_host"`
-	BackendPort         FlexInt             `yaml:"backend_port"`
-	TarpitHost          string              `yaml:"tarpit_host"`
-	TarpitPort          FlexInt             `yaml:"tarpit_port"`
-	MaxConnections      int                 `yaml:"max_connections"`
-	DrainTimeoutSeconds int                 `yaml:"drain_timeout_seconds"`
-	ConnectionTimeout   int                 `yaml:"connection_timeout"`
-	ReadTimeout         int                 `yaml:"read_timeout"`
-	WriteTimeout        int                 `yaml:"write_timeout"`
-	ProxyProtocol       bool                `yaml:"proxy_protocol"`
-	BufferSize          int                 `yaml:"buffer_size"`
-	UpstreamTrust       UpstreamTrustConfig `yaml:"upstream_trust"`
+	Mode                         string              `yaml:"mode"`
+	BindHost                     string              `yaml:"bind_host"`
+	BindPort                     FlexInt             `yaml:"bind_port"`
+	BackendHost                  string              `yaml:"backend_host"`
+	BackendPort                  FlexInt             `yaml:"backend_port"`
+	TarpitHost                   string              `yaml:"tarpit_host"`
+	TarpitPort                   FlexInt             `yaml:"tarpit_port"`
+	MaxConnections               int                 `yaml:"max_connections"`
+	DrainTimeoutSeconds          int                 `yaml:"drain_timeout_seconds"`
+	ConnectionTimeout            int                 `yaml:"connection_timeout"`
+	ReadTimeout                  int                 `yaml:"read_timeout"`
+	WriteTimeout                 int                 `yaml:"write_timeout"`
+	KeepaliveTimeout             int                 `yaml:"keepalive_timeout"`
+	BackendConnectTimeoutSeconds int                 `yaml:"backend_connect_timeout_seconds"`
+	ProxyProtocol                bool                `yaml:"proxy_protocol"`
+	BufferSize                   int                 `yaml:"buffer_size"`
+	UpstreamTrust                UpstreamTrustConfig `yaml:"upstream_trust"`
 	// phase-231a: write a PROXY protocol header to the backend so a passthrough
 	// deployment preserves the real client IP without TLS decryption. Off by
 	// default; a config missing these fields loads with the safe defaults.
@@ -1474,15 +1689,17 @@ type ProxyConfig struct {
 
 // RedisConfig holds Redis connection settings.
 type RedisConfig struct {
-	Host       string   `yaml:"host"`
-	Port       FlexInt  `yaml:"port"`
-	MasterName string   `yaml:"master_name"`
-	Sentinels  []string `yaml:"sentinels"`
-	DB         int      `yaml:"db"`
-	Password   string   `yaml:"password"`
-	Username   string   `yaml:"username"`
-	Timeout    FlexInt  `yaml:"timeout"`
-	SSL        bool     `yaml:"ssl"`
+	Host           string   `yaml:"host"`
+	Port           FlexInt  `yaml:"port"`
+	UnixSocketPath string   `yaml:"unix_socket_path"`
+	MasterName     string   `yaml:"master_name"`
+	Sentinels      []string `yaml:"sentinels"`
+	DB             int      `yaml:"db"`
+	Password       string   `yaml:"password"`
+	Username       string   `yaml:"username"`
+	Timeout        FlexInt  `yaml:"timeout"`
+	SSL            bool     `yaml:"ssl"`
+	SSLCertReqs    string   `yaml:"ssl_cert_reqs"`
 	// JA4PROXY-2026-0019 — HMAC-SHA256 secret for authenticating Redis
 	// pub/sub messages on security-critical channels (dial change, JA4
 	// whitelist/blacklist mutations, RDAP CIDR bans). When set, the Go
@@ -1515,16 +1732,57 @@ type ACLUsersConfig struct {
 	AnalyticsUser string `yaml:"analytics_user"`
 }
 
+// SecurityRateStrategyYAML matches proxy.yml security.rate_limit_strategies.*.
+type SecurityRateStrategyYAML struct {
+	Enabled    bool `yaml:"enabled"`
+	Thresholds struct {
+		Suspicious int `yaml:"suspicious"`
+		Block      int `yaml:"block"`
+		Ban        int `yaml:"ban"`
+	} `yaml:"thresholds"`
+	Action      string  `yaml:"action"`
+	Window      float64 `yaml:"window"`
+	BanDuration int     `yaml:"ban_duration"`
+}
+
 // SecurityConfig holds security-related settings including JA4 lists.
 type SecurityConfig struct {
-	WhitelistEnabled  bool     `yaml:"whitelist_enabled"`
-	BlacklistEnabled  bool     `yaml:"blacklist_enabled"`
-	RateLimiting      bool     `yaml:"rate_limiting"`
-	TarpitEnabled     bool     `yaml:"tarpit_enabled"`
-	BanDuration       int      `yaml:"ban_duration"`
-	Whitelist         []string `yaml:"whitelist"`
-	WhitelistPatterns []string `yaml:"whitelist_patterns"`
-	Blacklist         []string `yaml:"blacklist"`
+	WhitelistEnabled    bool   `yaml:"whitelist_enabled"`
+	BlacklistEnabled    bool   `yaml:"blacklist_enabled"`
+	RateLimiting        bool   `yaml:"rate_limiting"`
+	MaxRequestsPerMin   int    `yaml:"max_requests_per_minute"`
+	OnUnknownJA4        string `yaml:"on_unknown_ja4"`
+	BlockUnknownJA4     bool   `yaml:"block_unknown_ja4"`
+	TarpitEnabled       bool   `yaml:"tarpit_enabled"`
+	TarpitDuration      int    `yaml:"tarpit_duration"`
+	BlockAction         string `yaml:"block_action"`
+	BanDuration         int    `yaml:"ban_duration"`
+	PermanentBan        bool   `yaml:"permanent_ban"`
+	MaxBanDuration      int    `yaml:"max_ban_duration"`
+	MultiStrategyPolicy string `yaml:"multi_strategy_policy"`
+	Thresholds          struct {
+		Suspicious int `yaml:"suspicious"`
+		Block      int `yaml:"block"`
+		Ban        int `yaml:"ban"`
+	} `yaml:"thresholds"`
+	RateLimitStrategies struct {
+		ByIP        SecurityRateStrategyYAML `yaml:"by_ip"`
+		ByJA4       SecurityRateStrategyYAML `yaml:"by_ja4"`
+		ByIPJA4Pair SecurityRateStrategyYAML `yaml:"by_ip_ja4_pair"`
+	} `yaml:"rate_limit_strategies"`
+	RateLimiter struct {
+		Adaptive struct {
+			Enabled           bool    `yaml:"enabled"`
+			MinThresholdRPS   int     `yaml:"min_threshold_rps"`
+			MaxThresholdRPS   int     `yaml:"max_threshold_rps"`
+			ConfidenceMinimum float64 `yaml:"confidence_minimum"`
+			FallbackToStatic  bool    `yaml:"fallback_to_static"`
+		} `yaml:"adaptive"`
+	} `yaml:"rate_limiter"`
+	Whitelist         []string          `yaml:"whitelist"`
+	WhitelistPatterns []string          `yaml:"whitelist_patterns"`
+	Blacklist         []string          `yaml:"blacklist"`
+	FingerprintLabels map[string]string `yaml:"fingerprint_labels"`
 	// JA4PROXY-2026-0011 — TLS protocol lockdown. When true (default), any
 	// connection whose first byte after PROXY-header strip is not 0x16
 	// (TLS Handshake content type) is dropped immediately. Blocks HTTP
@@ -1547,11 +1805,22 @@ func (s SecurityConfig) ProtocolLockdownEnabled() bool {
 	return *s.EnforceTLSRecord
 }
 
+// RiskScorerConfig holds scoring threshold settings.
+type RiskScorerConfig struct {
+	Enabled            *bool            `yaml:"enabled"`
+	Thresholds         ThresholdsConfig `yaml:"thresholds"`
+	BanDurationSeconds int              `yaml:"ban_duration_seconds"`
+}
+
 // MonitorModeConfig holds dial and monitor mode settings.
 type MonitorModeConfig struct {
-	Dial                 int  `yaml:"dial"`
-	BlockingAcknowledged bool `yaml:"blocking_acknowledged"`
-	MaxDialChangePerHour int  `yaml:"max_dial_change_per_hour"`
+	Dial                     int   `yaml:"dial"`
+	DialFailClosed           bool  `yaml:"dial_fail_closed"`
+	BlockingAcknowledged     bool  `yaml:"blocking_acknowledged"`
+	LogCounterfactuals       bool  `yaml:"log_counterfactuals"`
+	CounterfactualThresholds []int `yaml:"counterfactual_thresholds"`
+	MaxDialChangePerHour     int   `yaml:"max_dial_change_per_hour"`
+	AlertOnDialChange        bool  `yaml:"alert_on_dial_change"`
 }
 
 // SecurityPolicyConfig holds per-bypass toggle settings and fail-open policies.
@@ -1578,11 +1847,6 @@ type CircuitBreakerConfig struct {
 // BypassConfig holds the enabled toggle for a single bypass rule.
 type BypassConfig struct {
 	Enabled bool `yaml:"enabled"`
-}
-
-// RiskScorerConfig holds scoring threshold settings.
-type RiskScorerConfig struct {
-	Thresholds ThresholdsConfig `yaml:"thresholds"`
 }
 
 // ThresholdsConfig holds the action thresholds.
@@ -1637,6 +1901,8 @@ type TarpitConfig struct {
 	MaxActiveConnections int    `yaml:"max_concurrent_connections"`
 	MaxPerIP             int    `yaml:"max_per_ip"`
 	OverflowAction       string `yaml:"overflow_action"`
+	OverflowLog          bool   `yaml:"overflow_log"`
+	WorkerCount          int    `yaml:"worker_count"`
 	// InactivityTimeoutSeconds bounds how long a tarpit copy loop will block
 	// in Read() with no data. Defaults to 60s. JA4PROXY-2026-0013: without
 	// this bound an attacker can send one byte and hang forever, pinning a
@@ -1754,9 +2020,11 @@ type GeoIPConfigYAML struct {
 	CountryWhitelist        []string `yaml:"country_whitelist"`
 	CountryBlacklistEnabled bool     `yaml:"country_blacklist_enabled"`
 	CountryBlacklist        []string `yaml:"country_blacklist"`
+	SafeCountries           []string `yaml:"safe_countries"`
 }
 
 // TCPAnalyzerConfigYAML holds TCP analyzer settings from proxy.yml.
+// Supports both legacy flat Go keys and the nested blocks shipped in config/proxy.yml.
 type TCPAnalyzerConfigYAML struct {
 	Enabled                       bool    `yaml:"enabled"`
 	SessionResumptionEnabled      bool    `yaml:"session_resumption_enabled"`
@@ -1770,6 +2038,47 @@ type TCPAnalyzerConfigYAML struct {
 	ReturnVisitorEnabled          bool    `yaml:"return_visitor_enabled"`
 	ReturnVisitorMinDays          int     `yaml:"return_visitor_min_days"`
 	ReturnVisitorMinAllowRate     float64 `yaml:"return_visitor_min_allow_rate"`
+
+	// Nested config/proxy.yml blocks (bridged into the flat fields in Load).
+	TCPFingerprinting *struct {
+		Enabled bool `yaml:"enabled"`
+		Score   int  `yaml:"score"`
+	} `yaml:"tcp_fingerprinting"`
+	SessionResumption *struct {
+		Enabled        bool `yaml:"enabled"`
+		MinConnections int  `yaml:"min_connections"`
+		Score          int  `yaml:"score"`
+	} `yaml:"session_resumption"`
+	ConnectionLifespan *struct {
+		Enabled        bool `yaml:"enabled"`
+		ThresholdMS    int  `yaml:"threshold_ms"`
+		MinConnections int  `yaml:"min_connections"`
+		Score          int  `yaml:"score"`
+	} `yaml:"connection_lifespan"`
+	ConcurrentConnections *struct {
+		Enabled    bool `yaml:"enabled"`
+		Thresholds struct {
+			Moderate int `yaml:"moderate"`
+			High     int `yaml:"high"`
+			Severe   int `yaml:"severe"`
+		} `yaml:"thresholds"`
+		RiskScores struct {
+			Moderate int `yaml:"moderate"`
+			High     int `yaml:"high"`
+			Severe   int `yaml:"severe"`
+		} `yaml:"risk_scores"`
+	} `yaml:"concurrent_connections"`
+	ReturnVisitor *struct {
+		Enabled           bool    `yaml:"enabled"`
+		TrustedDays       int     `yaml:"trusted_days"`
+		TrustedAllowRate  float64 `yaml:"trusted_allow_rate"`
+		ScoreReductionPct int     `yaml:"score_reduction_pct"`
+	} `yaml:"return_visitor"`
+	TLSAlerts *struct {
+		Enabled       bool `yaml:"enabled"`
+		RateThreshold int  `yaml:"rate_threshold"`
+		Score         int  `yaml:"score"`
+	} `yaml:"tls_alerts"`
 }
 
 // RateLimiterStrategyYAML holds a single rate limiter strategy from proxy.yml.
@@ -1784,10 +2093,11 @@ type RateLimiterStrategyYAML struct {
 
 // RateLimiterConfigYAML holds rate limiter settings from proxy.yml.
 type RateLimiterConfigYAML struct {
-	Enabled bool                    `yaml:"enabled"`
-	ByIP    RateLimiterStrategyYAML `yaml:"by_ip"`
-	ByJA4   RateLimiterStrategyYAML `yaml:"by_ja4"`
-	ByIPJA4 RateLimiterStrategyYAML `yaml:"by_ip_ja4"`
+	Enabled     bool                    `yaml:"enabled"`
+	ByIP        RateLimiterStrategyYAML `yaml:"by_ip"`
+	ByJA4       RateLimiterStrategyYAML `yaml:"by_ja4"`
+	ByIPJA4     RateLimiterStrategyYAML `yaml:"by_ip_ja4"`
+	ByIPJA4Pair RateLimiterStrategyYAML `yaml:"by_ip_ja4_pair"`
 }
 
 // ASNClassifierConfigYAML holds ASN classifier settings from proxy.yml.
@@ -1795,6 +2105,7 @@ type ASNClassifierConfigYAML struct {
 	Enabled            bool     `yaml:"enabled"`
 	DatacenterListPath string   `yaml:"datacenter_list_path"`
 	MaxMindDBPath      string   `yaml:"maxmind_db_path"`
+	TorExitListPath    string   `yaml:"tor_exit_list_path"`
 	DatacenterASNs     []uint   `yaml:"datacenter_asns"`
 	DatacenterOrgs     []string `yaml:"datacenter_orgs"`
 	TorExitList        struct {
@@ -1814,17 +2125,27 @@ type ASNClassifierConfigYAML struct {
 
 // DNSEnrichmentConfigYAML holds DNS enrichment settings from proxy.yml.
 type DNSEnrichmentConfigYAML struct {
-	Enabled                bool `yaml:"enabled"`
-	QueueSize              int  `yaml:"queue_size"`
-	WorkerCount            int  `yaml:"worker_count"`
-	TTLSeconds             int  `yaml:"ttl_seconds"`
-	ResolverTimeoutSeconds int  `yaml:"resolver_timeout_seconds"`
+	Enabled                bool     `yaml:"enabled"`
+	QueueSize              int      `yaml:"queue_size"`
+	WorkerCount            int      `yaml:"worker_count"`
+	TTLSeconds             int      `yaml:"ttl_seconds"`
+	ResolverTimeoutSeconds int      `yaml:"resolver_timeout_seconds"`
+	ResolverNameservers    []string `yaml:"resolver_nameservers"`
 	FCrDNS                 struct {
 		Enabled                   bool `yaml:"enabled"`
+		CacheTTLSeconds           int  `yaml:"cache_ttl_seconds"`
 		NoPTRScore                int  `yaml:"no_ptr_score"`
 		FCrDNSFailedScore         int  `yaml:"fcrdns_failed_score"`
 		ResidentialScoreReduction int  `yaml:"residential_score_reduction"`
 	} `yaml:"fcrdns"`
+	PassiveDNS struct {
+		Enabled         bool   `yaml:"enabled"`
+		Feed            string `yaml:"feed"`
+		APIKey          string `yaml:"api_key"`
+		CacheTTLSeconds int    `yaml:"cache_ttl_seconds"`
+		NewDomainDays   int    `yaml:"new_domain_days"`
+		Score           int    `yaml:"score"`
+	} `yaml:"passive_dns"`
 }
 
 // BlocklistFeedConfigYAML holds a single blocklist feed config from proxy.yml.
@@ -1855,33 +2176,46 @@ type BeaconingConfigYAML struct {
 	WindowSize               int  `yaml:"window_size"`
 	ObservationWindowSeconds int  `yaml:"observation_window_seconds"`
 	Score                    int  `yaml:"score"`
-	LongWindow               struct {
-		Enabled       bool `yaml:"enabled"`
-		WindowSeconds int  `yaml:"window_seconds"`
-		Score         int  `yaml:"score"`
+	CVThresholds             struct {
+		StrongBeacon   float64 `yaml:"strong_beacon"`
+		ModerateBeacon float64 `yaml:"moderate_beacon"`
+		WeakSignal     float64 `yaml:"weak_signal"`
+	} `yaml:"cv_thresholds"`
+	LongWindow struct {
+		Enabled         bool `yaml:"enabled"`
+		WindowSeconds   int  `yaml:"window_seconds"`
+		MinObservations int  `yaml:"min_observations"`
+		Score           int  `yaml:"score"`
 	} `yaml:"long_window"`
+	MaxSuspects int `yaml:"max_suspects"`
 }
 
 // AbuseIPDBConfigYAML holds AbuseIPDB settings from proxy.yml.
 type AbuseIPDBConfigYAML struct {
-	Enabled           bool   `yaml:"enabled"`
-	APIKey            string `yaml:"api_key"`
-	APIURL            string `yaml:"api_url"`
-	CacheTTLSeconds   int    `yaml:"cache_ttl_seconds"`
-	SharedIPThreshold int    `yaml:"shared_ip_threshold"`
-	QueueSize         int    `yaml:"queue_size"`
-	WorkerCount       int    `yaml:"worker_count"`
-	ScoreCap          int    `yaml:"score_cap"`
+	Enabled              bool   `yaml:"enabled"`
+	APIKey               string `yaml:"api_key"`
+	APIURL               string `yaml:"api_url"`
+	MaxRequestsPerDay    int    `yaml:"max_requests_per_day"`
+	CacheTTLSeconds      int    `yaml:"cache_ttl_seconds"`
+	LookupTimeoutSeconds int    `yaml:"lookup_timeout_seconds"`
+	SharedIPThreshold    int    `yaml:"shared_ip_threshold"`
+	LocalCacheSize       int    `yaml:"local_cache_size"`
+	QueueSize            int    `yaml:"queue_size"`
+	WorkerCount          int    `yaml:"worker_count"`
+	ScoreCap             int    `yaml:"score_cap"`
+	DelegateToAnalytics  bool   `yaml:"delegate_to_analytics"`
 }
 
 // RDAPConfigYAML holds RDAP enrichment settings from proxy.yml.
 type RDAPConfigYAML struct {
-	Enabled          bool   `yaml:"enabled"`
-	QueueSize        int    `yaml:"queue_size"`
-	WorkerCount      int    `yaml:"worker_count"`
-	MinEnqueueScore  int    `yaml:"min_enqueue_score"`
-	KnownBadOrgsPath string `yaml:"known_bad_orgs_path"`
-	OrgReputation    struct {
+	Enabled              bool   `yaml:"enabled"`
+	QueueSize            int    `yaml:"queue_size"`
+	WorkerCount          int    `yaml:"worker_count"`
+	MinEnqueueScore      int    `yaml:"min_enqueue_score"`
+	LookupTimeoutSeconds int    `yaml:"lookup_timeout_seconds"`
+	DelegateToAnalytics  bool   `yaml:"delegate_to_analytics"`
+	KnownBadOrgsPath     string `yaml:"known_bad_orgs_path"`
+	OrgReputation        struct {
 		Enabled bool `yaml:"enabled"`
 		Score   int  `yaml:"score"`
 	} `yaml:"org_reputation"`
@@ -1891,7 +2225,14 @@ type RDAPConfigYAML struct {
 		Score      int  `yaml:"score"`
 	} `yaml:"new_netblock_flagging"`
 	BlockExpansion struct {
-		Enabled bool `yaml:"enabled"`
+		Enabled                 bool `yaml:"enabled"`
+		MinTriggerScore         int  `yaml:"min_trigger_score"`
+		MaxPrefixLengthV4       int  `yaml:"max_prefix_length_v4"`
+		MaxPrefixLengthV6       int  `yaml:"max_prefix_length_v6"`
+		RequireNoBrowserTraffic bool `yaml:"require_no_browser_traffic"`
+		RequireKnownBadOrg      bool `yaml:"require_known_bad_org"`
+		ExpansionBanDuration    int  `yaml:"expansion_ban_duration"`
+		MaxExpansionsPerHour    int  `yaml:"max_expansions_per_hour"`
 	} `yaml:"block_expansion"`
 }
 
@@ -1900,6 +2241,7 @@ type FingerprintingConfigYAML struct {
 	JA4X struct {
 		Enabled        bool `yaml:"enabled"`
 		BlacklistScore int  `yaml:"blacklist_score"`
+		EmitInLogs     bool `yaml:"emit_in_logs"`
 	} `yaml:"ja4x"`
 }
 
@@ -1998,6 +2340,9 @@ func ValidateRedisAuth(cfg *Config) error {
 	}
 	pw := strings.TrimSpace(cfg.Redis.Password)
 	if pw == "" {
+		if strings.TrimSpace(cfg.Redis.UnixSocketPath) != "" {
+			return nil
+		}
 		host := cfg.Redis.Host
 		if host == "" && len(cfg.Redis.Sentinels) > 0 {
 			host = cfg.Redis.Sentinels[0]
@@ -2101,6 +2446,9 @@ func CheckRedisACLStatus(cfg *Config) RedisACLStatus {
 	}
 	if cfg.Redis.ACLUsers.Enabled {
 		return RedisACLEnabled
+	}
+	if strings.TrimSpace(cfg.Redis.UnixSocketPath) != "" {
+		return RedisACLDisabledLocal
 	}
 	host := cfg.Redis.Host
 	if host == "" && len(cfg.Redis.Sentinels) > 0 {

@@ -206,8 +206,8 @@ security:
 
 # GeoIP country filtering
 geoip:
-  # Path to IP2Location LITE database (bundled in container)
-  database_path: "/app/geoip/IP2LOCATION-LITE-DB1.BIN"
+  # Path to MaxMind GeoLite2 Country database (.mmdb format required by Go reader)
+  database_path: "config/GeoLite2-Country.mmdb"
 
   # Country whitelist: only allow traffic from these countries
   # When enabled, ALL traffic from countries NOT in this list is blocked
@@ -341,8 +341,8 @@ upstream_trust:
   enabled: false            # Default: false. Enable only when behind a trusted upstream.
                             # CAUTION: enabling without setting trusted_cidrs accepts
                             # spoofed client IPs from any source.
-  trusted_cidrs:
-    - "10.0.0.0/8"          # Internal HAProxy instances — adjust to your network.
+  trusted_cidrs: []         # Zero-trust default (Phase 878c). Pin exact LB /32 IPs, e.g.:
+                            # - "172.20.0.10/32"  # HAProxy container IP only
 
 # Trusted upstream CIDR sources — dynamic providers merged with static_cidrs.
 # phase-94i2
@@ -353,8 +353,8 @@ trusted_upstream_sources:                    # phase-94i2
     token: "${NETBOX_API_TOKEN}"             # phase-94i2
     tag: "ja4proxy-trusted"                  # phase-94i2
     refresh_on_sighup: true                  # phase-94i2
-  static_cidrs:                              # phase-94i2
-    - "10.0.0.0/8"                           # phase-94i2: always trusted regardless of NetBox
+  static_cidrs: []                           # Zero-trust default (Phase 878c). Opt in explicitly:
+                                             # - "172.20.0.10/32"  # HAProxy container IP only
 
 # In-process LRU cache sizes and per-type TTLs.
 # TTLs are tuned for the false-positive asymmetry: allow decisions are
@@ -1182,7 +1182,7 @@ datacenter_policy:
 # cached long (a legitimate client stays fast); everything else is cached
 # briefly so a mistaken/stale block self-heals and a lifted ban takes effect
 # quickly. Both TTLs are hot-reloadable. Zero/absent values use the defaults.
-decision_cache:            # phase-515
-  allow_ttl_seconds: 1800  # Default 1800 (30 min). ALLOW cached long (ADR-003).
+decision_cache:            # phase-515 / phase-878d
+  allow_ttl_seconds: 300   # Default 300 (5 min). Enrichment-backed allow cache; bans/blocklists/SNI/rate-limit/beaconing still run on every connection.
   block_ttl_seconds: 30    # Default 30. block/ban/tarpit/rate_limit/flag cached short (ADR-003).
   max_entries: 10000       # Default 10000. Cap on cached decisions (bounded memory).

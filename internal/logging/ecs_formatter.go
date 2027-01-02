@@ -5,10 +5,23 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
 )
+
+var (
+	cachedHostnameOnce sync.Once
+	cachedHostname     string
+)
+
+func getCachedHostname() string {
+	cachedHostnameOnce.Do(func() {
+		cachedHostname, _ = os.Hostname()
+	})
+	return cachedHostname
+}
 
 // ECSFormatter formats logrus entries as ECS 8.x-compliant JSON.
 // Set Mode to "legacy" to use the standard logrus JSON formatter.
@@ -23,6 +36,7 @@ type ECSFormatter struct {
 var severityMap = map[string]int{
 	"allow":        1,
 	"flag":         2,
+	"rate_limit":   3,
 	"rate_limited": 3,
 	"tarpit":       4,
 	"block":        5,
@@ -63,8 +77,7 @@ func (f *ECSFormatter) doECS(entry *logrus.Entry) ([]byte, error) {
 	out["service.name"] = "ja4proxy"
 	out["destination.port"] = 443
 
-	hostname, _ := os.Hostname()
-	if hostname != "" {
+	if hostname := getCachedHostname(); hostname != "" {
 		out["host.name"] = hostname
 	}
 

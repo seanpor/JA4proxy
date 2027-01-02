@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -29,12 +30,12 @@ import (
 
 // KeyLog parses a QUIC_SECRET_LOG file and provides traffic keys for decryption.
 type KeyLog struct {
-	mu     sync.RWMutex
+	mu      sync.RWMutex
 	entries map[string]*keyLogEntry // label -> entry
 }
 
 type keyLogEntry struct {
-	Secret  []byte
+	Secret   []byte
 	ClientIV []byte
 	ServerIV []byte
 }
@@ -75,7 +76,8 @@ func LoadFromEnv() (*KeyLog, error) {
 }
 
 // parseLine parses a single QUIC_SECRET_LOG line:
-//   QUIC_SECRET <label> <hex_clientsecret> <hex_serversecret>
+//
+//	QUIC_SECRET <label> <hex_clientsecret> <hex_serversecret>
 func (kl *KeyLog) parseLine(line string) error {
 	fields := strings.Fields(line)
 	if len(fields) < 3 {
@@ -135,41 +137,109 @@ func (kl *KeyLog) HasKeys() bool {
 	return len(kl.entries) > 0
 }
 
+// RFC 9001 §5.2 Initial salts for QUIC Initial packet protection.
+var (
+	initialSaltV1 = []byte{
+		0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17,
+		0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a,
+	}
+	initialSaltV2 = []byte{
+		0x0d, 0xed, 0xe3, 0xde, 0xf7, 0x00, 0xa6, 0xdb, 0x81, 0x93,
+		0x81, 0xbe, 0x6e, 0x26, 0x9d, 0xcb, 0xf9, 0xbd, 0x2e, 0xd9,
+	}
+	initialSaltDraft29 = []byte{
+		0xaf, 0xbf, 0xec, 0x28, 0x99, 0x93, 0xd2, 0x4c, 0x9e, 0x97,
+		0x86, 0xf1, 0x9c, 0x61, 0x11, 0xe0, 0x43, 0x90, 0xa8, 0x99,
+	}
+)
+
+// DeriveClientInitialKeys derives the client Initial AEAD key, IV, and header
+// protection key strictly from the cleartext DCID per RFC 9001 §5.2 (no
+// QUIC_SECRET_LOG required).
+func DeriveClientInitialKeys(version uint32, dcid []byte) (key, iv, hp []byte, err error) {
+	if len(dcid) == 0 {
+		return nil, nil, nil, fmt.Errorf("empty DCID")
+	}
+	salt := initialSaltV1
+	keyLabel, ivLabel, hpLabel := "quic key", "quic iv", "quic hp"
+	switch {
+	case version == Version2:
+		salt = initialSaltV2
+		keyLabel, ivLabel, hpLabel = "quicv2 key", "quicv2 iv", "quicv2 hp"
+	case version >= 0xff000000:
+		salt = initialSaltDraft29
+	}
+
+	initialSecret := hkdfExtract(salt, dcid)
+	clientInitialSecret := hkdfExpandLabel(initialSecret, []byte("client in"), nil, 32)
+	key = hkdfExpandLabel(clientInitialSecret, []byte(keyLabel), nil, 16)
+	iv = hkdfExpandLabel(clientInitialSecret, []byte(ivLabel), nil, 12)
+	hp = hkdfExpandLabel(clientInitialSecret, []byte(hpLabel), nil, 16)
+	return key, iv, hp, nil
+}
+
+// UnprotectAndDecryptInitial removes RFC 9001 §5.4 AES-128-ECB header
+// protection and decrypts an Initial packet using the full unprotected header
+// as AES-128-GCM associated data (JA4PROXY-2027-0148 / [TLS-05]).
+func UnprotectAndDecryptInitial(rawPacket []byte, pnOffset, pktEnd int, version uint32, dcid []byte) ([]byte, error) {
+	if pnOffset < 1 || pktEnd > len(rawPacket) || pnOffset+20 > pktEnd {
+		return nil, fmt.Errorf("quic: packet too short for header protection sample")
+	}
+	key, iv, hp, err := DeriveClientInitialKeys(version, dcid)
+	if err != nil {
+		return nil, err
+	}
+	hpBlock, err := aes.NewCipher(hp)
+	if err != nil {
+		return nil, fmt.Errorf("AES hp cipher: %w", err)
+	}
+	var mask [16]byte
+	hpBlock.Encrypt(mask[:], rawPacket[pnOffset+4:pnOffset+20])
+
+	pkt := make([]byte, pktEnd)
+	copy(pkt, rawPacket[:pktEnd])
+	// Long header: low 4 bits are protected (RFC 9001 §5.4.1).
+	pkt[0] ^= mask[0] & 0x0f
+	pnLen := int(pkt[0]&0x03) + 1
+	if pnLen > 4 || pnOffset+pnLen+16 > pktEnd {
+		return nil, fmt.Errorf("quic: truncated packet number or GCM tag")
+	}
+	var nonce [12]byte
+	copy(nonce[:], iv)
+	maskBytes := mask[1 : 1+pnLen]
+	nonceTail := nonce[12-pnLen : 12]
+	pktPN := pkt[pnOffset : pnOffset+pnLen]
+	for i, m := range maskBytes {
+		pktPN[i] ^= m
+		nonceTail[i] ^= pktPN[i]
+	}
+	ad := pkt[:pnOffset+pnLen]
+	ct := pkt[pnOffset+pnLen : pktEnd]
+	return DecryptInitial(ct, key, nonce[:], ad)
+}
+
 // DeriveInitialKey derives the AEAD key and IV for a QUIC Initial packet
-// from the client DCID and the handshake secret. This implements the
-// QUIC Initial Key Derivation (RFC 9001 §5.1).
-//
-// The Initial key is derived as:
-//   key = HKDF-Expand-Label(HKDF-Expand-Label(secret, "quic key", "", 16), "quic iv", dcid, 12)
-//
-// For simplicity we use the TLS 1.3 HKDF derivation with SHA-256.
+// using RFC 8446 §7.1 TLS 1.3 HKDF-Expand-Label (fixed in JA4PROXY-2027-0148).
 func DeriveInitialKey(dcid, handshakeSecret []byte) (key, iv []byte, err error) {
 	if len(handshakeSecret) == 0 {
 		return nil, nil, fmt.Errorf("empty handshake secret")
 	}
-
-	// TLS 1.3 HKDF-Expand-Label per RFC 8446 §7.1
-	// We derive "quic key" and "quic iv" labels.
-
-	// Derive key: HKDF-Expand-Label(secret, "quic key", "", 16)
-	salt := hkdfExpandLabel(handshakeSecret, []byte("tls13 quic key"), nil, 16)
-
-	// Derive IV: HKDF-Expand-Label(secret, "quic iv", dcid, 12)
-	iv = hkdfExpandLabel(handshakeSecret, []byte("tls13 quic iv"), dcid, 12)
-
-	return salt, iv, nil
+	key = hkdfExpandLabel(handshakeSecret, []byte("quic key"), nil, 16)
+	iv = hkdfExpandLabel(handshakeSecret, []byte("quic iv"), dcid, 12)
+	return key, iv, nil
 }
 
-func hkdfExpandLabel(secret, label, context []byte, length uint16) []byte {
-	// HkdfLabel = uint16(length) + LabelLen + Label + ContextLen + Context
-	// struct {
-	//   uint16 length = Hash.length;  // truncated to 'length'
-	//   opaque label<7..255> = "HKDF-Expand-Label: " + Label;
-	//   opaque context<0..255>;
-	// } HkdfLabel;
+// hkdfExtract implements HKDF-Extract (RFC 5869 §2.2) with HMAC-SHA256.
+func hkdfExtract(salt, ikm []byte) []byte {
+	mac := hmac.New(sha256.New, salt)
+	mac.Write(ikm)
+	return mac.Sum(nil)
+}
 
-	prefix := []byte("HKDF-Expand-Label:")
-	labelFull := append(prefix, label...)
+// hkdfExpandLabel implements TLS 1.3 HKDF-Expand-Label (RFC 8446 §7.1).
+func hkdfExpandLabel(secret, label, context []byte, length uint16) []byte {
+	rawLabel := strings.TrimPrefix(string(label), "tls13 ")
+	labelFull := []byte("tls13 " + rawLabel)
 	if len(labelFull) > 255 || len(context) > 255 {
 		return nil
 	}
@@ -182,23 +252,18 @@ func hkdfExpandLabel(secret, label, context []byte, length uint16) []byte {
 	hkdfLabel[off] = byte(len(context) & 0xff)
 	copy(hkdfLabel[off+1:], context)
 
-	// HKDF-Expand(PRK, info, L) using HMAC-SHA256
 	return hkdfExpand(secret, hkdfLabel, int(length))
 }
 
 // hkdfExpand implements HKDF-Expand (RFC 5869 §2.2) with HMAC-SHA256.
 func hkdfExpand(secret, info []byte, length int) []byte {
-	hash := sha256.New
-	h := hash()
-	n := (h.Size() + length - 1) / h.Size()
-
 	var result []byte
 	var prev []byte
-	for i := 1; i <= n; i++ {
-		mac := hash()
+	for i := byte(1); len(result) < length; i++ {
+		mac := hmac.New(sha256.New, secret)
 		mac.Write(prev)
 		mac.Write(info)
-		mac.Write([]byte{byte(i)})
+		mac.Write([]byte{i})
 		prev = mac.Sum(nil)
 		result = append(result, prev...)
 	}

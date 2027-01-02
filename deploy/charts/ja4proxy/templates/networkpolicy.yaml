@@ -87,6 +87,11 @@ spec:
   # (from redis.yaml) carry app=ja4proxy-redis; external Redis users
   # should extend this policy via their own NetworkPolicy that matches
   # the external service's endpoint IPs.
+  {{- if .Values.redis.external }}
+  - ports:
+    - protocol: TCP
+      port: {{ .Values.redis.port | default 6379 }}
+  {{- else }}
   - to:
     - podSelector:
         matchLabels:
@@ -94,6 +99,7 @@ spec:
     ports:
     - protocol: TCP
       port: 6379
+  {{- end }}
   # Backend upstream — the proxy forwards cleared traffic here. Port
   # comes from .Values.backend.port; host is an FQDN/IP resolved at
   # runtime and NetworkPolicy cannot match on FQDN, so this egress

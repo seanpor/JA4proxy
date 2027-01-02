@@ -34,7 +34,8 @@ COPY . .
 RUN ./scripts/go_build_hardened.sh /ja4pd ./cmd/ja4pd
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM gcr.io/distroless/static:debug@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f
+# Phase 882e ([SEC-08]): distroless static-debian12 without BusyBox debug shell.
+FROM gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2
 
 # OCI image labels for registry discoverability and provenance.
 LABEL org.opencontainers.image.source="https://github.com/seanpor/JA4proxy" \

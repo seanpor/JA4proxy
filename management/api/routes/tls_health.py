@@ -19,7 +19,7 @@ from typing import Optional
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from ..auth import get_current_user
@@ -161,7 +161,7 @@ async def tls_health(
     request: Request,
     current_user=Depends(get_current_user),
     format: str = Query("json", description="Response format: json or html"),
-) -> JSONResponse:
+) -> Response:
     """Return TLS certificate expiry information."""
     cert_path = os.getenv("HAPROXY_TLS_CERT_PATH", _DEFAULT_CERT_PATH)
     result = _read_cert(cert_path)

@@ -103,6 +103,7 @@ type ConnectionContext struct {
 	TCPTTL               int
 	TCPOptions           string
 	ConnectionLifespanMS int
+	SessionResumed       bool
 	TLSAlerts            []string
 
 	// blocklistSignals / blocklistChecked (phase-520, JA4PROXY-2026-0094): the

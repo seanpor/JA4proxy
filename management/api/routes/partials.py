@@ -20,6 +20,7 @@ POST /api/v1/intelligence/dismiss/{id}  — dismiss an analytics finding (Phase 
 POST /api/v1/intelligence/mark-fp/{id}  — mark finding as false positive (Phase 236)
 """
 
+import builtins
 import html
 import ipaddress
 import json
@@ -28,13 +29,13 @@ import os
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_role
 from ..ja4_corpus import (
     browser_label as _corpus_label,  # phase-250
 )
@@ -47,6 +48,7 @@ from ..ja4_corpus import (
 from ..ja4_corpus import (
     is_known_browser as _is_known_browser,
 )
+from ..models import Role
 from ..redis_client import get_redis
 
 logger = logging.getLogger(__name__)
@@ -414,7 +416,7 @@ async def list_table_partial(
     is_ja4 = list_type == "ja4"
     delete_url_prefix = f"/api/v1/lists/{list_type}/{list_name}"
 
-    entries: list[dict] = []
+    entries: builtins.list[dict[str, Any]] = []
     try:
         raw_entries = await redis.smembers(redis_key)
         entries = [
@@ -1050,15 +1052,16 @@ async def panel5_changes_partial(
             "fetched_at": res.fetched_at if isinstance(res, (Ok, Empty)) else None,
         }
 
-    # Fetch dial change history from authoritative Redis stream
+    # Fetch dial change history from authoritative Redis LIST management:audit_log
+    # (Phase 882d, [OBS-05]: was xrevrange, which raised WRONGTYPE on LIST).
     audit_events = []
     try:
-        entries = await redis.xrevrange(_AUDIT_KEY, max="+", min="-", count=10)
-        for _id, fields in entries:
-            ev_str = fields.get("event", "{}")
+        entries = await redis.lrange(_AUDIT_KEY, 0, 19)
+        for ev_str in entries or []:
             try:
                 ev = json.loads(ev_str)
-                if "dial" in ev.get("action", "").lower() or "dial" in ev_str.lower():
+                action_val = str(ev.get("action_type") or ev.get("action") or "")
+                if "dial" in action_val.lower() or "dial" in str(ev_str).lower():
                     audit_events.append(ev)
             except Exception:
                 continue
@@ -1186,7 +1189,7 @@ async def triage_queue_partial(
     except Exception as exc:  # noqa: BLE001
         logger.warning("partials | event=triage_list_error | error=%s", exc)
 
-    candidates = []
+    candidates: list[dict[str, Any]] = []
     for ip, scores in ip_scores.items():
         count = ip_counts.get(ip, 0)
         max_score = max(scores)
@@ -1252,7 +1255,7 @@ async def triage_queue_partial(
 async def triage_dismiss(
     ip: str,
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_role(Role.analyst)),
     redis=Depends(get_redis),
 ) -> HTMLResponse:
     """Dismiss an IP from the triage queue for 4 hours."""
@@ -1286,10 +1289,10 @@ async def triage_dismiss(
 # Intentionally duplicated: the two services run in separate containers and
 # the management Dockerfile only copies management/. A parity test at
 # tests/unit/test_schema_parity.py verifies both copies stay in sync.
-_FINDING_SCHEMA = {
+_FINDING_SCHEMA: dict[str, dict[str, Any]] = {
     "confidence":       {"type": float,  "required": True,  "min": 0.0,  "max": 1.0},
     "tier":             {"type": str,    "required": True,  "enum": {"HIGH", "MEDIUM", "LOW"}},
-    "type":             {"type": str,    "required": True,  "enum": {"beaconing", "campaign", "drift", "slowscan"}},
+    "type":             {"type": str,    "required": True,  "enum": {"beaconing", "campaign", "drift", "slowscan", "ja4_intelligence", "distributed_client"}},
     "subject_ip":       {"type": str,    "required": False, "max_len": 45},
     "subject_ja4":      {"type": str,    "required": False, "max_len": 64},
     "description":      {"type": str,    "required": True,  "max_len": 500},
@@ -1512,7 +1515,7 @@ _FP_TEMPLATE = """
 async def dismiss_finding(
     finding_id: str,
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_role(Role.analyst)),
     redis=Depends(get_redis),
 ) -> HTMLResponse:
     """Dismiss an analytics finding.
@@ -1549,7 +1552,7 @@ async def dismiss_finding(
 async def mark_finding_fp(
     finding_id: str,
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_role(Role.analyst)),
     redis=Depends(get_redis),
 ) -> HTMLResponse:
     """Mark an analytics finding as a false positive.

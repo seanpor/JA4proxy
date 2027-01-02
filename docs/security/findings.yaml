@@ -1,5 +1,5 @@
 schema_version: 1
-last_allocated_id: 142
+last_allocated_id: 184
 findings:
 - id: JA4PROXY-2026-0001
   title: PROXY Protocol v2 Spoofing from Untrusted Source
@@ -4336,10 +4336,9 @@ findings:
     score: 7.5
     vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
   notes: 'Defect 1 of PHASE_875 Background. Fix in 875a: EffectiveTLSVersion (RFC 8446 semantics, LegacyVersion
-    cap 0x0303, HasTLS13Cipher spoof cap) + canonical rank table in internal/tls. Landed in 875a:
-    EffectiveTLSVersion + canonical rank table; helper suite internal/tls/version_test.go; wiring regression
-    internal/server/server_test.go::TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy (fails on revert
-    to raw legacy assignment) plus deep-copy pin TestPopulateTLSFingerprints_DeepCopiesSlices.'
+    cap 0x0303, HasTLS13Cipher spoof cap) + canonical rank table in internal/tls. Landed in 875a: EffectiveTLSVersion
+    + canonical rank table; helper suite internal/tls/version_test.go; wiring regression internal/server/server_test.go::TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy
+    (fails on revert to raw legacy assignment) plus deep-copy pin TestPopulateTLSFingerprints_DeepCopiesSlices.'
   github_issue: 806
 - id: JA4PROXY-2026-0135
   title: ClientHello reassembly prepends stripped PROXY header and drops short record reads
@@ -4375,8 +4374,7 @@ findings:
     vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
   notes: 'Defect 2 of PHASE_875 Background. Fix in 875a: PROXY-strip buffer compaction (copy back to buf[0])
     + <5-byte read handling in internal/server/{server.go,forward.go}. Landed in 875a: strip-site compaction
-    plus entry pointer-equality compaction in ReassembleClientHello; regression suite
-    internal/server/tls_reassembly_test.go.'
+    plus entry pointer-equality compaction in ReassembleClientHello; regression suite internal/server/tls_reassembly_test.go.'
   github_issue: 807
 - id: JA4PROXY-2026-0136
   title: Unparseable ClientHello fails open silently; extension anomaly blind spots in parser
@@ -4411,8 +4409,8 @@ findings:
   notes: 'Defect 3 of PHASE_875 Background. Fix in 875a: zero-alloc stack anomaly flags on ClientHelloInfo
     (preserving err == nil compatibility and the <= 8 alloc budget) + canonical rank table + block_unparsed_tls.
     Landed in 875a: anomaly flags wired through parser + PopulateTLSFingerprints + CheckWithInfo; canonical
-    rank table in ComputeJA4; block_unparsed_tls config key. Regression suites:
-    internal/security/tls_version_bypass_test.go + internal/tls/version_test.go.'
+    rank table in ComputeJA4; block_unparsed_tls config key. Regression suites: internal/security/tls_version_bypass_test.go
+    + internal/tls/version_test.go.'
   github_issue: 808
 - id: JA4PROXY-2026-0137
   title: GeoIP skipped on parse failure; ClientAddr unpopulated; health hardcoded; async workers unwired
@@ -4445,14 +4443,14 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/server_875c_wiring_test.go::TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent
-  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
+  closed_commit: 2e224e909239b790bbd46558b1aa82d7f021ca5a
   notes: 'Defect 4 of PHASE_875 Background. Cluster spanning internal/server/{server.go,health.go} (875a)
     and internal/security/pipeline.go wiring in internal/server (875c). 875a portion landed - GeoIP hoisted
     outside the parse-error branch under geoIPMu.RLock, ClientAddr normalized via Unmap, health.go presence
     check guarded. 875c portion landed - Serve calls Pipeline.StartBackgroundWorkers(ctx), NewWithConfigPath
-    registers OnScored emitting EventPhaseFinal (reading Cfg under Mu.RLock), HandleConn emits
-    EventPhaseProvisional iff Deferred. Regression tests: TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent,
-    TestNewWithConfigPath_WiresOnScoredFinalEvent, TestHandleConn_EventPhaseSplit.'
+    registers OnScored emitting EventPhaseFinal (reading Cfg under Mu.RLock), HandleConn emits EventPhaseProvisional
+    iff Deferred. Regression tests: TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent, TestNewWithConfigPath_WiresOnScoredFinalEvent,
+    TestHandleConn_EventPhaseSplit.'
   github_issue: 809
 - id: JA4PROXY-2026-0138
   title: DecisionCache Dial data race and stale-snapshot unguarded cache writes
@@ -4484,16 +4482,15 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/pipeline_875c_test.go::TestWorkItem_StaleWorkerResurrectionRejected
-  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
+  closed_commit: 2e224e909239b790bbd46558b1aa82d7f021ca5a
   cvss_v3_1:
     score: 4.0
     vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:L
   notes: 'Defect 5 of PHASE_875 Background. Fixed in 875c: workItem{conn, snap} enqueue-time snapshot,
     epoch-fenced DecisionCache (Clear/Epoch/SetIfEpoch, JA4 + policy-allow cache guards, feed-swap and
-    reload epoch bumps) + copy-on-read Get with private Dial stamp. Regression tests:
-    TestWorkItem_StaleWorkerResurrectionRejected (stale snapshot write rejected), TestStep6_CacheHitOverlaysFreshTelemetry
-    (copy-on-read, cached entry untouched), TestReplaceConfig_CacheInvalidation, TestFeedSwap_ClearsCacheEpoch,
-    TestConcurrent_ProcessReloadUpdateSets_875c.'
+    reload epoch bumps) + copy-on-read Get with private Dial stamp. Regression tests: TestWorkItem_StaleWorkerResurrectionRejected
+    (stale snapshot write rejected), TestStep6_CacheHitOverlaysFreshTelemetry (copy-on-read, cached entry
+    untouched), TestReplaceConfig_CacheInvalidation, TestFeedSwap_ClearsCacheEpoch, TestConcurrent_ProcessReloadUpdateSets_875c.'
   github_issue: 810
 - id: JA4PROXY-2026-0139
   title: ConnectionContext telemetry fields mutated across workChan without synchronisation
@@ -4522,12 +4519,11 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/asn_provenance_test.go::TestPipeline_ProcessRecordsASNProvenanceOnResult
-  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
+  closed_commit: 2e224e909239b790bbd46558b1aa82d7f021ca5a
   notes: 'Defect 6 of PHASE_875 Background. Fixed in 875c: JA4X extraction moved synchronous before the
     workChan hand-off; the async worker writes ASN/ASNOrg/JA4X to PipelineResult, never conn; EmitConnectionEvent
-    reads result provenance. Regression tests: TestPipeline_ProcessRecordsASNProvenanceOnResult,
-    TestNewWithConfigPath_WiresOnScoredFinalEvent (event carries result ASN/ASNOrg/JA4X), plus -race
-    TestConcurrent_ProcessReloadUpdateSets_875c.'
+    reads result provenance. Regression tests: TestPipeline_ProcessRecordsASNProvenanceOnResult, TestNewWithConfigPath_WiresOnScoredFinalEvent
+    (event carries result ASN/ASNOrg/JA4X), plus -race TestConcurrent_ProcessReloadUpdateSets_875c.'
   github_issue: 811
 - id: JA4PROXY-2026-0140
   title: proxy.yml indents tcp_analyzer, mtls and asn_classifier under tls_enforcer
@@ -4558,9 +4554,9 @@ findings:
   depends_on: []
   regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_ShippedProxyYMLSectionParity
   closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
-  notes: 'Config defect from PHASE_875 Background (second bullet). Must land before strict tls_enforcer
+  notes: Config defect from PHASE_875 Background (second bullet). Must land before strict tls_enforcer
     key checking so proxy.yml startup does not break. Landed in 875a - tcp_analyzer/mtls/asn_classifier
-    unindented to column 0; regression test pins top-level binding and shipped TLS posture.'
+    unindented to column 0; regression test pins top-level binding and shipped TLS posture.
   github_issue: 812
 - id: JA4PROXY-2026-0141
   title: TLSEnforcerConfigYAML silently drops enabled, block_ssl3, score and weak_ciphers keys
@@ -4591,10 +4587,9 @@ findings:
   depends_on: []
   regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_TLSEnforcer_AllKeysBind
   closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
-  notes: 'Config defect from PHASE_875 Background (first bullet). Fix in 875a alongside the strict parser
-    and new keys. Landed in 875a - all 14 keys bound, strict UnmarshalYAML(*yaml.Node) rejects unknown and
-    duplicate keys, fail-open normalization for every default. Regression suite
-    internal/config/tls_enforcer_config_test.go.'
+  notes: Config defect from PHASE_875 Background (first bullet). Fix in 875a alongside the strict parser
+    and new keys. Landed in 875a - all 14 keys bound, strict UnmarshalYAML(*yaml.Node) rejects unknown
+    and duplicate keys, fail-open normalization for every default. Regression suite internal/config/tls_enforcer_config_test.go.
   github_issue: 813
 - id: JA4PROXY-2026-0142
   title: TLSEnforcer.Check early-returns on TLS 1.0/1.1 before weak-cipher evaluation
@@ -4627,7 +4622,1078 @@ findings:
   closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   notes: Discovered during Phase 875 investigation; not covered by any numbered defect in PHASE_875 Background,
     but mandated by PHASE_875 line 52 (all applicable bugs must be logged). Landed in 875a - single-pass
-    CheckWithInfo evaluates SSLv3, block_unparsed_tls, min_tls_version and block_weak_ciphers without early
-    returns; legacy Check kept intact for legacy tests. Regression tests pin weak-cipher evaluation after
-    TLS 1.0/1.1 signals.
+    CheckWithInfo evaluates SSLv3, block_unparsed_tls, min_tls_version and block_weak_ciphers without
+    early returns; legacy Check kept intact for legacy tests. Regression tests pin weak-cipher evaluation
+    after TLS 1.0/1.1 signals.
   github_issue: 814
+- id: JA4PROXY-2027-0143
+  title: Multi-record ReassembleClientHello TCP-coalescing framing desync, mid-stream byte loss, and 1-3
+    byte handshake-header fragmentation evasion
+  severity: CRITICAL
+  severity_rationale: 'CRITICAL: Triggered organically by >16 KiB post-quantum ClientHellos over TCP segmentation
+    and trivially weaponized in 2 packets for complete JA4/SNI evasion and byte loss (CWE-436).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/reassemble_multirecord_test.go::TestReassembleClientHello_CoalescedPartialSecondRecord
+  closed_commit: ''
+  github_issue: 829
+- id: JA4PROXY-2027-0144
+  title: Data races on Server.Cfg in ReassembleClientHello and Server.StreamHMACSecret during Server.Reload()
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM: Unlocked reads of Server.Cfg and Server.StreamHMACSecret race Server.Reload()
+    under concurrent SIGHUP reload (CWE-362).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: MEM-06
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/reassemble_multirecord_test.go::TestServerReload_ZeroConfigAndHMACRaces
+  closed_commit: ''
+  github_issue: 830
+- id: JA4PROXY-2027-0145
+  title: ParseClientHello multi-record coalescing bypasses RFC 8446 16 KiB and zero-length record bounds
+    and aliases caller buffer via unsafe.String
+  severity: HIGH
+  severity_rationale: "HIGH: Multi-record loop omits RFC 8446 \xA75.1 0 < recLen <= 16384 checks and single-record\
+    \ path returns unsafe.String aliases into caller-owned buffers (CWE-436, CWE-125)."
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877b
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/tls/parser_test.go::TestParseClientHello_DetachesStringsFromCallerBuffer
+  closed_commit: ''
+  github_issue: 831
+- id: JA4PROXY-2027-0146
+  title: Declarative PolicyEngine drops sibling leaf predicates on combinator nodes and enforces inverted
+    De Morgan country negation
+  severity: CRITICAL
+  severity_rationale: 'CRITICAL: compilePolicyMatch overwrites node.kind and ignores sibling predicates
+    like cidr:, while validatePolicyMatch forces country_known: true inside not:, matching all unknown-country
+    traffic (CWE-863).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877c
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/security/policy_engine_test.go::TestPolicyEngine_SiblingPredicatesWithCombinators
+  closed_commit: ''
+  github_issue: 832
+- id: JA4PROXY-2027-0147
+  title: Cross-component TLS parser differentials between ja4pd, ja4-tap, and SNIAnalyzer (0x0304, >16
+    KiB PQ ClientHellos, IPv6/FQDN/SRV SNIs)
+  severity: HIGH
+  severity_rationale: 'HIGH: ja4-tap rejects 0x0304 and >16 KiB ClientHellos while skipping leading non-0x01
+    handshakes; SNIAnalyzer scores IPv6/FQDN/SRV SNIs +100 malicious_sni and skips ExpectedHostnames lowercasing
+    (CWE-436).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877d
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/tap/tlsparse_parity_test.go::TestExtractFirstHandshake_ParityWithInlineParser
+  closed_commit: ''
+  github_issue: 833
+- id: JA4PROXY-2027-0148
+  title: QUIC Initial decryption and ComputeJA4Q violate RFC 9001 and FoxIO JA4 specification and allow
+    4096-packet UDP table exhaustion
+  severity: HIGH
+  severity_rationale: 'HIGH: Non-RFC 9001 Initial key derivation/unprotection fails 100% of real QUIC
+    packets, ComputeJA4Q embeds raw SNI without GREASE filtering, and MaxActive hard-drops legitimate
+    flows on spoof floods (CWE-327, CWE-400).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877e
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/quic/rfc9001_vectors_test.go::TestDecodeInitial_DecryptsRFC9001ProtectedPacketWithoutKeyLog
+  closed_commit: ''
+  github_issue: 834
+- id: JA4PROXY-2027-0149
+  title: Truncated BuildPipelineConfig wiring, proxy.yml schema split-brain, and GeoIP .BIN/.mmdb mismatch
+  severity: CRITICAL
+  severity_rationale: BuildPipelineConfig omits Group 4-6 PipelineConfig fields, config/proxy.yml drifts
+    from loader.go structs, cfg.Validate() is uncalled at startup, and IP2Location .BIN is configured
+    for a maxminddb reader, leaving 14+ security controls inert.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 878a
+  - 878b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/pipeline_wiring_test.go::TestBuildPipelineConfig_ZeroDroppedFields
+  closed_commit: ''
+  notes: 'CWE-1188. Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: &id001
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust architectural audit baseline on main prior to Phase 877-884 remediation
+  fixed_date: '2027-01-02'
+  github_issue: 835
+- id: JA4PROXY-2027-0150
+  title: Unconditional PROXY protocol trust on 10.0.0.0/8 ignoring upstream_trust.enabled and missing
+    HAProxy send-proxy-v2
+  severity: CRITICAL
+  severity_rationale: Server trusts static_cidrs [10.0.0.0/8] even when upstream_trust.enabled is false
+    and HAProxy omits send-proxy-v2, allowing internal peers to spoof ClientIP and bypass bans/rate limits.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 878c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/proxy_trust_test.go::TestHandleConn_RejectsProxyHeaderWhenUpstreamTrustDisabled
+  closed_commit: ''
+  notes: 'CWE-348. Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id001
+  fixed_date: '2027-01-02'
+  github_issue: 836
+- id: JA4PROXY-2027-0151
+  title: DecisionCache evaluated ahead of ban/blocklist checks and bypassing SNI, rate limiter, and beaconing
+  severity: CRITICAL
+  severity_rationale: DecisionCache stores full allow verdicts keyed by (IP, JA4) for 30m ahead of ban:{ip},
+    BlocklistManager, SNIAnalyzer, RateLimiter, and BeaconingDetector, letting one benign ClientHello
+    bypass live bans and stateful controls.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 878d
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/security/cache_ordering_test.go::TestDecisionCache_LiveBanOverridesWarmAllow
+  closed_commit: ''
+  notes: 'CWE-636. Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id001
+  fixed_date: '2027-01-02'
+  github_issue: 837
+- id: JA4PROXY-2027-0152
+  title: Unwired CircuitBreaker, go-redis 3x/5s retries, and synchronous hot-path dial/ban Redis RTTs
+  severity: CRITICAL
+  severity_rationale: CircuitBreaker.RecordFailure() has 0 production callers; go-redis defaults to MaxRetries=3
+    and 5s timeouts; synchronous GetDial/ban checks stall TLS handshakes 10-40s when Redis blackholes.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/redis/circuit_breaker_wiring_test.go::TestCircuitBreaker_BlackholeTripsFast
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: &id002
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust architectural audit baseline on main prior to Phase 877-884 remediation
+  fixed_date: '2027-01-02'
+  github_issue: 838
+- id: JA4PROXY-2027-0153
+  title: Unstarted PubSubHandler, channel-unbound replayable HMAC, missing _FILE expansion, unwired IntegrityKeyFile,
+    and dial_revert defects
+  severity: CRITICAL
+  severity_rationale: PubSubHandler is never started in Serve, HMAC omits channel/ts/nonce, redis.New
+    hardcodes empty integrityKeyFile, pubsub_signing.py lacks _FILE secret loading, and dial_revert omits
+    config:dial:sig while closing shared Redis client.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879b
+  - 882e
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/redis/pubsub_test.go::TestPubSubHMAC_V2RejectsCrossChannelStaleAndDuplicateNonce
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+  github_issue: 839
+- id: JA4PROXY-2027-0154
+  title: SyncAgent inbound echo replication loop, discarded PEL 0 messages, unsigned TTLMS, and test-zset
+    backdoor
+  severity: HIGH
+  severity_rationale: SyncAgent.processInbound calls maybeSync-emitting writers creating infinite replication
+    loops, drops PEL messages on startup, leaves TTLMS unsigned, skips OriginTS max-age checks, and allows
+    test-zset.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879d
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/cluster/sync/agent_loop_test.go::TestSyncAgent_InboundDoesNotEcho
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+  github_issue: 840
+- id: JA4PROXY-2027-0155
+  title: LoadSecurityLists wipes in-memory JA4/CIDR sets on transient Redis error and drops static proxy.yml
+    entries
+  severity: HIGH
+  severity_rationale: LoadSecurityLists overwrites live sets with empty maps when Redis SMembers fails
+    and fails to union static proxy.yml whitelist/blacklist entries on reload.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879c
+  - 881c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/security_lists_failsafe_test.go::TestLoadSecurityLists_PreservesLastKnownGoodOnRedisError
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+  github_issue: 841
+- id: JA4PROXY-2027-0156
+  title: SlidingWindow NOSCRIPT failure, unbounded ZSET/TTL=0/no hash tags, O(N) SCAN OffenseCounter,
+    and uncached RDAP
+  severity: HIGH
+  severity_rationale: SlidingWindowCount never reloads on NOSCRIPT, sliding_window.lua lacks ttl>=1 clamp/ZSET
+    cap/hash tags, OffenseCounter runs SCAN plus non-atomic INCR+EXPIRE, and RDAPEnricher never caches
+    rdap:ip:<ip>.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/redis/sliding_window_resilience_test.go::TestSlidingWindow_ReloadsOnNOSCRIPTAndCapsZSET
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+  github_issue: 842
+- id: JA4PROXY-2027-0157
+  title: cache.LRU treats negative TTL as immortal and lacks Clear()
+  severity: LOW
+  severity_rationale: internal/cache/local.go stores entries with ttl<0 with no expiration and omits a
+    Clear() method.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-07
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-05-02'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/cache/local_test.go::TestLRU_NegativeTTLIgnoredAndClear
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id002
+  fixed_date: '2027-01-02'
+  github_issue: 843
+- id: JA4PROXY-2027-0158
+  title: Server.Tarpit overwrites hard MaxLifetime deadline on every trickle read/write and pins 50% of
+    AcceptSem
+  severity: CRITICAL
+  severity_rationale: SetReadDeadline/SetWriteDeadline in the tarpit loop overwrite the outer SetDeadline(MaxLifetime),
+    pinning connections indefinitely and exhausting up to 500/1000 AcceptSem slots.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/tarpit_lifetime_test.go::TestServerTarpit_EnforcesHardMaxLifetimeUnderTrickle
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: &id003
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust architectural audit baseline on main prior to Phase 877-884 remediation
+  fixed_date: '2027-01-02'
+  github_issue: 844
+- id: JA4PROXY-2027-0159
+  title: Python tarpit-server.py accepts unlimited sockets before semaphore, leaks RCVBUF, exposes unauth
+    :9099, and lacks nofile
+  severity: HIGH
+  severity_rationale: asyncio.start_server queues unlimited sockets before acquiring sem causing EMFILE,
+    never clamps SO_RCVBUF or drains input, exposes unauthenticated metrics on :9099, and lacks ulimits.nofile.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880b
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_tarpit_server.py::test_overflow_closes_immediately_without_waiting
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 845
+- id: JA4PROXY-2027-0160
+  title: Server.Forward lacks initial write deadlines, truncates half-closed streams, double-buffers 64
+    KiB/conn, and lacks multi-IP egress
+  severity: HIGH
+  severity_rationale: Initial PROXY/ClientHello writes lack deadlines, io.EOF closes both sockets truncating
+    responses, io.CopyBuffer disables splice(2), and single egress IP hits TIME_WAIT port limits.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/forward_halfclose_test.go::TestForward_HalfClosePreservesReversePayload
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 846
+- id: JA4PROXY-2027-0161
+  title: DNSEnrichment uses unbounded net.LookupAddr/LookupHost and SyncAgent mTLS lacks deadlines/semaphores/LimitReader
+  severity: MEDIUM
+  severity_rationale: DNSEnrichment stalls workers indefinitely on blackholed reverse-DNS nameservers;
+    SyncAgent mTLS portion fixed in Phase 879d.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 879d
+  - 880d
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/security/dns_enrichment_test.go::TestDNSEnrichment_CancelsStalledLookup
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 847
+- id: JA4PROXY-2027-0162
+  title: Management API POST /api/v1/bans expands IPv6 CIDRs synchronously and skips /bans/{ip} validation
+  severity: CRITICAL
+  severity_rationale: _MAX_CIDR_PREFIX=16 applies to IPv6, synchronously expanding 2^64+ addresses on
+    the asyncio loop and crashing Uvicorn; /bans/{ip:path} skips IP, private-range, and max-TTL validation.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 881a
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_bans_security.py::test_ban_ipv6_64_stored_as_single_cidr_entry
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 848
+- id: JA4PROXY-2027-0163
+  title: Multi-path Management MFA bypasses and unauthenticated O(N) bcrypt bearer DoS
+  severity: CRITICAL
+  severity_rationale: GET /auth/mfa/totp/setup overwrites active TOTP secrets without MFA/CSRF protection,
+    POST /api/v1/tokens skips require_mfa_verified, WebAuthn is ignored, TOTP lacks atomic replay/lockout,
+    and bearer lookup runs O(N) bcrypt.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 881b
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_mfa_and_token_security.py::test_bearer_lookup_is_o1_single_bcrypt
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 849
+- id: JA4PROXY-2027-0164
+  title: Live-feed SSE stored XSS under unsafe-inline CSP and auditor RBAC bypass on finding dismissal
+  severity: HIGH
+  severity_rationale: events.py _build_row interpolates unescaped Redis stream fields into HTML/attributes
+    under unsafe-inline/unsafe-eval CSP, and partials.py dismissal routes allow read-only auditors to
+    mutate alerts.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-06
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 881c
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_xss_csp_rbac.py::test_sse_build_row_escapes_html_payload
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 850
+- id: JA4PROXY-2027-0165
+  title: Unbounded XRANGE OOM across six Management endpoints and Redis pool starvation via SSE
+  severity: HIGH
+  severity_rationale: Six endpoints call redis.xrange without count=, OOM-killing the 256 MiB container,
+    while per-client XREAD exhausts max_connections=20 at 20 open SSE tabs.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: MEM-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 881d
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_stream_bounds_and_sse.py::test_all_xrange_calls_pass_bounded_count
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 851
+- id: JA4PROXY-2027-0166
+  title: Outbound SSRF, credential exfiltration, and cache/trie poisoning across AbuseIPDB, NetBox, feeds,
+    webhooks, and TI clients
+  severity: HIGH
+  severity_rationale: AbuseIPDB caches 0 on non-200 and panics on nil Redis; NetBox follows unvalidated
+    pagination links; FeedDownloader truncates mid-line and BuildRanger accepts /0; webhook/SafeResolver
+    miss CGNAT/NAT64/redirects.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-07
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 881e
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/security/ssrf_feed_test.go::TestAbuseIPDB_Non200DoesNotCacheZeroAndNilRedisSafe
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 852
+- id: JA4PROXY-2027-0167
+  title: events:connection telemetry blackout, dead Webhook Dispatcher, and missing FINDING_SCHEMA types
+  severity: CRITICAL
+  severity_rationale: EmitConnectionEvent returns early when s.Dispatcher is nil (default), Dispatcher.Run
+    is never started and exits on redis.Nil with mismatched HMAC bytes, and FINDING_SCHEMA drops ja4_intelligence
+    and distributed_client.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/obs_probes_test.go::TestEmitConnectionEvent_WritesStreamWhenDispatcherNil
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 853
+- id: JA4PROXY-2027-0168
+  title: Coupled liveness/readiness probes cause HAProxy permanent DOWN and Redis-blip pod restart cascades
+  severity: HIGH
+  severity_rationale: haproxy.cfg expects 'healthy' from /health on unreachable loopback, and Helm livenessProbe
+    hits Redis-dependent /health.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: STATE-06
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882b
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/obs_probes_test.go::TestLivez_IgnoresRedisOutage
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 854
+- id: JA4PROXY-2027-0169
+  title: /health/deep SCAN/double-Gather storm, unauth Management KEYS, and inverted MetricsAuthMiddleware
+  severity: HIGH
+  severity_rationale: Health endpoints execute blocking SCAN/KEYS and return 200 when saturated/expired;
+    unauth floods exhaust MetricsRateLimitMiddleware before auth runs.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_health_no_keys.py::test_health_makes_zero_keys_calls
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 855
+- id: JA4PROXY-2027-0170
+  title: Synchronous hot-path stdout logging, per-line os.Hostname(), and missing TLS parse/blocklist
+    metrics
+  severity: MEDIUM
+  severity_rationale: HandleConn blocks on stdout mutex while calling os.Hostname() per line, and ParseClientHello/hard-block
+    errors emit zero counters.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/logging/async_writer_test.go::TestAsyncLogWriter_NeverBlocksWhenFull
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 856
+- id: JA4PROXY-2027-0171
+  title: Unbounded SyncAgent event.Op Prometheus label cardinality and dead/unused collectors
+  severity: MEDIUM
+  severity_rationale: Compromised peers can inject arbitrary Prometheus label values via event.Op; dead
+    collectors obscure telemetry.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/cluster/sync/sanitize_test.go::TestSanitizeSyncOp_CollapsesUnknownToUnknown
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 857
+- id: JA4PROXY-2027-0172
+  title: Audit-log XREVRANGE WRONGTYPE, legacy event field mismatches, SignalClassifier drift, and PageIterator
+    bug
+  severity: MEDIUM
+  severity_rationale: partials.py calls XREVRANGE on LIST management:audit_log, PCI-DSS/snapshots read
+    legacy keys, classifier misses 9/12 Go signals, and PageIterator mishandles boundary cursors.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882d
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_health_no_keys.py::test_panel5_reads_audit_log_list_without_wrongtype
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 858
+- id: JA4PROXY-2027-0173
+  title: Missing ClassifyConnError mappings and rate_limit severityMap key mismatch
+  severity: LOW
+  severity_rationale: ClassifyConnError collapses post-PROXY and proxy-header errors to other; ECSFormatter
+    maps rate_limited instead of rate_limit.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: OBS-06
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-05-02'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/obs_probes_test.go::TestClassifyConnError_AllSourcesMapped
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 859
+- id: JA4PROXY-2027-0174
+  title: Container/seccomp/Redis-ACL/Helm hardening gaps (distroless:debug, broken proxy.json, allkeys-lru,
+    CONTAINERS=1)
+  severity: HIGH
+  severity_rationale: Dockerfile.go-proxy ships busybox shell, seccomp omits Go 1.27 syscalls, Redis uses
+    allkeys-lru with broken ACL ordering, docker-socket-proxy exposes env secrets, and Helm manifests
+    contain YAML/network/UID defects.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: SEC-08
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 882e
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_phase882_obs_and_infra.py::test_prod_infra_hardening_invariants
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 860
+- id: JA4PROXY-2027-0175
+  title: GDPR Art. 17 dsar_erase misses events:connection, 15+ Go per-IP keys, IPv6 forms, and erasure
+    tombstones
+  severity: CRITICAL
+  severity_rationale: DELETE /api/v1/compliance/dsar/{ip} returns 200 OK while leaving events:connection,
+    return_visitor:*, beacon:suspects, and 15+ Go keys intact and omitting management:gdpr_erasure_log
+    HMAC tombstones.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883a
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_dsar_complete_erasure.py::test_dsar_erase_scrubs_streams_all_keys_ipv6_and_writes_hmac_tombstone
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 861
+- id: JA4PROXY-2027-0176
+  title: ja4p restore --force deletes its own lock, fails open on tombstone error, misses composite sets,
+    and immortalizes volatile TTLs
+  severity: HIGH
+  severity_rationale: FlushDB deletes restore lock, LRange error silently skips erasure filtering, composite
+    sets/streams and mapped IPv6 bypass tombstones, and PTTL=0/-2/archive-age turn expiring PII immortal.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/backup/restore_gdpr_test.go::TestRestore_FiltersHMACTombstonesInCompositeSetsAndStreams
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 862
+- id: JA4PROXY-2027-0177
+  title: Unscheduled GDPRPurge wipes live beaconing ZSETs (ms vs s) and leaves return_visitor/DLQ/sync:out
+    unbounded
+  severity: HIGH
+  severity_rationale: GDPRPurge is never scheduled, passes ms cutoff into Unix-second beacon:* ZSETs wiping
+    live C2 data, scans rv:* instead of return_visitor:*, and omits beacon:suspects/DLQ/sync:out TTL bounds.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883c
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: management/tests/test_gdpr_purge_and_csv.py::test_gdpr_purge_preserves_live_beaconing_seconds_and_cleans_return_visitor
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 863
+- id: JA4PROXY-2027-0178
+  title: SensitiveFieldRedactor unwired in ja4pd/ja4-tap, fails open when ENVIRONMENT unset, and skips
+    error strings
+  severity: HIGH
+  severity_rationale: Redactor has 0 production callers, defaults off when ENVIRONMENT is unset, misses
+    error values and dst_ip/host/remote_addr, and lacks allow-traffic IP/SNI pseudonymization.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883c
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/logging/redactor_phase883_test.go::TestSensitiveFieldRedactor_DefaultsOnAndRedactsErrorsAndAllowPII
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 864
+- id: JA4PROXY-2027-0179
+  title: Vector cleartext UDP/514 QRadar export, unescaped CEF/LEEF, fallible VRL parse_json!, and CSV
+    formula injection
+  severity: MEDIUM
+  severity_rationale: vector-qradar-leef.yaml uses cleartext UDP/514, CEF/LEEF omit delimiter escaping,
+    interlink reads .cef instead of .message, splunk uses crashing parse_json!, and CSV exports permit
+    formula injection.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: PRIV-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 883c
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_vector_integrations.py::test_vector_integrations_tls_escaping_and_fallible_vrl
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 865
+- id: JA4PROXY-2027-0180
+  title: No CI end-to-end boot gate for docker-compose.prod.yml with seccomp, HAProxy, Redis ACLs, and
+    TLS forwarding
+  severity: CRITICAL
+  severity_rationale: docker-compose.prod.yml is never booted in CI, allowing broken seccomp/proxy.json,
+    missing mounts, Redis ACL mismatches, and HAProxy health probe failures to ship green.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 878a
+  - 878b
+  - 884c
+  owner: ''
+  lane: infrastructure
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_prod_compose_boot_contract.py::test_prod_compose_boot_script_and_ci_wiring
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 866
+- id: JA4PROXY-2027-0181
+  title: Vacuous fuzzing assertions in FuzzProtocolSmuggling, FuzzFragmentation, FuzzDifferentialClientHello,
+    and Hypothesis tests
+  severity: HIGH
+  severity_rationale: FuzzProtocolSmuggling disables EnforceTLSRecord, FuzzFragmentation caps at 4 KiB
+    with no parity oracle, FuzzDifferentialClientHello is one-directional, FuzzExtractJA4X is missing,
+    and Hypothesis payloads hit 422 schema mismatches.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 884a
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: cmd/ja4pd/splice_invariant_test.go::TestInvariant_Splice_MultiRecordLargeClientHelloParity
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 867
+- id: JA4PROXY-2027-0182
+  title: soak_leak_test.go masks socket/timer goroutine leaks behind build tag and goleak exclusions
+  severity: HIGH
+  severity_rationale: soak_leak_test.go never runs in CI and ignores internal/poll.runtime_pollWait and
+    time.Sleep, hiding 100% of leaked network sockets and sleeping goroutines.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 884b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: cmd/ja4pd/leak_gate_test.go::TestHandleConn_ZeroSocketAndTimerLeaks
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 868
+- id: JA4PROXY-2027-0183
+  title: management/ and src/tarpit/ excluded from CI mypy/bandit/ruff/pip-audit and dev deps shipped
+    in prod image
+  severity: HIGH
+  severity_rationale: Enterprise Auth/RBAC/GDPR code is omitted from static/SAST/CVE gates while pytest,
+    pytest-asyncio, and fakeredis ship inside management/requirements.txt and Dockerfile.management.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 880b
+  - 884c
+  owner: ''
+  lane: python-management
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/unit/test_prod_compose_boot_contract.py::test_prod_compose_boot_script_and_ci_wiring
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 869
+- id: JA4PROXY-2027-0184
+  title: Tautological Go proxy chaos assertions and worker-less BenchmarkPipeline_Score
+  severity: MEDIUM
+  severity_rationale: test_go_proxy_chaos.py contains or-True/silent-skip tautologies and tests ECONNREFUSED
+    instead of blackholed Redis TLS forwarding; BenchmarkPipeline_Score omits StartBackgroundWorkers.
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027-01-02
+    id: TEST-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 884b
+  owner: ''
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: tests/chaos/test_go_proxy_chaos.py::test_go_proxy_blackholed_redis_tls_forwarding_and_circuit_breaker
+  closed_commit: ''
+  notes: 'Audit report: docs/security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md'
+  found_against: *id003
+  fixed_date: '2027-01-02'
+  github_issue: 870

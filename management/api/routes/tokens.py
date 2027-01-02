@@ -16,7 +16,6 @@ mgmt:token:idx   → SET of active token IDs
 
 import logging
 import secrets
-import uuid
 from datetime import datetime, timezone
 from typing import List
 
@@ -24,7 +23,7 @@ import bcrypt as _bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
 
-from ..auth import require_admin
+from ..auth import require_admin, require_mfa_verified
 from ..models import (
     TokenCreate,
     TokenCreateResponse,
@@ -63,11 +62,12 @@ async def create_token(
     body: TokenCreate,
     request: Request,
     current_user=Depends(require_admin),
+    _mfa=Depends(require_mfa_verified),
     redis=Depends(get_redis),
 ) -> TokenCreateResponse:
-    """Create a new bearer token.  The plaintext is returned exactly once."""
-    token_id = str(uuid.uuid4())
-    raw_token = secrets.token_urlsafe(32)
+    """Create a new O(1)-indexed bearer token (``ja4p_<id>_<secret>``)."""
+    token_id = secrets.token_hex(8)
+    raw_token = f"ja4p_{token_id}_{secrets.token_urlsafe(32)}"
     hashed = _bcrypt.hashpw(raw_token.encode(), _bcrypt.gensalt()).decode()
     now_iso = datetime.now(timezone.utc).isoformat()
     expires_at_str = body.expires_at or ""
@@ -165,6 +165,7 @@ async def rotate_token(
     token_id: str,
     request: Request,
     current_user=Depends(require_admin),
+    _mfa=Depends(require_mfa_verified),
     redis=Depends(get_redis),
 ) -> TokenRotateResponse:
     """Replace an existing token with a new one.
@@ -180,8 +181,8 @@ async def rotate_token(
         )
 
     # Issue the new token inheriting name and role from the old one
-    new_id = str(uuid.uuid4())
-    new_raw = secrets.token_urlsafe(32)
+    new_id = secrets.token_hex(8)
+    new_raw = f"ja4p_{new_id}_{secrets.token_urlsafe(32)}"
     new_hash = _bcrypt.hashpw(new_raw.encode(), _bcrypt.gensalt()).decode()
     now_iso = datetime.now(timezone.utc).isoformat()
     expires_at_str = old_fields.get("expires_at", "")

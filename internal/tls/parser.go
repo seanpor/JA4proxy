@@ -1,11 +1,10 @@
 package tls
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strings"
-	"unsafe"
 )
 
 // Minimum valid ClientHello size:
@@ -50,6 +49,15 @@ func ParseClientHello(data []byte) (*ClientHelloInfo, error) {
 				break
 			}
 			recLen := int(data[pos+3])<<8 | int(data[pos+4])
+			// JA4PROXY-2027-0145 ([TLS-02]): enforce RFC 8446 §5.1 plaintext
+			// record bounds on every record during multi-record coalescing.
+			// Match existing single-record error values for corpus parity.
+			if recLen == 0 {
+				return nil, ErrTruncated
+			}
+			if recLen > 16384 {
+				return nil, errors.New("TLS record too large")
+			}
 			if pos+5+recLen > len(data) {
 				break
 			}
@@ -62,19 +70,7 @@ func ParseClientHello(data []byte) (*ClientHelloInfo, error) {
 		// record layer. This handles fragmented ClientHello messages that
 		// exceed the 16384-byte TLS record limit.
 		if recordCount > 1 && len(payloads) >= 4 {
-			info, err := parseClientHelloBody(payloads, data)
-			if err != nil {
-				return nil, err
-			}
-			// JA4PROXY-2026-0108: payloads is a transient heap slice inside this function.
-			// Clone all extracted strings so info does not hold dangling pointers into transient memory.
-			if info.SNI != "" {
-				info.SNI = strings.Clone(info.SNI)
-			}
-			for i, alpn := range info.ALPNProtocols {
-				info.ALPNProtocols[i] = strings.Clone(alpn)
-			}
-			return info, nil
+			return parseClientHelloBody(payloads, data)
 		}
 	}
 	//   byte 0:    content type (0x16 = Handshake)
@@ -138,6 +134,9 @@ func parseClientHelloBody(body []byte, rawRecord []byte) (*ClientHelloInfo, erro
 	}
 	sidLen := int(hello[pos])
 	pos++
+	if sidLen > 0 {
+		info.SessionResumed = true
+	}
 	pos += sidLen // skip session ID
 
 	// Cipher suites: uint16 length + pairs of uint16
@@ -153,7 +152,12 @@ func parseClientHelloBody(body []byte, rawRecord []byte) (*ClientHelloInfo, erro
 		return nil, fmt.Errorf("invalid cipher suites length %d", csLen)
 	}
 	if csLen > 0 {
-		info.CipherSuites = make([]uint16, csLen/2)
+		n := csLen / 2
+		if n <= len(info.cipherInline) {
+			info.CipherSuites = info.cipherInline[:n]
+		} else {
+			info.CipherSuites = make([]uint16, n)
+		}
 		for i := 0; i < csLen; i += 2 {
 			info.CipherSuites[i/2] = binary.BigEndian.Uint16(hello[pos+i : pos+i+2])
 		}
@@ -169,7 +173,13 @@ func parseClientHelloBody(body []byte, rawRecord []byte) (*ClientHelloInfo, erro
 	if pos+compLen > len(hello) {
 		return nil, ErrTruncated
 	}
-	info.CompressionMethods = hello[pos : pos+compLen]
+	// Detach CompressionMethods from caller-owned input buffer.
+	if compLen <= len(info.compInline) {
+		copy(info.compInline[:compLen], hello[pos:pos+compLen])
+		info.CompressionMethods = info.compInline[:compLen]
+	} else {
+		info.CompressionMethods = bytes.Clone(hello[pos : pos+compLen])
+	}
 	pos += compLen
 
 	// Extensions (optional — may be absent for very old clients)
@@ -210,7 +220,7 @@ func parseExtensions(info *ClientHelloInfo, data []byte) error {
 		pos += extLen
 
 		if info.Extensions == nil {
-			info.Extensions = make([]uint16, 0, 16)
+			info.Extensions = info.extInline[:0]
 		}
 		info.Extensions = append(info.Extensions, extType)
 
@@ -237,6 +247,10 @@ func parseExtensions(info *ClientHelloInfo, data []byte) error {
 			parseSupportedGroups(info, extBody)
 		case 0x000d: // SignatureAlgorithms
 			parseSignatureAlgorithms(info, extBody)
+		case 0x0023, 0x0029: // session_ticket, pre_shared_key
+			if len(extBody) > 0 {
+				info.SessionResumed = true
+			}
 		}
 	}
 	return nil
@@ -285,7 +299,7 @@ func parseSNI(info *ClientHelloInfo, data []byte) {
 		}
 		if entries == 1 {
 			name := data[p : p+nameLen]
-			info.SNI = unsafeString(name)
+			info.SNI = string(name) // detached copy (JA4PROXY-2027-0145)
 			for i := 0; i < len(name); i++ {
 				c := name[i]
 				if c < 0x20 || c == 0x7f {
@@ -344,7 +358,10 @@ func parseALPN(info *ClientHelloInfo, data []byte) {
 				break
 			}
 		}
-		info.ALPNProtocols = append(info.ALPNProtocols, unsafeString(name))
+		if info.ALPNProtocols == nil {
+			info.ALPNProtocols = info.alpnInline[:0]
+		}
+		info.ALPNProtocols = append(info.ALPNProtocols, string(name)) // detached copy (JA4PROXY-2027-0145)
 		p += nameLen
 	}
 }
@@ -371,7 +388,11 @@ func parseSupportedVersions(info *ClientHelloInfo, data []byte) {
 	}
 	count := listLen / 2
 	if info.SupportedVersions == nil {
-		info.SupportedVersions = make([]uint16, 0, count)
+		if count <= len(info.suppVerInline) {
+			info.SupportedVersions = info.suppVerInline[:0]
+		} else {
+			info.SupportedVersions = make([]uint16, 0, count)
+		}
 	}
 	for i := 0; i < listLen; i += 2 {
 		v := binary.BigEndian.Uint16(data[1+i : 3+i])
@@ -390,7 +411,11 @@ func parseSupportedGroups(info *ClientHelloInfo, data []byte) {
 	}
 	count := listLen / 2
 	if info.SupportedGroups == nil {
-		info.SupportedGroups = make([]uint16, 0, count)
+		if count <= len(info.groupsInline) {
+			info.SupportedGroups = info.groupsInline[:0]
+		} else {
+			info.SupportedGroups = make([]uint16, 0, count)
+		}
 	}
 	for i := 0; i < listLen; i += 2 {
 		g := binary.BigEndian.Uint16(data[2+i : 4+i])
@@ -409,14 +434,14 @@ func parseSignatureAlgorithms(info *ClientHelloInfo, data []byte) {
 	}
 	count := listLen / 2
 	if info.SignatureAlgorithms == nil {
-		info.SignatureAlgorithms = make([]uint16, 0, count)
+		if count <= len(info.sigAlgInline) {
+			info.SignatureAlgorithms = info.sigAlgInline[:0]
+		} else {
+			info.SignatureAlgorithms = make([]uint16, 0, count)
+		}
 	}
 	for i := 0; i < listLen; i += 2 {
 		s := binary.BigEndian.Uint16(data[2+i : 4+i])
 		info.SignatureAlgorithms = append(info.SignatureAlgorithms, s)
 	}
-}
-
-func unsafeString(b []byte) string {
-	return unsafe.String(unsafe.SliceData(b), len(b)) // #nosec G103 // nosemgrep
 }

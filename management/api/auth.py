@@ -359,91 +359,92 @@ async def _record_success(ip: str, redis) -> None:
 # ── Bearer token helper ───────────────────────────────────────────────────────
 
 
+async def _validate_token_record(
+    token_id: str,
+    raw_token: str,
+    fields: dict,
+    redis,
+) -> Optional[Tuple[str, Role]]:
+    if not fields:
+        return None
+    stored_hash = fields.get("hash", "")
+    if not stored_hash:
+        return None
+    try:
+        match = await asyncio.to_thread(
+            _bcrypt.checkpw, raw_token.encode(), stored_hash.encode()
+        )
+    except Exception:
+        return None
+    if not match:
+        return None
+
+    expires_at_str = fields.get("expires_at", "")
+    if expires_at_str:
+        try:
+            expires_dt = datetime.fromisoformat(expires_at_str)
+            if expires_dt.tzinfo is None:
+                expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+            if expires_dt <= datetime.now(timezone.utc):
+                return None
+        except ValueError:
+            return None
+
+    try:
+        await redis.hset(
+            f"mgmt:token:{token_id}",
+            "last_used_at",
+            datetime.now(timezone.utc).isoformat(),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("auth | event=token_last_used_update_failed | id=%s | error=%s", token_id, exc)
+
+    name = fields.get("name", token_id)
+    role_str = fields.get("role", "auditor")
+    try:
+        role = Role(role_str)
+    except ValueError:
+        role = Role.auditor
+    return (f"token:{name}", role)
+
+
 async def get_bearer_user(
     raw_token: str,
     redis,
 ) -> Optional[Tuple[str, Role]]:
-    """Validate a raw bearer token against stored Redis hashes.
+    """Validate a raw bearer token in O(1) using ``ja4p_<id>_<secret>`` format.
 
-    Scans all token IDs in mgmt:token:idx and bcrypt-checks each.
-    Acceptable for MFA/SSO Hardening where token counts are small (< 100).
-
-    Args:
-        raw_token: The raw bearer token string from the Authorization header.
-        redis: The Redis client.
-
-    Returns:
-        ``(identity, role)`` tuple on match, ``None`` if no token matches.
+    Prevents unauthenticated O(N) bcrypt CPU DoS (Phase 881b, [SEC-05]).
+    Legacy unprefixed tokens are rejected by default unless
+    ``MANAGEMENT_ALLOW_LEGACY_BEARER_TOKENS=true`` is explicitly set.
     """
+    if raw_token.startswith("ja4p_"):
+        parts = raw_token.split("_", 2)
+        if len(parts) != 3 or not parts[1] or not parts[2]:
+            return None
+        token_id = parts[1]
+        try:
+            fields = await redis.hgetall(f"mgmt:token:{token_id}")
+        except Exception:
+            return None
+        return await _validate_token_record(token_id, raw_token, fields, redis)
+
+    if os.environ.get("MANAGEMENT_ALLOW_LEGACY_BEARER_TOKENS", "").lower() != "true":
+        return None
+
+    logger.warning("auth | event=legacy_bearer_token_scan_enabled | deprecate=true")
     try:
         token_ids = await redis.smembers("mgmt:token:idx")
     except Exception:
         return None
-
     for token_id in token_ids:
         try:
             fields = await redis.hgetall(f"mgmt:token:{token_id}")
         except Exception:
             continue
-
-        if not fields:
-            continue
-
-        stored_hash = fields.get("hash", "")
-        if not stored_hash:
-            continue
-
-        # bcrypt is CPU-bound — run off the event loop
-        try:
-            match = await asyncio.to_thread(
-                _bcrypt.checkpw, raw_token.encode(), stored_hash.encode()
-            )
-        except Exception:
-            continue
-
-        if not match:
-            continue
-
-        # Check expiry
-        expires_at_str = fields.get("expires_at", "")
-        if expires_at_str:
-            try:
-                expires_dt = datetime.fromisoformat(expires_at_str)
-                if expires_dt.tzinfo is None:
-                    expires_dt = expires_dt.replace(tzinfo=timezone.utc)
-                if expires_dt <= datetime.now(timezone.utc):
-                    continue  # expired — treat as invalid
-            except ValueError:
-                # JA4PROXY-2026-0095 — a malformed expires_at used to be
-                # silently ignored, which treated the token as NON-expiring.
-                # A corrupt credential must fail closed: reject it rather
-                # than skip the expiry check.
-                continue
-
-        # Update last_used_at (fire-and-forget)
-        try:
-            await redis.hset(
-                f"mgmt:token:{token_id}",
-                "last_used_at",
-                datetime.now(timezone.utc).isoformat(),
-            )
-        except Exception:
-            pass
-
-        name = fields.get("name", token_id)
-        # JA4PROXY-2026-0095 — default to the least-privileged role (auditor)
-        # when the stored token hash carries no/an invalid role field, same
-        # rule JA4PROXY-2026-0034 applied to the cookie-JWT path. The old
-        # "operator" default silently granted write access to a corrupt or
-        # partially-written token record.
-        role_str = fields.get("role", "auditor")
-        try:
-            role = Role(role_str)
-        except ValueError:
-            role = Role.auditor
-
-        return (f"token:{name}", role)
-
+        result = await _validate_token_record(token_id, raw_token, fields, redis)
+        if result is not None:
+            return result
     return None
 
 
@@ -610,9 +611,10 @@ async def require_mfa_verified(
     # Strip "token:" prefix if present (shouldn't be for cookie sessions, but be safe)
     user_id = identity.removeprefix("token:")
 
-    # Only gate users who have enrolled TOTP
-    enrolled = await redis.exists(f"mgmt:totp:{user_id}")
-    if not enrolled:
+    # Gate users who have TOTP active, pending TOTP, or WebAuthn enrolled (Phase 881b).
+    totp_enrolled = await redis.exists(f"mgmt:totp:{user_id}")
+    webauthn_enrolled = (await redis.scard(f"mgmt:webauthn:user:{user_id}:credentials")) > 0
+    if not totp_enrolled and not webauthn_enrolled:
         return current_user
 
     # Enrolled: session must have completed verification

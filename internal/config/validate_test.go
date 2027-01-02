@@ -194,4 +194,3 @@ func TestValidate_RateLimiterInvalidBan(t *testing.T) {
 		t.Errorf("expected rate_limiter ban error, got: %v", err)
 	}
 }
-

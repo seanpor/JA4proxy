@@ -115,13 +115,13 @@ async def test_purge_stream_empty_stream_no_error(redis_client):
 
 @pytest.mark.asyncio
 async def test_purge_beaconing_removes_old_entries(redis_client):
-    """Old members in beacon sorted sets are removed."""
-    old_ms = _old_epoch_ms()
-    recent_ms = _recent_epoch_ms()
+    """Old members in beacon sorted sets (Unix seconds per beaconing_detector.go) are removed."""
+    old_s = _old_epoch_ms() // 1000
+    recent_s = _recent_epoch_ms() // 1000
     key = "beacon:1.2.3.4:t13d1516h2"
 
-    await redis_client.zadd(key, {f"ts:{old_ms}": old_ms})
-    await redis_client.zadd(key, {f"ts:{recent_ms}": recent_ms})
+    await redis_client.zadd(key, {f"ts:{old_s}": old_s})
+    await redis_client.zadd(key, {f"ts:{recent_s}": recent_s})
 
     assert await redis_client.zcard(key) == 2
 
@@ -133,7 +133,7 @@ async def test_purge_beaconing_removes_old_entries(redis_client):
     # Confirm the remaining member has the recent score
     members = await redis_client.zrangebyscore(key, "-inf", "+inf", withscores=True)
     assert len(members) == 1
-    assert members[0][1] == recent_ms
+    assert members[0][1] == recent_s
 
 
 @pytest.mark.asyncio

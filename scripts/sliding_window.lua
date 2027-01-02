@@ -23,7 +23,12 @@ local key         = KEYS[1]
 local counter_key = KEYS[2]
 local now         = tonumber(ARGV[1])
 local window      = tonumber(ARGV[2])
-local ttl         = tonumber(ARGV[3])
+local raw_ttl     = tonumber(ARGV[3]) or 1
+local ttl         = math.max(1, math.floor(raw_ttl))
+local max_entries = tonumber(ARGV[4]) or 10000
+if max_entries < 1 then
+    max_entries = 10000
+end
 
 -- Unique member ID: timestamp + monotonic counter prevents key collisions
 -- when multiple connections arrive in the same millisecond
@@ -36,10 +41,14 @@ redis.call('ZADD', key, now, unique_id)
 -- Evict old entries outside the sliding window
 redis.call('ZREMRANGEBYSCORE', key, 0, now - window)
 
--- Count connections within the window
+-- Cap ZSET cardinality so hostile traffic cannot grow memory without bound
 local count = redis.call('ZCARD', key)
+if count > max_entries then
+    redis.call('ZREMRANGEBYRANK', key, 0, count - max_entries - 1)
+    count = max_entries
+end
 
--- GDPR compliance: ensure both keys expire
+-- GDPR compliance: ensure both keys expire (>= 1s)
 redis.call('EXPIRE', key, ttl)
 redis.call('EXPIRE', counter_key, ttl)
 

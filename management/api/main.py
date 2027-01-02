@@ -118,9 +118,39 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Phase 237: start dial revert poller
     poller = asyncio.create_task(run_dial_revert_poller(redis_client.get_redis_client))
 
+    # Phase 883c ([PRIV-03]): schedule periodic GDPR Art. 5(1)(e) retention purge
+    raw_interval = os.environ.get("GDPR_PURGE_INTERVAL_SECONDS", "86400")
+    try:
+        purge_interval = max(60, int(raw_interval))
+    except ValueError:
+        logger.warning(
+            "management | event=invalid_gdpr_purge_interval | raw=%r | default=86400",
+            raw_interval,
+        )
+        purge_interval = 86400
+
+    async def _run_gdpr_purge_loop() -> None:
+        from ..compliance.purge import GDPRPurge
+
+        while True:
+            await asyncio.sleep(purge_interval)
+            client = redis_client.get_redis_client()
+            if client is None:
+                continue
+            try:
+                await GDPRPurge(client).run()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("management | event=gdpr_purge_error | error=%s", exc)
+
+    purge_task = asyncio.create_task(_run_gdpr_purge_loop())
+
     logger.info("management | event=startup | service=management_ui")
     yield
+    purge_task.cancel()
     poller.cancel()
+    await asyncio.gather(purge_task, poller, return_exceptions=True)
     await redis_client.close_redis()
     logger.info("management | event=shutdown | service=management_ui")
 
@@ -321,6 +351,7 @@ def create_app() -> FastAPI:
     # ── Prometheus instrumentation ───────────────────────────────────────────
     # management_ui_rules.yml has alerted on ja4proxy_mgmt_* for months with
     # nothing emitting them. See management/api/prometheus_metrics.py.
+    import secrets as _secrets
     import time as _time
 
     from starlette.responses import Response as _Response
@@ -329,6 +360,8 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def _record_request_metrics(request, call_next):
+        nonce = _secrets.token_urlsafe(16)
+        request.state.csp_nonce = nonce
         start = _time.perf_counter()
         try:
             response = await call_next(request)
@@ -346,12 +379,13 @@ def create_app() -> FastAPI:
         if response.status_code in (401, 403):
             _m.AUTH_FAILURES.labels("401" if response.status_code == 401 else "403").inc()
 
-        # JA4PROXY-2026-0105: Standard HTTP security headers across all API and UI endpoints
+        # JA4PROXY-2026-0105 + Phase 881c ([SEC-06]): per-request nonce CSP
+        # with 'unsafe-inline' and 'unsafe-eval' removed from script-src.
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+            f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
         )

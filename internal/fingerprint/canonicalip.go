@@ -32,6 +32,7 @@ func CanonicalIP(ip string) string {
 	if err != nil {
 		return ""
 	}
+	addr = addr.Unmap()
 	if addr.Zone() != "" {
 		addr = addr.WithZone("")
 	}

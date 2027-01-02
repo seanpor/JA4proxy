@@ -478,7 +478,7 @@ func TestDispatcher_PayloadStructure(t *testing.T) {
 		t.Fatalf("payload is not valid JSON: %v\nraw: %s", err, gotBody)
 	}
 
-	requiredTopLevelFields := []string{"id", "timestamp", "event_type", "signature", "data"}
+	requiredTopLevelFields := []string{"id", "timestamp", "event_type", "data"}
 	for _, field := range requiredTopLevelFields {
 		if _, ok := payload[field]; !ok {
 			t.Errorf("payload missing required field %q\npayload: %v", field, payload)
@@ -505,19 +505,17 @@ func TestDispatcher_PayloadStructure(t *testing.T) {
 
 func TestDispatcher_SignatureInPayloadMatchesHeader(t *testing.T) {
 	const secret = "cross-check-secret"
-	var gotHeader, gotBodySig string
+	var gotHeader string
+	var gotRawBody []byte
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotHeader = r.Header.Get("X-JA4Proxy-Signature")
-		body, _ := io.ReadAll(r.Body)
+		gotRawBody, _ = io.ReadAll(r.Body)
 		var payload map[string]interface{}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			t.Errorf("handler received non-JSON body: %v\nraw: %s", err, body)
+		if err := json.Unmarshal(gotRawBody, &payload); err != nil {
+			t.Errorf("handler received non-JSON body: %v\nraw: %s", err, gotRawBody)
 			w.WriteHeader(http.StatusBadRequest)
 			return
-		}
-		if sig, ok := payload["signature"].(string); ok {
-			gotBodySig = sig
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -541,11 +539,10 @@ func TestDispatcher_SignatureInPayloadMatchesHeader(t *testing.T) {
 	if gotHeader == "" {
 		t.Fatal("X-JA4Proxy-Signature header was empty")
 	}
-	if gotBodySig == "" {
-		t.Fatal("payload.signature was empty")
-	}
-	if gotHeader != gotBodySig {
-		t.Errorf("header signature %q != payload signature %q", gotHeader, gotBodySig)
+	// Phase 882a ([OBS-01]): signature header MUST equal HMAC-SHA256 of the exact wire body.
+	wantSig := computeHMAC(secret, gotRawBody)
+	if gotHeader != wantSig {
+		t.Errorf("header signature %q != HMAC(exact wire body) %q", gotHeader, wantSig)
 	}
 }
 

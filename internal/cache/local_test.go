@@ -103,3 +103,25 @@ func TestLRU_ZeroCapFallback(t *testing.T) {
 		t.Error("zero-cap LRU: Get after Set failed")
 	}
 }
+
+func TestLRU_NegativeTTLIgnoredAndClear(t *testing.T) {
+	c := New(10)
+	c.Set("immortal", "bad", -time.Second)
+	if _, ok := c.Get("immortal"); ok {
+		t.Error("negative TTL must not store an immortal entry")
+	}
+	c.Set("existing", "v1", time.Minute)
+	c.Set("existing", "v2", -time.Second)
+	if _, ok := c.Get("existing"); ok {
+		t.Error("negative TTL overwrite must evict existing entry")
+	}
+	c.Set("a", 1, time.Minute)
+	c.Set("b", 2, time.Minute)
+	c.Clear()
+	if c.Len() != 0 {
+		t.Errorf("Clear() left %d entries, want 0", c.Len())
+	}
+	if _, ok := c.Get("a"); ok {
+		t.Error("Clear() did not remove key 'a'")
+	}
+}

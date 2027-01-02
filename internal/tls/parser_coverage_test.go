@@ -3,8 +3,8 @@ package tls_test
 import (
 	"testing"
 
-	tlsparse "github.com/seanpor/ja4proxy/internal/tls"
 	"github.com/seanpor/ja4proxy/internal/testutil/tlsfixture"
+	tlsparse "github.com/seanpor/ja4proxy/internal/tls"
 )
 
 func TestParseClientHello_ExtensionErrorPaths(t *testing.T) {

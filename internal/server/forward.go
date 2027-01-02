@@ -22,16 +22,49 @@ var BufferPool = sync.Pool{
 	},
 }
 
+// forwardBufPool pools 16 KiB + 5 byte buffers (one maximum TLS record) for
+// steady-state forwarding, halving userspace memory vs two 32 KiB buffers
+// per connection while preserving per-read idle deadlines without allocating
+// pipe2 FDs per direction (Phase 880c, [MEM-03]).
+var forwardBufPool = sync.Pool{
+	New: func() interface{} {
+		b := make([]byte, 16389)
+		return &b
+	},
+}
+
 func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, srcPort int) {
 	s.Mu.RLock()
 	cfg := s.Cfg
 	s.Mu.RUnlock()
 
 	backendAddr := net.JoinHostPort(cfg.Proxy.BackendHost, fmt.Sprintf("%d", cfg.Proxy.BackendPort.Int()))
+	connTimeout := time.Duration(cfg.Proxy.ConnectionTimeout) * time.Second
+	if connTimeout <= 0 {
+		connTimeout = 5 * time.Second
+	}
+	readTimeout := time.Duration(cfg.Proxy.ReadTimeout) * time.Second
+	if readTimeout <= 0 {
+		readTimeout = 30 * time.Second
+	}
+	writeTimeout := time.Duration(cfg.Proxy.WriteTimeout) * time.Second
+	if writeTimeout <= 0 {
+		writeTimeout = 5 * time.Second
+	}
+	writeProxyProtocol := cfg.Proxy.WriteProxyProtocol
+	writeProxyProtocolVersion := cfg.Proxy.WriteProxyProtocolVersion
+	sourceIPs := cfg.Backend.SourceIPs
+	dialer := net.Dialer{Timeout: connTimeout}
+	if n := len(sourceIPs); n > 0 {
+		idx := s.egressIdx.Add(1) - 1
+		if localIP := net.ParseIP(strings.TrimSpace(sourceIPs[idx%uint64(n)])); localIP != nil {
+			dialer.LocalAddr = &net.TCPAddr{IP: localIP, Port: 0}
+			setBindAddressNoPort(&dialer)
+		}
+	}
 
 	t3 := time.Now()
-	backendConn, err := net.DialTimeout("tcp", backendAddr,
-		time.Duration(cfg.Proxy.ConnectionTimeout)*time.Second)
+	backendConn, err := dialer.Dial("tcp", backendAddr)
 	t6 := time.Now()
 	if os.Getenv("JA4PROXY_FORENSIC") == "true" {
 		_, lport, _ := net.SplitHostPort(clientConn.RemoteAddr().String())
@@ -49,14 +82,17 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 	}
 	defer backendConn.Close()
 
-	if cfg.Proxy.WriteProxyProtocol {
+	// Phase 880c ([MEM-03]): bound initial PROXY header and ClientHello writes
+	// so a stalled upstream can never hang goroutines indefinitely.
+	if writeProxyProtocol {
 		var dstIP net.IP
 		dstPort := 0
 		if la, ok := clientConn.LocalAddr().(*net.TCPAddr); ok {
 			dstIP = la.IP
 			dstPort = la.Port
 		}
-		hdr := proxypkg.BuildBackendProxyHeader(cfg.Proxy.WriteProxyProtocolVersion, net.ParseIP(srcIP), srcPort, dstIP, dstPort)
+		hdr := proxypkg.BuildBackendProxyHeader(writeProxyProtocolVersion, net.ParseIP(srcIP), srcPort, dstIP, dstPort)
+		_ = backendConn.SetWriteDeadline(time.Now().Add(writeTimeout))
 		if _, err := backendConn.Write(hdr); err != nil {
 			metrics.ConnectionErrorsTotal.WithLabelValues(ClassifyConnError("backend_proxy_header", err)).Inc()
 			s.Log.WithError(err).Warn("proxy: write PROXY header to backend failed")
@@ -64,38 +100,96 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 		}
 	}
 
+	_ = backendConn.SetWriteDeadline(time.Now().Add(writeTimeout))
 	if _, err := backendConn.Write(initialData); err != nil {
+		metrics.ConnectionErrorsTotal.WithLabelValues(ClassifyConnError("backend_write", err)).Inc()
 		s.Log.WithError(err).Warn("proxy: write initial data to backend failed")
 		return
+	}
+	_ = backendConn.SetWriteDeadline(time.Time{})
+
+	// Phase 880c ([MEM-03]) + Phase 306 + JA4PROXY-2026-0068:
+	// Use locally captured readTimeout/writeTimeout refreshed on every Read/Write
+	// so idle connections are reaped promptly without cutting off active >30s
+	// TLS transfers, while propagating TCP half-close via CloseWrite() with a
+	// bounded drain deadline (and avoiding Go splice pipe2 FD/memory overhead).
+	const halfCloseDrain = 15 * time.Second
+	var dlMu sync.Mutex
+	var halfCloseExpiry time.Time
+	nextReadDeadline := func() (time.Time, bool) {
+		now := time.Now()
+		d := now.Add(readTimeout)
+		if !halfCloseExpiry.IsZero() {
+			if !now.Before(halfCloseExpiry) {
+				return time.Time{}, false
+			}
+			if d.After(halfCloseExpiry) {
+				return halfCloseExpiry, true
+			}
+		}
+		return d, true
 	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
-		bp := BufferPool.Get().(*[]byte)
-		defer BufferPool.Put(bp)
+		bp := forwardBufPool.Get().(*[]byte)
+		defer forwardBufPool.Put(bp)
 		buf := *bp
 		for {
-			_ = src.SetReadDeadline(time.Now().Add(time.Duration(cfg.Proxy.ReadTimeout) * time.Second))
+			dlMu.Lock()
+			rd, ok := nextReadDeadline()
+			if ok {
+				_ = src.SetReadDeadline(rd)
+			}
+			dlMu.Unlock()
+			if !ok {
+				_ = dst.Close()
+				_ = src.Close()
+				return
+			}
 			n, rerr := src.Read(buf)
 			if n > 0 {
-				_ = dst.SetWriteDeadline(time.Now().Add(time.Duration(cfg.Proxy.WriteTimeout) * time.Second))
-				if _, werr := dst.Write(buf[:n]); werr != nil {
-					break
+				written := 0
+				for written < n {
+					_ = dst.SetWriteDeadline(time.Now().Add(writeTimeout))
+					nw, werr := dst.Write(buf[written:n])
+					written += nw
+					if werr != nil || nw == 0 {
+						_ = dst.Close()
+						_ = src.Close()
+						return
+					}
 				}
 			}
+			if rerr == io.EOF {
+				dlMu.Lock()
+				if halfCloseExpiry.IsZero() {
+					halfCloseExpiry = time.Now().Add(halfCloseDrain)
+				}
+				exp := halfCloseExpiry
+				if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+					_ = cw.CloseWrite()
+					_ = dst.SetReadDeadline(exp)
+				} else {
+					_ = dst.Close()
+				}
+				dlMu.Unlock()
+				return
+			}
 			if rerr != nil {
-				break
+				_ = dst.Close()
+				_ = src.Close()
+				return
 			}
 		}
-		_ = dst.Close()
-		_ = src.Close()
 	}
 
 	go cp(backendConn, clientConn)
 	go cp(clientConn, backendConn)
 	wg.Wait()
+	_ = clientConn.Close()
 }
 
 func (s *Server) ReassembleClientHello(clientConn net.Conn, data, buf []byte) []byte {
@@ -108,128 +202,129 @@ func (s *Server) ReassembleClientHello(clientConn net.Conn, data, buf []byte) []
 		data = buf[:n]
 	}
 
-	lockdown := s.Cfg != nil && s.Cfg.Security.ProtocolLockdownEnabled()
+	// JA4PROXY-2027-0144 ([MEM-06]): snapshot Cfg under Mu.RLock to prevent
+	// data races with Server.Reload().
+	s.Mu.RLock()
+	cfg := s.Cfg
+	s.Mu.RUnlock()
+	lockdown := cfg != nil && cfg.Security.ProtocolLockdownEnabled()
 
-	// JA4PROXY-2026-0135: a TLS record split across a packet boundary must
-	// be completed from the socket within the reassembly deadline instead of
-	// being returned truncated. Only attempted for a 0x16 first byte with a
-	// live connection (nil-conn and non-TLS callers keep the old
-	// return-unchanged contract).
-	if len(data) >= 1 && data[0] == 0x16 && len(data) < 5 && clientConn != nil {
-		shortDeadline := time.Now().Add(200 * time.Millisecond)
-		for len(data) < 5 {
-			if time.Now().After(shortDeadline) {
+	// Preserve nil-conn / non-TLS return-unchanged contract.
+	if len(data) == 0 || data[0] != 0x16 {
+		return data
+	}
+
+	const maxReassemblyBytes = 65536
+	const maxTLSRecordLen = 16384
+
+	var deadline time.Time
+	deadlineSet := false
+	defer func() {
+		if deadlineSet && clientConn != nil {
+			_ = clientConn.SetReadDeadline(time.Time{})
+		}
+	}()
+
+	// ensureBytes reads directly into the single backing buffer so no bytes
+	// pulled from clientConn are ever lost in detached temporary slices
+	// (JA4PROXY-2027-0143 / [TLS-01]).
+	ensureBytes := func(want int) bool {
+		if want > maxReassemblyBytes {
+			want = maxReassemblyBytes
+		}
+		if len(data) >= want {
+			return true
+		}
+		if clientConn == nil {
+			return false
+		}
+		if !deadlineSet {
+			deadline = time.Now().Add(200 * time.Millisecond)
+			deadlineSet = true
+		}
+		if want > cap(data) {
+			grown := make([]byte, len(data), maxReassemblyBytes)
+			copy(grown, data)
+			data = grown
+		}
+		for len(data) < want {
+			if time.Now().After(deadline) {
 				break
 			}
-			_ = clientConn.SetReadDeadline(shortDeadline)
-			offset := len(data)
-			if offset >= cap(buf) {
-				break
+			_ = clientConn.SetReadDeadline(deadline)
+			readCap := cap(data)
+			if readCap > maxReassemblyBytes {
+				readCap = maxReassemblyBytes
 			}
-			end := 5
-			if end > cap(buf) {
-				end = cap(buf)
-			}
-			m, err := clientConn.Read(buf[offset:end])
+			m, err := clientConn.Read(data[len(data):readCap])
 			if m > 0 {
-				data = buf[:offset+m]
+				data = data[:len(data)+m]
 			}
 			if err != nil {
 				break
 			}
 		}
+		return len(data) >= want
 	}
 
-	if len(data) < 5 {
-		return data
-	}
+	// Single-buffer iterative TLS record walker: handles TCP-coalesced partial
+	// second records, 1-3 byte first handshake headers, and multi-record
+	// post-quantum ClientHellos up to maxReassemblyBytes with zero byte loss.
+	pos := 0
+	var hsHdr [4]byte
+	hsHdrFill := 0
+	totalHandshakeWanted := -1
+	handshakeAccum := 0
 
-	recordLen := int(data[3])<<8 | int(data[4])
-	want := 5 + recordLen
-	const firstRecordCap = 65536
-	if want > firstRecordCap {
-		want = firstRecordCap
-	}
-
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for len(data) < want {
-		if time.Now().After(deadline) {
+	for pos < maxReassemblyBytes {
+		if !ensureBytes(pos + 5) {
 			break
 		}
-		_ = clientConn.SetReadDeadline(deadline)
-		offset := len(data)
-		if offset >= cap(buf) {
-			break
-		}
-		end := want
-		if end > cap(buf) {
-			end = cap(buf)
-		}
-		m, err := clientConn.Read(buf[offset:end])
-		if m > 0 {
-			data = buf[:offset+m]
-		}
-		if err != nil {
-			break
-		}
-	}
-
-	if len(data) >= 9 && data[0] == 0x16 && data[5] == 0x01 {
-		handshakeLen := int(data[6])<<16 | int(data[7])<<8 | int(data[8])
-		totalHandshakeWanted := 4 + handshakeLen
-		currentHandshake := len(data) - 5
-
-		const maxReassemblyBytes = 65536
-
-		// JA4PROXY-2026-0135: hoist fragment allocations out of the loop —
-		// one 5-byte header and one 16384-byte body buffer (nextLen is
-		// bounded by the 16384 break below).
-		header := make([]byte, 5)
-		body := make([]byte, 16384)
-
-		for currentHandshake < totalHandshakeWanted {
-			if len(data) >= maxReassemblyBytes || time.Now().After(deadline) {
-				break
-			}
-
-			_ = clientConn.SetReadDeadline(deadline)
-			if _, err := io.ReadFull(clientConn, header); err != nil {
-				break
-			}
-
-			if header[0] != 0x16 {
+		recType := data[pos]
+		if recType != 0x16 {
+			if pos > 0 {
 				if s.Log != nil {
-					s.Log.WithField("content_type", header[0]).
+					s.Log.WithField("content_type", recType).
 						Debug("reassembly: non-handshake record during fragment assembly")
 				}
 				if lockdown {
-					// JA4PROXY-2026-0135: fail closed under protocol
-					// lockdown — a non-TLS record spliced into the
-					// handshake invalidates it entirely. The caller's
-					// post-reassembly lockdown re-check drops the
-					// connection on the empty return.
-					_ = clientConn.SetReadDeadline(time.Time{})
+					// Fail closed under protocol lockdown — a non-TLS record
+					// spliced into the handshake invalidates it entirely.
 					return data[:0]
 				}
-				break
 			}
-
-			nextLen := int(header[3])<<8 | int(header[4])
-			if nextLen == 0 || nextLen > 16384 {
-				break
+			break
+		}
+		recLen := int(data[pos+3])<<8 | int(data[pos+4])
+		if recLen == 0 || recLen > maxTLSRecordLen {
+			break
+		}
+		if pos+5+recLen > maxReassemblyBytes {
+			_ = ensureBytes(maxReassemblyBytes)
+			break
+		}
+		if !ensureBytes(pos + 5 + recLen) {
+			break
+		}
+		payload := data[pos+5 : pos+5+recLen]
+		if hsHdrFill < 4 {
+			n := copy(hsHdr[hsHdrFill:], payload)
+			hsHdrFill += n
+			if hsHdrFill == 4 {
+				if hsHdr[0] != 0x01 {
+					break // first handshake message is not ClientHello
+				}
+				hsLen := int(hsHdr[1])<<16 | int(hsHdr[2])<<8 | int(hsHdr[3])
+				totalHandshakeWanted = 4 + hsLen
 			}
-
-			if _, err := io.ReadFull(clientConn, body[:nextLen]); err != nil {
-				break
-			}
-
-			data = append(data, header...)
-			data = append(data, body[:nextLen]...)
-			currentHandshake += nextLen
+		}
+		handshakeAccum += recLen
+		pos += 5 + recLen
+		if totalHandshakeWanted >= 0 && handshakeAccum >= totalHandshakeWanted {
+			break
 		}
 	}
 
-	_ = clientConn.SetReadDeadline(time.Time{})
 	return data
 }
 
@@ -333,4 +428,3 @@ func (s *Server) ReassembleProxyHeader(clientConn net.Conn, data, buf []byte) []
 
 	return data
 }
-

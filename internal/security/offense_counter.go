@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,25 @@ import (
 )
 
 const offenseKeyPrefix = "offense:"
+const offenseSubnetPrefix = "offense:subnet:"
+
+type atomicOffenseRedis interface {
+	IncrementOffense(ctx context.Context, ipKey, subnetKey, ip string, ttl time.Duration, sharedThreshold int) (int64, bool, error)
+}
+
+// canonicalOffenseSubnet returns the masked /24 (IPv4) or /48 (IPv6) CIDR key.
+func canonicalOffenseSubnet(ipStr string) string {
+	addr, err := netip.ParseAddr(ipStr)
+	if err != nil || !addr.IsValid() {
+		return ""
+	}
+	addr = addr.Unmap()
+	bits := 48
+	if addr.Is4() {
+		bits = 24
+	}
+	return netip.PrefixFrom(addr, bits).Masked().String()
+}
 
 // OffenseCounter tracks persistent IP offense counts in Redis.
 type OffenseCounter struct {
@@ -39,9 +59,36 @@ func NewOffenseCounter(redis RedisReader, cfg *config.AutoEscalateConfig, log *l
 }
 
 // Increment adds 1 to the offense count for ip and returns the new count.
-// It calls INCR then EXPIRE to implement a sliding TTL window.
-// Fails open: Redis error returns 0 and logs a warning.
+// Uses atomic Lua (O(1) subnet set + guaranteed TTL, zero SCAN) when backed
+// by *redis.Client (Phase 879c, [STATE-05]). Fails open on Redis error.
 func (o *OffenseCounter) Increment(ctx context.Context, ip string) (int, error) {
+	if o.redis == nil {
+		return 0, nil
+	}
+	key := offenseKeyPrefix + ip
+	ttl := time.Duration(o.cfg.OffenseTTLHours) * time.Hour
+	if ar, ok := o.redis.(atomicOffenseRedis); ok {
+		subnetKey := ""
+		if o.cfg.SharedIPCIDRThreshold > 0 {
+			if cidr := canonicalOffenseSubnet(ip); cidr != "" {
+				subnetKey = offenseSubnetPrefix + cidr
+			}
+		}
+		newCount, skipped, err := ar.IncrementOffense(ctx, key, subnetKey, ip, ttl, o.cfg.SharedIPCIDRThreshold)
+		if err != nil {
+			o.log.WithError(err).WithField("ip", ip).Warn("offense_counter: atomic IncrementOffense failed")
+			return 0, err
+		}
+		if skipped {
+			o.log.WithFields(logrus.Fields{
+				"ip":        ip,
+				"threshold": o.cfg.SharedIPCIDRThreshold,
+			}).Warn("offense_counter: shared IP threshold reached, skipping escalation")
+			return 0, nil
+		}
+		return int(newCount), nil
+	}
+
 	if o.cfg.SharedIPCIDRThreshold > 0 {
 		if o.sharedIPThresholdReached(ctx, ip) {
 			o.log.WithFields(logrus.Fields{
@@ -52,17 +99,14 @@ func (o *OffenseCounter) Increment(ctx context.Context, ip string) (int, error) 
 		}
 	}
 
-	key := offenseKeyPrefix + ip
 	newCount, err := o.redis.Incr(ctx, key)
 	if err != nil {
 		o.log.WithError(err).WithField("ip", ip).Warn("offense_counter: INCR failed")
 		return 0, err
 	}
 
-	ttl := time.Duration(o.cfg.OffenseTTLHours) * time.Hour
 	if expErr := o.redis.Expire(ctx, key, ttl); expErr != nil {
 		o.log.WithError(expErr).WithField("ip", ip).Warn("offense_counter: EXPIRE failed")
-		// Acceptable: key exists without TTL in worst case. Not a correctness issue.
 	}
 
 	return int(newCount), nil

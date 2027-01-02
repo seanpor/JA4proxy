@@ -48,9 +48,11 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
-// Default TTLs per ADR-003 when config supplies none.
+// Default TTLs when config supplies none. Phase 878d ([SEC-03]) lowers the
+// enrichment-backed allow cache TTL from 30m to 5m while live bans,
+// blocklists, SNI, rate-limit, and beaconing checks run on every connection.
 const (
-	defaultAllowTTL = 30 * time.Minute
+	defaultAllowTTL = 5 * time.Minute
 	defaultBlockTTL = 30 * time.Second
 )
 
@@ -166,6 +168,24 @@ func (c *DecisionCache) SetTTLs(allowTTL, blockTTL time.Duration) {
 	if blockTTL > 0 {
 		c.blockTTL = blockTTL
 	}
+}
+
+// DeleteByIP removes every cached entry belonging to ip across all epochs and
+// policy tags (Phase 878d, [SEC-03]). Returns the number of entries deleted.
+func (c *DecisionCache) DeleteByIP(ip string) int {
+	if ip == "" {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	deleted := 0
+	for k := range c.data {
+		if k.IP == ip {
+			delete(c.data, k)
+			deleted++
+		}
+	}
+	return deleted
 }
 
 // Epoch returns the current cache epoch.

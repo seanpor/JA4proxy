@@ -62,12 +62,13 @@ type rdapJob struct {
 
 // RDAPEnricher enriches connections with RDAP netblock data.
 type RDAPEnricher struct {
-	cfg   *RDAPConfig
-	redis RedisReader
-	http  *http.Client
-	queue chan rdapJob
-	log   *logrus.Logger
-	wg    sync.WaitGroup
+	cfg     *RDAPConfig
+	redis   RedisReader
+	http    *http.Client
+	baseURL string // defaults to "https://rdap.arin.net/registry/ip"
+	queue   chan rdapJob
+	log     *logrus.Logger
+	wg      sync.WaitGroup
 }
 
 // NewRDAPEnricher creates an RDAPEnricher.
@@ -93,11 +94,12 @@ func NewRDAPEnricher(cfg *RDAPConfig, redis RedisReader, log *logrus.Logger) *RD
 	}
 
 	return &RDAPEnricher{
-		cfg:   cfg,
-		redis: redis,
-		http:  &http.Client{Timeout: 10 * time.Second},
-		queue: make(chan rdapJob, 500),
-		log:   log,
+		cfg:     cfg,
+		redis:   redis,
+		http:    &http.Client{Timeout: 10 * time.Second},
+		baseURL: "https://rdap.arin.net/registry/ip",
+		queue:   make(chan rdapJob, 500),
+		log:     log,
 	}
 }
 
@@ -129,7 +131,7 @@ func (r *RDAPEnricher) worker(ctx context.Context) {
 // GetSignals returns RDAP-based risk signals from cached data.
 // Enqueues a lookup if the score is above the trigger threshold.
 func (r *RDAPEnricher) GetSignals(ctx context.Context, conn *ConnectionContext, triggerScore int) []RiskSignal {
-	if !r.cfg.Enabled {
+	if !r.cfg.Enabled || r.redis == nil {
 		return nil
 	}
 	// Python uses rdap:ip:{ip}, Go used rdap:{ip}. Aligning to Python.
@@ -225,8 +227,11 @@ func (r *RDAPEnricher) checkKnownBad(handle, name string) (bool, *KnownBadOrgEnt
 }
 
 func (r *RDAPEnricher) enrich(ctx context.Context, job rdapJob) {
-	// Simple RDAP lookup via ARIN (a full implementation would use IANA bootstrap)
-	url := fmt.Sprintf("https://rdap.arin.net/registry/ip/%s", job.ip)
+	base := strings.TrimRight(r.baseURL, "/")
+	if base == "" {
+		base = "https://rdap.arin.net/registry/ip"
+	}
+	url := fmt.Sprintf("%s/%s", base, job.ip)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return
@@ -237,6 +242,21 @@ func (r *RDAPEnricher) enrich(ctx context.Context, job rdapJob) {
 		return
 	}
 	defer resp.Body.Close()
+
+	// Phase 879c ([STATE-05]): cache negative 404 results for 1h and positive
+	// lookups at canonical rdap:ip:<ip> for 24h so repeat connections never
+	// hammer upstream RDAP.
+	if resp.StatusCode == http.StatusNotFound {
+		if r.redis != nil {
+			if raw, mErr := json.Marshal(rdapResult{FetchedAt: float64(time.Now().Unix()), IsUnknown: true}); mErr == nil {
+				r.redis.SetString(ctx, fmt.Sprintf("rdap:ip:%s", job.ip), string(raw), 3600)
+			}
+		}
+		return
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return
+	}
 	var result map[string]interface{}
 	// JA4PROXY-2026-0072: limit response body to 256 KiB to prevent memory
 	// exhaustion from a compromised or MITM'd RDAP endpoint (responses are
@@ -244,7 +264,6 @@ func (r *RDAPEnricher) enrich(ctx context.Context, job rdapJob) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&result); err != nil {
 		return
 	}
-	// Extract org name
 	org := ""
 	if name, ok := result["name"].(string); ok {
 		org = name
@@ -252,6 +271,16 @@ func (r *RDAPEnricher) enrich(ctx context.Context, job rdapJob) {
 	handle := ""
 	if h, ok := result["handle"].(string); ok {
 		handle = h
+	}
+	if r.redis != nil {
+		rec := rdapResult{
+			OrgName:   org,
+			OrgHandle: handle,
+			FetchedAt: float64(time.Now().Unix()),
+		}
+		if raw, mErr := json.Marshal(rec); mErr == nil {
+			r.redis.SetString(ctx, fmt.Sprintf("rdap:ip:%s", job.ip), string(raw), 86400)
+		}
 	}
 
 	// Block expansion

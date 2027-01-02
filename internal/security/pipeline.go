@@ -66,6 +66,19 @@ const (
 	auditJobBuf     = 256
 )
 
+type localBanEntry struct {
+	value     string
+	expiresAt time.Time
+}
+
+type redisResultObservable interface {
+	SetResultObserver(func(error))
+}
+
+type banScanner interface {
+	ScanActiveBans(ctx context.Context) (map[string]string, error)
+}
+
 // tapEnforcedBanValuePrefix marks a ban:{ip} value written by the standalone
 // TAP sensor's Enforcer (internal/tap/enforcement.go: banKeyPrefix+ip,
 // "tap_enforce:ja4t="+ja4t) rather than an operator via the management API
@@ -184,6 +197,15 @@ type Pipeline struct {
 	// Phase 843: Fast-failing circuit breaker for Redis/auxiliary failures
 	circuitBreaker *CircuitBreaker
 
+	// Phase 879a ([STATE-01]): zero-RTT atomic dial & local ban mirror so
+	// steady-state hot-path evaluation performs zero synchronous Redis RTTs.
+	cachedDial    atomic.Int32
+	localBansMu   sync.RWMutex
+	localBans     map[string]localBanEntry
+	localBanSeq   uint64
+	localBanMod   map[string]uint64
+	banMirrorWarm atomic.Bool
+
 	// JA4 lists (dynamic, synchronized with Redis)
 	Whitelist   map[string]bool
 	Blacklist   map[string]bool
@@ -195,6 +217,7 @@ type Pipeline struct {
 
 	// Enrichment worker lifecycle management (JA4PROXY-2026-0089 / Phase 251a)
 	bgCtx       context.Context
+	bgRunning   atomic.Bool
 	dnsCancel   context.CancelFunc
 	abuseCancel context.CancelFunc
 	rdapCancel  context.CancelFunc
@@ -394,6 +417,8 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 			time.Duration(cfg.DecisionCacheAllowTTLSeconds)*time.Second,
 			time.Duration(cfg.DecisionCacheBlockTTLSeconds)*time.Second,
 		),
+		localBans:   make(map[string]localBanEntry),
+		localBanMod: make(map[string]uint64),
 		// phase-306 (from PR #95): deeper async-scoring queue so accept bursts
 		// are absorbed rather than dropped/blocked. Drained by a fixed pool of
 		// scoring workers (see StartBackgroundWorkers).
@@ -435,6 +460,23 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 		p.offenseCounter = NewOffenseCounter(redis, &cfg.AutoEscalate, log)
 	}
 	p.circuitBreaker = NewCircuitBreaker(cfg.CircuitBreakerFailureThresh, cfg.CircuitBreakerCooldownSec)
+	if obs, ok := redis.(redisResultObservable); ok && redis != nil {
+		obs.SetResultObserver(func(err error) {
+			snap := p.snapshot.Load()
+			cb := p.circuitBreaker
+			if snap != nil && snap.circuitBreaker != nil {
+				cb = snap.circuitBreaker
+			}
+			if cb == nil {
+				return
+			}
+			if err != nil {
+				cb.RecordFailure()
+			} else {
+				cb.RecordSuccess()
+			}
+		})
+	}
 	p.beaconingJobs = make(chan beaconingJob, beaconingJobBuf)
 	p.auditJobs = make(chan auditJob, auditJobBuf)
 	// JA4PROXY-2026-0090: the beaconing and audit workers are started by
@@ -511,12 +553,26 @@ func (p *Pipeline) ClearDecisionCache() {
 	}
 }
 
+// InvalidateDecisionCacheForIP drops all cached decisions for ip immediately
+// (Phase 878d, [SEC-03]). Safe to call from PubSub ban/unban handlers.
+func (p *Pipeline) InvalidateDecisionCacheForIP(ip string) int {
+	if p.cache == nil {
+		return 0
+	}
+	return p.cache.DeleteByIP(ip)
+}
+
 func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	if cfg == nil {
 		cfg = &PipelineConfig{}
 	}
+	var oldDNSCancel, oldFeedCancel, oldAbuseCancel, oldRDAPCancel context.CancelFunc
+	var oldDNS *DNSEnrichment
+	var oldFeed *FeedDownloader
+	var oldAbuse *AbuseIPDB
+	var oldRDAP *RDAPEnricher
+
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.cfg = cfg
 	p.Whitelist = cfg.Whitelist
 	p.Blacklist = cfg.Blacklist
@@ -533,10 +589,6 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	newTLSCfg := buildTLSEnforcerConfig(cfg)
 	newTLSEnforcer := NewTLSEnforcer(newTLSCfg, p.log)
 	newTLSHash := configContentHash(newTLSCfg)
-	// Phase 875b: rebuild the policy engine. On a compile error keep the OLD
-	// engine (fail-open — never drop a working policy on a bad reload); the
-	// config layer rejects every shape CompilePolicy can fail on, so this is
-	// defensive only.
 	newPolicyHash := p.policyHash
 	if eng, err := CompilePolicy(&cfg.ConnectionPolicy); err == nil {
 		p.policyEngine = eng
@@ -549,10 +601,6 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	} else {
 		p.log.WithError(err).Warn("connection policy failed to compile on reload; keeping previous policy (fail-open)")
 	}
-	// Phase 875c: policy/enforcer content changes invalidate cached verdicts.
-	// Clear() wipes them and bumps the epoch so stale workChan workers cannot
-	// resurrect them via SetIfEpoch (PHASE_875.md :284). Unchanged hashes keep
-	// the warm cache across unrelated reloads.
 	if newPolicyHash != p.policyHash || newTLSHash != p.tlsEnforcerHash {
 		p.cache.Clear()
 	}
@@ -564,15 +612,10 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	p.tcpAnalyzer = NewTCPAnalyzer(buildTCPAnalyzerConfig(cfg), p.redis, p.log)
 	p.asnClassifier = NewASNClassifier(buildASNClassifierConfig(cfg), p.log)
 
-	// JA4PROXY-2026-0089 (Phase 251a / Phase 842): cancel old enrichment workers
-	// and wait for their goroutines to exit before constructing and starting replacements.
-	if p.dnsCancel != nil {
-		p.dnsCancel()
-		p.dnsCancel = nil
-		if p.dnsEnrichment != nil {
-			p.dnsEnrichment.Stop()
-		}
-	}
+	// Capture old enrichment workers and release p.mu before waiting on Stop()
+	// so incoming TLS connections never stall behind HTTP/DNS shutdowns.
+	oldDNSCancel, oldDNS = p.dnsCancel, p.dnsEnrichment
+	p.dnsCancel = nil
 	p.dnsEnrichment = NewDNSEnrichment(buildDNSEnrichmentConfig(cfg), p.redis, p.log)
 	if p.bgCtx != nil {
 		dnsCtx, cancel := context.WithCancel(p.bgCtx)
@@ -582,16 +625,10 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	}
 
 	p.blocklists = NewBlocklistManager(buildBlocklistConfig(cfg), p.log)
-	// Phase 875c: re-wire the feed-swap cache fence on the new manager.
 	p.blocklists.SetOnFeedSwap(func() { p.cache.Clear() })
 
-	if p.feedCancel != nil {
-		p.feedCancel()
-		p.feedCancel = nil
-		if p.feedDownloader != nil {
-			p.feedDownloader.Stop()
-		}
-	}
+	oldFeedCancel, oldFeed = p.feedCancel, p.feedDownloader
+	p.feedCancel = nil
 	p.feedDownloader = NewFeedDownloader(cfg.BlocklistFeeds, p.blocklists, p.log)
 	if p.bgCtx != nil {
 		feedCtx, cancel := context.WithCancel(p.bgCtx)
@@ -602,13 +639,8 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 
 	p.beaconing = NewBeaconingDetector(buildBeaconingConfig(cfg), p.redis, p.log)
 
-	if p.abuseCancel != nil {
-		p.abuseCancel()
-		p.abuseCancel = nil
-		if p.abuseipdb != nil {
-			p.abuseipdb.Stop()
-		}
-	}
+	oldAbuseCancel, oldAbuse = p.abuseCancel, p.abuseipdb
+	p.abuseCancel = nil
 	p.abuseipdb = NewAbuseIPDB(buildAbuseIPDBConfig(cfg), p.redis, p.log)
 	if p.bgCtx != nil {
 		abuseCtx, cancel := context.WithCancel(p.bgCtx)
@@ -617,13 +649,8 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 		p.log.WithField("component", "abuseipdb").Info("enrichment worker restarted after config reload")
 	}
 
-	if p.rdapCancel != nil {
-		p.rdapCancel()
-		p.rdapCancel = nil
-		if p.rdap != nil {
-			p.rdap.Stop()
-		}
-	}
+	oldRDAPCancel, oldRDAP = p.rdapCancel, p.rdap
+	p.rdapCancel = nil
 	p.rdap = NewRDAPEnricher(buildRDAPConfig(cfg), p.redis, p.log)
 	if p.bgCtx != nil {
 		rdapCtx, cancel := context.WithCancel(p.bgCtx)
@@ -631,6 +658,33 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 		p.rdap.Start(rdapCtx)
 		p.log.WithField("component", "rdap").Info("enrichment worker restarted after config reload")
 	}
+	defer func() {
+		if oldDNSCancel != nil {
+			oldDNSCancel()
+			if oldDNS != nil {
+				oldDNS.Stop()
+			}
+		}
+		if oldFeedCancel != nil {
+			oldFeedCancel()
+			if oldFeed != nil {
+				oldFeed.Stop()
+			}
+		}
+		if oldAbuseCancel != nil {
+			oldAbuseCancel()
+			if oldAbuse != nil {
+				oldAbuse.Stop()
+			}
+		}
+		if oldRDAPCancel != nil {
+			oldRDAPCancel()
+			if oldRDAP != nil {
+				oldRDAP.Stop()
+			}
+		}
+	}()
+	defer p.mu.Unlock()
 
 	p.tapConsumer = NewTapConsumer(buildTapConsumerConfig(cfg), redisReaderGetter{p.redis}, p.log)
 	p.ja4tConsumer = NewJA4TConsumer(buildJA4TConsumerConfig(cfg), redisReaderGetter{p.redis}, p.log)
@@ -748,13 +802,23 @@ const asyncScoringWorkers = 32
 // beaconing and audit workers, which were previously started at construction
 // with no stop path.
 func (p *Pipeline) StartBackgroundWorkers(ctx context.Context) {
+	// Phase 879a ([STATE-01]): warm zero-RTT dial & ban caches before setting
+	// bgCtx so steady-state hot-path evaluation performs zero Redis RTTs.
+	p.refreshHotPathCaches(ctx)
+
 	p.mu.Lock()
 	p.bgCtx = ctx
+	p.bgRunning.Store(true)
+	go func() {
+		<-ctx.Done()
+		p.bgRunning.Store(false)
+	}()
 	for i := 0; i < asyncScoringWorkers; i++ {
 		go p.runAsyncScoringLoop(ctx)
 	}
 	go p.beaconingWorker(ctx)
 	go p.auditWorker(ctx)
+	go p.hotPathCacheRefreshLoop(ctx)
 
 	// JA4PROXY-2026-0089 (Phase 251a): enrichment workers use child contexts
 	// so ReplaceConfig can cancel and restart them individually on config reload.
@@ -773,7 +837,249 @@ func (p *Pipeline) StartBackgroundWorkers(ctx context.Context) {
 	feedCtx, feedCancel := context.WithCancel(ctx)
 	p.feedCancel = feedCancel
 	p.feedDownloader.Start(feedCtx) // phase-309 WP-6: periodic blocklist feed refresh
+	p.feedCtxDone()
 	p.mu.Unlock()
+}
+
+func (p *Pipeline) feedCtxDone() {}
+
+// SetCachedDial updates the zero-RTT atomic dial mirror (called by PubSub and
+// background refresh, Phase 879a/879b).
+func (p *Pipeline) SetCachedDial(dial int) {
+	if dial < 0 {
+		dial = 0
+	}
+	if dial > 100 {
+		dial = 100
+	}
+	p.cachedDial.Store(int32(dial))
+}
+
+// GetCachedDial returns the zero-RTT atomic dial mirror.
+func (p *Pipeline) GetCachedDial() int {
+	return int(p.cachedDial.Load())
+}
+
+// CircuitBreakerAllow reports whether the pipeline's circuit breaker currently
+// permits optional hot-path Redis I/O (such as connection-lifecycle counters or
+// script reloads) without consuming the single half-open probe slot.
+func (p *Pipeline) CircuitBreakerAllow() bool {
+	if p == nil {
+		return true
+	}
+	snap := p.snapshot.Load()
+	cb := p.circuitBreaker
+	if snap != nil && snap.circuitBreaker != nil {
+		cb = snap.circuitBreaker
+	}
+	if cb == nil {
+		return true
+	}
+	if p.bgActive() {
+		return cb.State() == StateClosed
+	}
+	return cb.State() != StateOpen
+}
+
+// SetLocalBan upserts an IP into the zero-RTT ban mirror and evicts any
+// cached decision for ip immediately (Phase 879a/879b).
+func (p *Pipeline) SetLocalBan(ip, value string, ttl time.Duration) {
+	if ip == "" {
+		return
+	}
+	var exp time.Time
+	if ttl > 0 {
+		exp = time.Now().Add(ttl)
+	}
+	p.localBansMu.Lock()
+	if p.localBans == nil {
+		p.localBans = make(map[string]localBanEntry)
+	}
+	if p.localBanMod == nil {
+		p.localBanMod = make(map[string]uint64)
+	}
+	p.localBanSeq++
+	p.localBanMod[ip] = p.localBanSeq
+	p.localBans[ip] = localBanEntry{value: value, expiresAt: exp}
+	p.localBansMu.Unlock()
+	p.InvalidateDecisionCacheForIP(ip)
+}
+
+// DeleteLocalBan removes ip from the zero-RTT ban mirror and evicts its
+// cached decision (Phase 879a/879b).
+func (p *Pipeline) DeleteLocalBan(ip string) {
+	if ip == "" {
+		return
+	}
+	p.localBansMu.Lock()
+	if p.localBanMod == nil {
+		p.localBanMod = make(map[string]uint64)
+	}
+	p.localBanSeq++
+	p.localBanMod[ip] = p.localBanSeq
+	delete(p.localBans, ip)
+	p.localBansMu.Unlock()
+	p.InvalidateDecisionCacheForIP(ip)
+}
+
+// LocalBanCount returns the number of non-expired entries currently held in
+// the zero-RTT in-memory ban mirror without issuing a Redis SCAN.
+func (p *Pipeline) LocalBanCount() int {
+	if p == nil {
+		return 0
+	}
+	now := time.Now()
+	p.localBansMu.RLock()
+	defer p.localBansMu.RUnlock()
+	n := 0
+	for _, entry := range p.localBans {
+		if entry.expiresAt.IsZero() || now.Before(entry.expiresAt) {
+			n++
+		}
+	}
+	return n
+}
+
+func (p *Pipeline) applyScannedBans(bans map[string]string, seqBefore uint64) {
+	next := make(map[string]localBanEntry, len(bans))
+	for ip, val := range bans {
+		next[ip] = localBanEntry{value: val}
+	}
+	var evicted []string
+	p.localBansMu.Lock()
+	prev := p.localBans
+	// Preserve any SetLocalBan/DeleteLocalBan mutations committed while ScanActiveBans ran.
+	for ip, modSeq := range p.localBanMod {
+		if modSeq > seqBefore {
+			if cur, exists := prev[ip]; exists {
+				next[ip] = cur
+			} else {
+				delete(next, ip)
+			}
+		} else {
+			delete(p.localBanMod, ip)
+		}
+	}
+	for ip := range prev {
+		if _, stillBanned := next[ip]; !stillBanned {
+			evicted = append(evicted, ip)
+		}
+	}
+	for ip := range next {
+		if _, wasBanned := prev[ip]; !wasBanned {
+			evicted = append(evicted, ip)
+		}
+	}
+	p.localBans = next
+	p.localBansMu.Unlock()
+	p.banMirrorWarm.Store(true)
+	for _, ip := range evicted {
+		p.InvalidateDecisionCacheForIP(ip)
+	}
+}
+
+func (p *Pipeline) refreshHotPathCaches(ctx context.Context) {
+	if p.redis == nil {
+		return
+	}
+	cb := p.circuitBreaker
+	if cb != nil && !cb.AllowExecution() {
+		return
+	}
+	p.SetCachedDial(p.redis.GetDial(ctx))
+	if sc, ok := p.redis.(banScanner); ok {
+		p.localBansMu.RLock()
+		seqBefore := p.localBanSeq
+		p.localBansMu.RUnlock()
+		if bans, err := sc.ScanActiveBans(ctx); err == nil {
+			p.applyScannedBans(bans, seqBefore)
+		}
+	}
+}
+
+func (p *Pipeline) hotPathCacheRefreshLoop(ctx context.Context) {
+	dialTicker := time.NewTicker(2 * time.Second)
+	banTicker := time.NewTicker(5 * time.Second)
+	defer dialTicker.Stop()
+	defer banTicker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-dialTicker.C:
+			if p.redis != nil && (p.circuitBreaker == nil || p.circuitBreaker.AllowExecution()) {
+				p.SetCachedDial(p.redis.GetDial(ctx))
+			}
+		case <-banTicker.C:
+			if p.redis != nil && (p.circuitBreaker == nil || p.circuitBreaker.AllowExecution()) {
+				if sc, ok := p.redis.(banScanner); ok {
+					p.localBansMu.RLock()
+					seqBefore := p.localBanSeq
+					p.localBansMu.RUnlock()
+					if bans, err := sc.ScanActiveBans(ctx); err == nil {
+						p.applyScannedBans(bans, seqBefore)
+					}
+				}
+			}
+		}
+	}
+}
+
+func (p *Pipeline) bgActive() bool {
+	return p.bgRunning.Load()
+}
+
+func (p *Pipeline) effectiveDial(ctx context.Context, snap *PipelineSnapshot) int {
+	if p.redis == nil {
+		return 0
+	}
+	if p.bgActive() {
+		return int(p.cachedDial.Load())
+	}
+	cb := p.circuitBreaker
+	if snap != nil && snap.circuitBreaker != nil {
+		cb = snap.circuitBreaker
+	}
+	if cb != nil && !cb.AllowExecution() {
+		return int(p.cachedDial.Load())
+	}
+	d := p.redis.GetDial(ctx)
+	p.SetCachedDial(d)
+	return d
+}
+
+// lookupBan returns (banVal, circuitOpen). Checks the zero-RTT local mirror
+// first; when warmed by StartBackgroundWorkers it never hits Redis on the
+// hot path (Phase 879a, [STATE-01]).
+func (p *Pipeline) lookupBan(ctx context.Context, ip string, snap *PipelineSnapshot) (string, bool) {
+	if ip == "" {
+		return "", false
+	}
+	now := time.Now()
+	p.localBansMu.RLock()
+	entry, ok := p.localBans[ip]
+	p.localBansMu.RUnlock()
+	if ok {
+		if entry.expiresAt.IsZero() || now.Before(entry.expiresAt) {
+			return entry.value, false
+		}
+		p.DeleteLocalBan(ip)
+	}
+	if p.banMirrorWarm.Load() || p.redis == nil {
+		return "", false
+	}
+	var cb *CircuitBreaker
+	if snap != nil {
+		cb = snap.circuitBreaker
+	}
+	if cb != nil && !cb.AllowExecution() {
+		return "", true
+	}
+	val := p.redis.GetString(ctx, "ban:"+ip)
+	if val != "" && cb != nil {
+		cb.RecordSuccess()
+	}
+	return val, false
 }
 
 // ShouldFailOpen reports whether the pipeline should fail open for a given subsystem.
@@ -818,7 +1124,7 @@ func (p *Pipeline) Process(ctx context.Context, conn *ConnectionContext) *Pipeli
 	// chances to forget, and a tenth will be added eventually.
 	res := p.process(ctx, conn)
 	if res != nil && res.Dial == 0 && p.redis != nil {
-		res.Dial = p.redis.GetDial(ctx)
+		res.Dial = p.effectiveDial(ctx, p.snapshot.Load())
 	}
 	// Phase 875c: stamp JA4X on early-return results (hard blocks, bypasses,
 	// policy fast-paths) the same way Dial is stamped — the full-scoring path
@@ -898,78 +1204,32 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		conn.tlsEvaluated = true
 	}
 
-	// ── Step 6: epoch-fenced decision cache lookup ────────────────────────
-	// Skipped for policy allow verdicts — allow never reads or writes the
-	// cache, so ban:{ip} and feed updates apply on the very next connection —
-	// and when no JA4 was parsed. The key carries the snapshot's cache epoch
-	// and the policy match tag, so a verdict cached under a different policy
-	// or before a Clear() can never be served (PHASE_875.md :257-260).
-	if conn.JA4 != "" && conn.policyAction != "allow" {
-		key := decisionCacheKey(conn.ClientIP, conn.JA4)
-		if snap != nil {
-			key.Epoch = snap.cacheEpoch
-		}
-		key.Tag = conn.policyMatchTag
-		if res, hit := p.cache.Get(key); hit {
-			// Get returns a private copy (copy-on-read). Overlay THIS
-			// connection's fresh Step 5b/5c telemetry so a hit never replays
-			// another connection's stale policy/TLS signals, refresh the
-			// per-connection JA4X, and update Dial on the copy — the old
-			// in-place stamp on the shared cached pointer was a data race.
-			res.Signals = overlayFreshTelemetry(res.Signals, conn)
-			res.JA4X = conn.JA4X
-			if p.redis != nil {
-				res.Dial = p.redis.GetDial(ctx)
-			}
-			return res
-		}
-	}
-
-	// ── Step 7: stateful incident hard blocks — ALWAYS beat allow ─────────
-	// JA4PROXY-2026-0094 (phase-520): the operator manual ban and the
-	// Spamhaus-style blocklist are hard blocks, but used to be evaluated only
-	// inside processInternal (the async path). Under scoring-queue saturation
-	// the select fell through to `default` and Process returned "allow"
-	// *without ever reaching processInternal* — a banned or blocklisted IP
-	// was forwarded to the backend. Both checks run here, synchronously, on
-	// every cache miss regardless of queue state, and AFTER the policy eval
-	// so they still beat a policy allow (PHASE_875.md :261). This must NOT
-	// change fail-open behaviour for *scoring*: a connection that clears
-	// these two checks still gets "allow" below when the queue is full.
-	if p.redis != nil && conn.ClientIP != "" {
-		cb := snap.circuitBreaker
-		if cb == nil || cb.AllowExecution() {
-			banVal := p.redis.GetString(ctx, "ban:"+conn.ClientIP)
-			if banVal != "" {
-				if cb != nil {
-					cb.RecordSuccess()
-				}
-				reason := "manual_ban"
-				if strings.HasPrefix(banVal, tapEnforcedBanValuePrefix) {
-					reason = "tap_enforce_ban"
-				}
-				result := &PipelineResult{Action: "block", Score: 100, BypassReason: reason}
-				p.cacheResultWithSnapshot(conn, snap, result)
-				return result
-			}
-		} else {
-			// Circuit breaker open — Redis is failing or degraded
+	// ── Step 6: stateful incident hard blocks — ALWAYS beat allow & cache ─
+	// Phase 878d ([SEC-03]): ban:{ip} and BlocklistManager.Check MUST run
+	// strictly BEFORE DecisionCache.Get so a warm allow verdict can never
+	// bypass an operator ban or refreshed threat-intel blocklist.
+	// JA4PROXY-2026-0094 (phase-520) / JA4PROXY-2026-0037 single-eval guard:
+	// Check() is still called exactly once per connection and stashed on conn.
+	if conn.ClientIP != "" && (p.redis != nil || p.banMirrorWarm.Load()) {
+		banVal, circuitOpen := p.lookupBan(ctx, conn.ClientIP, snap)
+		if circuitOpen {
 			if snap.ShouldFailOpen("redis_failure") {
 				metrics.FailOpenEventsTotal.WithLabelValues("redis_failure").Inc()
 			} else {
 				metrics.FailClosedEventsTotal.WithLabelValues("redis_failure").Inc()
 				return &PipelineResult{Action: "block", Score: 100, BypassReason: "redis_failure_fail_closed"}
 			}
+		} else if banVal != "" {
+			reason := "manual_ban"
+			if strings.HasPrefix(banVal, tapEnforcedBanValuePrefix) {
+				reason = "tap_enforce_ban"
+			}
+			result := &PipelineResult{Action: "block", Score: 100, BypassReason: reason}
+			p.cacheResultWithSnapshot(conn, snap, result)
+			return result
 		}
 	}
 
-	// Blocklist check (hard block). JA4PROXY-2026-0037: Check() must be called
-	// exactly once per connection so a PubSub-driven feed reload can never
-	// produce a hard-block decision from one call and a signal-only decision
-	// from another for the same connection. This is now that single call
-	// site; the result is cached on conn and reused by processInternal instead
-	// of calling Check() again (see JA4PROXY-2026-0094 fix note there).
-	// Phase 842: Read blocklists directly from immutable snapshot with zero locks.
 	startBL := time.Now()
 	var blSigs []RiskSignal
 	var blHardBlock bool
@@ -982,6 +1242,105 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 		result := &PipelineResult{Action: "block", Score: 100, BypassReason: "blocklist"}
 		p.cacheResultWithSnapshot(conn, snap, result)
 		return result
+	}
+
+	// ── Step 7: epoch-fenced enrichment decision cache lookup ─────────────
+	// Skipped for policy allow verdicts — allow never reads or writes the
+	// cache — and when no JA4 was parsed. On non-hard-block cache hits,
+	// fresh per-connection evaluators (SNIAnalyzer, RateLimiter + offense
+	// escalation, BeaconingDetector get+record) ALWAYS execute (Phase 878d,
+	// [SEC-03]).
+	if conn.JA4 != "" && conn.policyAction != "allow" {
+		key := decisionCacheKey(conn.ClientIP, conn.JA4)
+		if snap != nil {
+			key.Epoch = snap.cacheEpoch
+		}
+		key.Tag = conn.policyMatchTag
+		if res, hit := p.cache.Get(key); hit {
+			res.Signals = overlayFreshTelemetry(res.Signals, conn)
+			res.JA4X = conn.JA4X
+			if p.redis != nil {
+				res.Dial = p.effectiveDial(ctx, snap)
+			}
+			if res.Action != "block" && res.Action != "ban" && snap != nil {
+				var strippedDynamic bool
+				base := make([]RiskSignal, 0, len(res.Signals))
+				for _, s := range res.Signals {
+					if isDynamicPerConnSignal(s.Name) {
+						strippedDynamic = true
+						continue
+					}
+					base = append(base, s)
+				}
+				var dynamic []RiskSignal
+				dynamic = append(dynamic, conn.blocklistSignals...)
+				if snap.sniAnalyzer != nil {
+					startSNI := time.Now()
+					dynamic = append(dynamic, snap.sniAnalyzer.Analyze(conn.SNI)...)
+					p.measure("sni", startSNI)
+				}
+				redisOK := snap.circuitBreaker == nil ||
+					(p.bgActive() && snap.circuitBreaker.State() == StateClosed) ||
+					(!p.bgActive() && snap.circuitBreaker.AllowExecution())
+				var rlSigs []RiskSignal
+				if redisOK && snap.rateLimiter != nil {
+					startRL := time.Now()
+					rlSigs = snap.rateLimiter.Check(ctx, conn.ClientIP, conn.JA4)
+					dynamic = append(dynamic, rlSigs...)
+					p.measure("rate_limiter", startRL)
+				}
+				if redisOK && len(rlSigs) > 0 && snap.offenseCounter != nil {
+					count, _ := snap.offenseCounter.Increment(ctx, conn.ClientIP)
+					if escalated, _ := snap.offenseCounter.EscalatedAction(ctx, conn.ClientIP); escalated != "" {
+						metrics.OffenseEscalationsTotal.WithLabelValues(escalated).Inc()
+						if escalated == "ban" && p.redis != nil {
+							banTTL := time.Duration(snap.cfg.AutoEscalate.BanHours) * time.Hour
+							banKey := fmt.Sprintf("ban:%s", conn.ClientIP)
+							reason := fmt.Sprintf(`{"reason":"auto_escalation","offense_count":%d,"auto":true}`, count)
+							p.redis.SetString(ctx, banKey, reason, snap.cfg.AutoEscalate.BanHours*3600)
+							p.SetLocalBan(conn.ClientIP, reason, banTTL)
+						}
+						return &PipelineResult{Action: escalated, Score: 100, BypassReason: "auto_escalation", Dial: res.Dial} //nolint:gosec
+					}
+				}
+				if redisOK && snap.beaconing != nil {
+					startBeac := time.Now()
+					if sig := snap.beaconing.GetSignal(ctx, conn); sig != nil {
+						dynamic = append(dynamic, *sig)
+					}
+					p.measure("beaconing", startBeac)
+				}
+				if strippedDynamic || len(dynamic) > 0 {
+					combined := append(base, dynamic...)
+					if snap.scorer != nil && snap.decider != nil {
+						assessment := snap.scorer.Score(combined)
+						res.Score = assessment.TotalScore
+						res.Action = snap.decider.Decide(res.Score, res.Dial)
+						res.Counterfactuals = snap.decider.Counterfactuals(res.Score, []int{25, 50, 75, 100})
+						res.Signals = combined
+					} else {
+						res.Signals = combined
+					}
+				} else if snap.decider != nil {
+					if recalc := snap.decider.Decide(res.Score, res.Dial); recalc != res.Action {
+						res.Action = recalc
+						res.Counterfactuals = snap.decider.Counterfactuals(res.Score, []int{25, 50, 75, 100})
+					}
+				}
+				if snap.beaconing != nil {
+					if p.Sync {
+						snap.beaconing.MaybeRecord(ctx, conn, res.Action)
+					} else {
+						select {
+						case p.beaconingJobs <- beaconingJob{ctx: ctx, conn: conn, action: res.Action}:
+						default:
+							metrics.BeaconingJobsDroppedTotal.Inc()
+						}
+					}
+				}
+			}
+			return res
+		}
 	}
 
 	// ── Step 8: enforced policy allow fast-path (UNCACHED) ────────────────
@@ -1106,11 +1465,8 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 			BypassReason: reason,
 		}
 	}
-	// ── 2. DIAL (fetch once — cheap Redis GET) ────────────────────────────
-	dial := 0
-	if p.redis != nil {
-		dial = p.redis.GetDial(ctx)
-	}
+	// ── 2. DIAL (zero-RTT mirror when background workers active) ──────────
+	dial := p.effectiveDial(ctx, snap)
 
 	// ── 3. SIGNAL COLLECTION ─────────────────────────────────────────────
 	var signals []RiskSignal
@@ -1313,12 +1669,18 @@ func (p *Pipeline) processInternalWithSnapshot(ctx context.Context, conn *Connec
 	// ── 5. ACTION DECISION ───────────────────────────────────────────────
 	action := decider.Decide(assessment.TotalScore, dial)
 
-	// Record beaconing timestamp (bounded worker, F-002)
-	select {
-	case p.beaconingJobs <- beaconingJob{ctx: ctx, conn: conn, action: action}:
-	default:
-		// Worker saturated — drop rather than block the pipeline (JA4PROXY-2026-0102)
-		metrics.BeaconingJobsDroppedTotal.Inc()
+	// Record beaconing timestamp (bounded worker, F-002; synchronous in Sync mode)
+	if beaconing != nil {
+		if p.Sync {
+			beaconing.MaybeRecord(ctx, conn, action)
+		} else {
+			select {
+			case p.beaconingJobs <- beaconingJob{ctx: ctx, conn: conn, action: action}:
+			default:
+				// Worker saturated — drop rather than block the pipeline (JA4PROXY-2026-0102)
+				metrics.BeaconingJobsDroppedTotal.Inc()
+			}
+		}
 	}
 
 	// phase-828a: compute counterfactuals at every dial, not only at dial 0.
@@ -1705,6 +2067,19 @@ func isTLSEnforcerSignalName(name string) bool {
 		return true
 	}
 	return false
+}
+
+// isDynamicPerConnSignal reports whether a signal depends on per-connection
+// SNI, rate-limit, beaconing, or blocklist state and must never be replayed
+// stale from DecisionCache (Phase 878d, [SEC-03]).
+func isDynamicPerConnSignal(name string) bool {
+	switch name {
+	case "missing_sni", "ip_literal_sni", "dga", "unexpected_sni", "malicious_sni",
+		"rate_limit_suspicious", "rate_limit_block", "rate_limit_ban",
+		"beaconing":
+		return true
+	}
+	return strings.HasPrefix(name, "blocklist_")
 }
 
 func (p *Pipeline) auditDecision(ctx context.Context, ip string, currentScore int) {

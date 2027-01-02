@@ -74,7 +74,7 @@ func NewRateLimiter(cfg *RateLimiterConfig, redis RedisReader, log *logrus.Logge
 // Check records this connection and returns a risk signal if thresholds are exceeded.
 // Returns nil slice if rate limiting is disabled or no threshold reached.
 func (r *RateLimiter) Check(ctx context.Context, clientIP, ja4 string) []RiskSignal {
-	if !r.cfg.Enabled {
+	if !r.cfg.Enabled || r.redis == nil {
 		return nil
 	}
 
@@ -94,23 +94,23 @@ func (r *RateLimiter) Check(ctx context.Context, clientIP, ja4 string) []RiskSig
 
 	var results []stratResult
 
-	// by_ip strategy
+	// by_ip strategy (hash-tagged for Redis Cluster slot co-location with :ctr)
 	if r.cfg.ByIP.Enabled {
-		key := fmt.Sprintf("ratelimit:ip:%s", clientIP)
+		key := fmt.Sprintf("ratelimit:ip:{%s}", clientIP)
 		count := r.redis.SlidingWindowCount(ctx, key, r.cfg.ByIP.Window, r.cfg.ByIP.TTL)
 		results = append(results, stratResult{count: count, strategy: r.cfg.ByIP})
 	}
 
 	// by_ja4 strategy (skip if ja4 is empty)
 	if r.cfg.ByJA4.Enabled && ja4 != "" {
-		key := fmt.Sprintf("ratelimit:ja4:%s", ja4)
+		key := fmt.Sprintf("ratelimit:ja4:{%s}", ja4)
 		count := r.redis.SlidingWindowCount(ctx, key, r.cfg.ByJA4.Window, r.cfg.ByJA4.TTL)
 		results = append(results, stratResult{count: count, strategy: r.cfg.ByJA4})
 	}
 
 	// by_ip_ja4 strategy (skip if ja4 is empty)
 	if r.cfg.ByIPJA4.Enabled && ja4 != "" {
-		key := fmt.Sprintf("ratelimit:ip_ja4:%s:%s", clientIP, ja4)
+		key := fmt.Sprintf("ratelimit:ip_ja4:{%s:%s}", clientIP, ja4)
 		count := r.redis.SlidingWindowCount(ctx, key, r.cfg.ByIPJA4.Window, r.cfg.ByIPJA4.TTL)
 		results = append(results, stratResult{count: count, strategy: r.cfg.ByIPJA4})
 	}

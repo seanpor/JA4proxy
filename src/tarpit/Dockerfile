@@ -8,8 +8,9 @@ LABEL dockerfile.location="module" \
 # Patch remaining OS packages to clear known CVEs.
 RUN apk upgrade --no-cache
 
+COPY requirements.txt /app/requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
-    pip install prometheus_client && \
+    pip install --no-cache-dir -r /app/requirements.txt && \
     pip uninstall -y pip setuptools wheel && \
     rm -rf /usr/local/lib/python3.*/ensurepip \
            /usr/local/lib/python3.*/site-packages/pip* \
@@ -27,6 +28,6 @@ WORKDIR /app
 EXPOSE 8888 9099
 
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:9099')" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:9099/health')" || exit 1
 
 CMD ["python", "-u", "tarpit-server.py"]

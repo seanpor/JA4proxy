@@ -1,26 +1,19 @@
-"""TOTP MFA endpoints — MFA/SSO Hardening Cluster 6.
+"""TOTP MFA endpoints — hardened against silent rotation, replay, and brute force (Phase 881b, [SEC-05]).
 
 Routes
 ------
-GET  /auth/mfa/totp/setup   — enroll TOTP; returns QR code PNG + 8 backup codes
-POST /auth/mfa/totp/verify  — verify a 6-digit TOTP code or a backup code
+POST /auth/mfa/totp/setup   — begin TOTP enrollment (stores pending secret until verified)
+POST /auth/mfa/totp/verify  — verify a 6-digit TOTP code or a backup code (atomic replay + 5/5m lockout)
 
 Redis keys
 ----------
-mgmt:totp:{user_id}          String  Fernet-encrypted base32 TOTP secret (no TTL)
-mgmt:totp:backup:{user_id}   LIST    bcrypt-hashed backup codes (8 entries; consumed on use)
-mgmt:mfa:session:{token_hash} String "verified", TTL = 8h
-                              Keyed on SHA-256 of the cookie JWT so that MFA state
-                              is bound to the specific session token, not just the user.
-
-Security notes
---------------
-* TOTP secret is encrypted at rest with Fernet (MANAGEMENT_MFA_ENCRYPTION_KEY env var).
-* Backup codes are bcrypt-hashed; plaintext shown exactly once.
-* Each backup code is single-use: the matching hash is LREM'd after successful use.
-* The 401 response on failed backup code does NOT reveal how many codes remain.
-* Bearer-token callers are not subject to the MFA session gate (API tokens are issued
-  after enrollment and convey pre-verified identity).
+mfa:totp:pending:{user_id}         String  Fernet-encrypted pending secret (TTL = 600s)
+mfa:totp:pending_backup:{user_id}  LIST    bcrypt-hashed pending backup codes (TTL = 600s)
+mgmt:totp:{user_id}                String  Fernet-encrypted active base32 TOTP secret (no TTL)
+mgmt:totp:backup:{user_id}         LIST    bcrypt-hashed active backup codes
+mgmt:totp:used:{user_id}:{code}    String  atomic NX EX 90 anti-replay marker
+mfa:totp:fail:{user_id}            Int     consecutive failed verify counter (TTL = 300s)
+mgmt:mfa:session:{token_hash}      String  "verified", TTL = 8h
 """
 
 import base64
@@ -40,7 +33,6 @@ from fastapi.responses import JSONResponse
 from qrcode.image.pure import PyPNGImage
 
 from ..auth import get_current_user, mfa_session_key
-from ..models import Role
 from ..redis_client import get_redis
 
 logger = logging.getLogger(__name__)
@@ -48,17 +40,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["mfa"])
 
 _BACKUP_CODE_COUNT = 8
-_MFA_SESSION_TTL = 8 * 3600  # 8 hours, matches JWT expiry
-
-# ── Encryption ────────────────────────────────────────────────────────────────
+_MFA_SESSION_TTL = 8 * 3600
+_PENDING_TTL = 600
+_MAX_VERIFY_FAILURES = 5
+_LOCKOUT_TTL = 300
 
 
 def _get_fernet() -> Fernet:
-    """Load Fernet from MANAGEMENT_MFA_ENCRYPTION_KEY env var.
-
-    Raises:
-        HTTPException(500): If the key is missing or invalid.
-    """
     raw = os.environ.get("MANAGEMENT_MFA_ENCRYPTION_KEY", "")
     if not raw:
         raise HTTPException(
@@ -75,85 +63,120 @@ def _get_fernet() -> Fernet:
 
 
 async def _set_mfa_verified(redis, jwt_token: str) -> None:
-    """Mark this session as MFA-verified (sets mgmt:mfa:session:{sha256(jwt)})."""
     await redis.set(mfa_session_key(jwt_token), "verified", ex=_MFA_SESSION_TTL)
 
 
-# ── Setup endpoint ────────────────────────────────────────────────────────────
+async def _has_enrolled_mfa(redis, user_id: str) -> bool:
+    if await redis.exists(f"mgmt:totp:{user_id}"):
+        return True
+    if await redis.scard(f"mgmt:webauthn:user:{user_id}:credentials") > 0:
+        return True
+    return False
 
 
-@router.get("/auth/mfa/totp/setup")
+async def _record_failure(redis, fail_key: str, user_id: str, event: str) -> None:
+    fails = await redis.incr(fail_key)
+    await redis.expire(fail_key, _LOCKOUT_TTL)
+    logger.warning("mfa | event=%s | user=%s | fails=%d", event, user_id, fails)
+    if fails >= _MAX_VERIFY_FAILURES:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed MFA attempts; try again later",
+        )
+
+
+@router.post("/auth/mfa/totp/setup")
 async def totp_setup(
     request: Request,
+    token: Optional[str] = Cookie(default=None, alias="token"),
     current_user=Depends(get_current_user),
     redis=Depends(get_redis),
 ) -> JSONResponse:
-    """Enroll TOTP for the current user.
+    """Begin TOTP enrollment for the current user.
 
-    Generates a new TOTP secret, encrypts it with Fernet, stores it in Redis,
-    generates 8 backup codes (bcrypt-hashed in Redis), and returns a QR code PNG
-    (base64-encoded) plus the plaintext backup codes (shown exactly once).
-
-    Calling this endpoint again rotates the secret and backup codes.
-
-    Returns:
-        JSON with ``qr_code`` (base64 PNG) and ``backup_codes`` (list of 8 strings).
+    Requires POST (CSRF-protected), blocks rotation of an already-enrolled MFA
+    account unless the session is already MFA-verified, and writes to
+    ``mfa:totp:pending:{user_id}`` until confirmed via ``/auth/mfa/totp/verify``.
     """
     identity, role = current_user
-    # Use just the username part for the Redis key (strip "token:" prefix for API tokens)
+    if identity.startswith("token:") or request.headers.get("Authorization", "").lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="MFA endpoints require an interactive session",
+        )
     user_id = identity.removeprefix("token:")
 
-    fernet = _get_fernet()
+    if await _has_enrolled_mfa(redis, user_id):
+        verified = await redis.get(mfa_session_key(token)) if token else None
+        if not verified:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="MFA verification required before rotating TOTP",
+            )
 
-    # Generate a new TOTP secret
+    fernet = _get_fernet()
     raw_secret = pyotp.random_base32()
     encrypted_secret = fernet.encrypt(raw_secret.encode()).decode()
 
-    # Generate 8 backup codes
-    plaintext_codes = [
-        secrets.token_hex(6).upper()  # 12 hex chars → 48 bits entropy, unambiguous
-        for _ in range(_BACKUP_CODE_COUNT)
-    ]
+    plaintext_codes = [secrets.token_hex(6).upper() for _ in range(_BACKUP_CODE_COUNT)]
     hashed_codes = [
         _bcrypt.hashpw(code.encode(), _bcrypt.gensalt()).decode()
         for code in plaintext_codes
     ]
 
-    # Store in Redis (pipeline for atomicity)
+    pending_secret_key = f"mfa:totp:pending:{user_id}"
+    pending_backup_key = f"mfa:totp:pending_backup:{user_id}"
     pipe = redis.pipeline()
-    pipe.set(f"mgmt:totp:{user_id}", encrypted_secret)
-    pipe.delete(f"mgmt:totp:backup:{user_id}")  # rotation: clear old codes
+    pipe.set(pending_secret_key, encrypted_secret, ex=_PENDING_TTL)
+    pipe.delete(pending_backup_key)
     for h in hashed_codes:
-        pipe.rpush(f"mgmt:totp:backup:{user_id}", h)
+        pipe.rpush(pending_backup_key, h)
+    pipe.expire(pending_backup_key, _PENDING_TTL)
     await pipe.execute()
 
-    # Build QR code
-    issuer = "JA4proxy"
-    totp_uri = pyotp.TOTP(raw_secret).provisioning_uri(
-        name=user_id,
-        issuer_name=issuer,
-    )
+    totp_uri = pyotp.TOTP(raw_secret).provisioning_uri(name=user_id, issuer_name="JA4proxy")
     qr_img = qrcode.make(totp_uri, image_factory=PyPNGImage)
     buf = io.BytesIO()
     qr_img.save(buf)
     qr_b64 = base64.b64encode(buf.getvalue()).decode()
 
-    logger.info(
-        "mfa | event=totp_enrolled | user=%s | role=%s",
-        user_id,
-        role.value,
-    )
-
+    logger.info("mfa | event=totp_pending_enrolled | user=%s | role=%s", user_id, role.value)
     return JSONResponse(
         content={
             "qr_code": qr_b64,
             "backup_codes": plaintext_codes,
             "enrolled_at": datetime.now(timezone.utc).isoformat(),
+            "pending": True,
         }
     )
 
 
-# ── Verify endpoint ───────────────────────────────────────────────────────────
+async def _promote_pending(
+    redis,
+    user_id: str,
+    encrypted_secret: str,
+    used_backup_hash: Optional[str] = None,
+) -> None:
+    pending_backup_key = f"mfa:totp:pending_backup:{user_id}"
+    backup_key = f"mgmt:totp:backup:{user_id}"
+    hashes = await redis.lrange(pending_backup_key, 0, -1)
+    if used_backup_hash is not None:
+        removed = False
+        remaining = []
+        for h in hashes:
+            if not removed and h == used_backup_hash:
+                removed = True
+                continue
+            remaining.append(h)
+        hashes = remaining
+    pipe = redis.pipeline()
+    pipe.set(f"mgmt:totp:{user_id}", encrypted_secret)
+    pipe.delete(backup_key)
+    for h in hashes:
+        pipe.rpush(backup_key, h)
+    pipe.delete(f"mfa:totp:pending:{user_id}")
+    pipe.delete(pending_backup_key)
+    await pipe.execute()
 
 
 @router.post("/auth/mfa/totp/verify")
@@ -163,24 +186,23 @@ async def totp_verify(
     current_user=Depends(get_current_user),
     redis=Depends(get_redis),
 ) -> JSONResponse:
-    """Verify a 6-digit TOTP code or a backup code.
-
-    On success, marks the current session as MFA-verified (sets
-    ``mgmt:mfa:session:{sha256(jwt)}``).
-
-    Request body (JSON):
-        ``code``: the 6-digit TOTP code or a backup code string.
-
-    Returns:
-        200 ``{"verified": true}`` for TOTP codes.
-        200 ``{"verified": true, "backup_code_used": true}`` for backup codes.
-        401 for wrong codes or expired TOTP window.
-        404 if TOTP is not enrolled for this user.
-    """
-    identity, role = current_user
+    """Verify a 6-digit TOTP code or a backup code with atomic replay and lockout."""
+    identity, _role = current_user
+    if identity.startswith("token:") or request.headers.get("Authorization", "").lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="MFA endpoints require an interactive session",
+        )
     user_id = identity.removeprefix("token:")
 
-    # Parse request body
+    fail_key = f"mfa:totp:fail:{user_id}"
+    current_fails = int(await redis.get(fail_key) or 0)
+    if current_fails >= _MAX_VERIFY_FAILURES:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed MFA attempts; try again later",
+        )
+
     try:
         body = await request.json()
         code = str(body.get("code", ""))
@@ -190,61 +212,70 @@ async def totp_verify(
             detail="Request body must be JSON with a 'code' field",
         )
 
-    # Check enrollment
-    encrypted_secret = await redis.get(f"mgmt:totp:{user_id}")
-    if encrypted_secret is None:
+    pending_enc = await redis.get(f"mfa:totp:pending:{user_id}")
+    active_enc = await redis.get(f"mgmt:totp:{user_id}")
+    if pending_enc is None and active_enc is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="TOTP not enrolled for this user",
         )
 
     fernet = _get_fernet()
-    try:
-        raw_secret = fernet.decrypt(encrypted_secret.encode()).decode()
-    except InvalidToken:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="TOTP secret could not be decrypted (key rotation?)",
-        )
+    candidates: list[tuple[bool, str]] = []
+    if pending_enc is not None:
+        candidates.append((True, pending_enc))
+    if active_enc is not None:
+        candidates.append((False, active_enc))
 
-    # 1. Try TOTP verification (allow 1-step window: ±30s)
-    totp = pyotp.TOTP(raw_secret)
-    if totp.verify(code, valid_window=1):
-        # Anti-replay: reject a code that was already used within the 90-second window.
-        # mgmt:totp:used:{user_id}:{code} expires after 90s (2 × 30s step).
-        used_key = f"mgmt:totp:used:{user_id}:{code}"
-        already_used = await redis.exists(used_key)
-        if already_used:
-            logger.warning("mfa | event=totp_replay_rejected | user=%s", user_id)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid code",
-            )
-        await redis.set(used_key, "1", ex=90)
-        if token:
-            await _set_mfa_verified(redis, token)
-        logger.info("mfa | event=totp_verified | user=%s", user_id)
-        return JSONResponse(content={"verified": True})
-
-    # 2. Try backup codes — bcrypt check each stored hash
-    backup_key = f"mgmt:totp:backup:{user_id}"
-    stored_hashes = await redis.lrange(backup_key, 0, -1)
-
-    for h in stored_hashes:
+    for is_pending, enc_secret in candidates:
         try:
-            matched = _bcrypt.checkpw(code.encode(), h.encode())
-        except Exception:
-            continue
-        if matched:
-            # Consume the code (remove the matching hash, single-use)
-            await redis.lrem(backup_key, 1, h)
+            raw_secret = fernet.decrypt(enc_secret.encode()).decode()
+        except InvalidToken:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="TOTP secret could not be decrypted (key rotation?)",
+            )
+
+        if pyotp.TOTP(raw_secret).verify(code, valid_window=1):
+            used_key = f"mgmt:totp:used:{user_id}:{code}"
+            acquired = await redis.set(used_key, "1", ex=90, nx=True)
+            if not acquired:
+                await _record_failure(redis, fail_key, user_id, "totp_replay_rejected")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid code",
+                )
+            if is_pending:
+                await _promote_pending(redis, user_id, enc_secret)
+            await redis.delete(fail_key)
             if token:
                 await _set_mfa_verified(redis, token)
-            logger.info("mfa | event=backup_code_used | user=%s", user_id)
-            return JSONResponse(content={"verified": True, "backup_code_used": True})
+            logger.info("mfa | event=totp_verified | user=%s | pending=%s", user_id, is_pending)
+            return JSONResponse(content={"verified": True})
 
-    # Both checks failed
-    logger.warning("mfa | event=verify_failed | user=%s", user_id)
+        backup_key = (
+            f"mfa:totp:pending_backup:{user_id}"
+            if is_pending
+            else f"mgmt:totp:backup:{user_id}"
+        )
+        stored_hashes = await redis.lrange(backup_key, 0, -1)
+        for h in stored_hashes:
+            try:
+                matched = _bcrypt.checkpw(code.encode(), h.encode())
+            except Exception:
+                continue
+            if matched:
+                if is_pending:
+                    await _promote_pending(redis, user_id, enc_secret, used_backup_hash=h)
+                else:
+                    await redis.lrem(backup_key, 1, h)
+                await redis.delete(fail_key)
+                if token:
+                    await _set_mfa_verified(redis, token)
+                logger.info("mfa | event=backup_code_used | user=%s | pending=%s", user_id, is_pending)
+                return JSONResponse(content={"verified": True, "backup_code_used": True})
+
+    await _record_failure(redis, fail_key, user_id, "verify_failed")
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid code",

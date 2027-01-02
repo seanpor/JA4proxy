@@ -210,7 +210,9 @@ func TestReassembleClientHello_FragmentNonHandshakeLockdown(t *testing.T) {
 		t.Errorf("expected empty result under lockdown (fail closed), got %x", got1)
 	}
 
-	// Case 2: lockdown OFF (fail open — partial data returned, no block).
+	// Case 2: lockdown OFF (fail open — ALL bytes read from socket preserved,
+	// including the non-0x16 header already pulled from the stream; JA4PROXY-2027-0143 / [TLS-01]).
+	wantPreserved := append(append([]byte{}, wantPartial...), 0x17, 0x03, 0x03, 0x00, 0x00)
 	s2, cfg2 := newTestServer(t)
 	off := false
 	cfg2.Security.EnforceTLSRecord = &off
@@ -221,8 +223,8 @@ func TestReassembleClientHello_FragmentNonHandshakeLockdown(t *testing.T) {
 	if len(got2) == 0 {
 		t.Fatal("expected partial data under non-lockdown (fail open), got empty")
 	}
-	if !bytes.Equal(got2, wantPartial) {
-		t.Errorf("expected partial reassembly %x under non-lockdown, got %x", wantPartial, got2)
+	if !bytes.Equal(got2, wantPreserved) {
+		t.Errorf("expected preserved reassembly %x under non-lockdown, got %x", wantPreserved, got2)
 	}
 }
 

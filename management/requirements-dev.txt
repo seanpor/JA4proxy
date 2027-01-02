@@ -1,0 +1,7 @@
+# Dev/test dependencies for management/ (split from management/requirements.txt
+# in Phase 884c so production images carry zero test frameworks or mocks).
+# Every dependency is pinned with '==' per JA4PROXY-2026-0044.
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0
+fakeredis[aioredis]==2.42.0

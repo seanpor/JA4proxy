@@ -431,6 +431,10 @@ jobs:
           # Each entry's justification and removal condition live in the registry.
           bash scripts/pip-audit-resilient.sh -r requirements.txt --strict \
             $(grep -v '^[[:space:]]*#' .pip-audit-ignores)
+          bash scripts/pip-audit-resilient.sh -r management/requirements.txt --strict \
+            $(grep -v '^[[:space:]]*#' .pip-audit-ignores)
+          bash scripts/pip-audit-resilient.sh -r src/tarpit/requirements.txt --strict \
+            $(grep -v '^[[:space:]]*#' .pip-audit-ignores)
 
   dependency-audit-go:
     name: Go dependency audit (govulncheck)
@@ -692,3 +696,48 @@ jobs:
           P_FLAG=""
           [ -n "${COMPOSE_PROJECT_NAME:-}" ] && P_FLAG="-p $COMPOSE_PROJECT_NAME"
           docker compose $P_FLAG -f deploy/docker/docker-compose.poc.yml --env-file .env down -v --remove-orphans || true
+
+  # Phase 884c ([TEST-01]): end-to-end boot gate for docker-compose.prod.yml
+  # verifying seccomp/proxy.json, Redis ACLs, HAProxy UP, TLS 1.3 forwarding,
+  # and events:connection stream emission.
+  prod-compose-boot-changes:
+    name: Detect production compose path changes
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    if: github.event_name != 'merge_group'
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'cmd/**'
+              - 'internal/**'
+              - 'src/tarpit/**'
+              - 'go.mod'
+              - 'go.sum'
+              - 'deploy/docker/docker-compose.prod.yml'
+              - 'deploy/docker/Dockerfile.*'
+              - 'deploy/docker/redis-entrypoint.sh'
+              - 'deploy/haproxy/haproxy.cfg'
+              - 'config/seccomp/proxy.json'
+              - 'config/redis_acl.conf.template'
+              - 'config/haproxy.cfg'
+              - 'config/proxy.yml'
+              - 'scripts/smoke/test_prod_compose_boot.sh'
+
+  prod-compose-boot:
+    name: Production Compose boot smoke test (docker-compose.prod.yml)
+    needs: prod-compose-boot-changes
+    if: >
+      github.event_name != 'merge_group' &&
+      (needs.prod-compose-boot-changes.outputs.relevant == 'true' ||
+       github.event_name == 'push' || github.event_name == 'schedule')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Run docker-compose.prod.yml boot smoke test
+        run: bash scripts/smoke/test_prod_compose_boot.sh

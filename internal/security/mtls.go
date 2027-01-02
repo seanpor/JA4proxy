@@ -46,7 +46,10 @@ func (v *MTLSVerifier) Verify(certDER []byte) bool {
 			return false
 		}
 	}
-	opts := x509.VerifyOptions{Roots: v.pool}
+	opts := x509.VerifyOptions{
+		Roots:     v.pool,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
 	_, err = cert.Verify(opts)
 	return err == nil
 }

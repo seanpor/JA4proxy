@@ -103,6 +103,14 @@ def _weasyprint_available() -> bool:
         return False
 
 
+def sanitize_csv_cell(val: Any) -> str:
+    """Neutralize spreadsheet formula injection (OWASP CSV injection)."""
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 class PciDssPackBuilder:
     """Builds a PCI-DSS v4.0 evidence pack ZIP file.
 
@@ -162,30 +170,41 @@ class PciDssPackBuilder:
     async def _query_blocked_events(
         self, from_dt: datetime, to_dt: datetime
     ) -> list[dict[str, Any]]:
-        """Read all blocked events from events:connection stream in the window."""
+        """Read blocked events from events:connection in bounded COUNT=1000 pages."""
+        from ..api.routes.events import iter_stream_bounded
+
+        events = []
         try:
-            raw = await self._redis.xrange(_STREAM_KEY)
+            async for _entry_id, fields in iter_stream_bounded(self._redis, _STREAM_KEY):
+                ecs: dict[str, Any] = {}
+                raw_ev = fields.get("event")
+                if raw_ev:
+                    try:
+                        ecs = json.loads(raw_ev)
+                    except (ValueError, TypeError):
+                        ecs = {}
+                action = str(ecs.get("event.action") or fields.get("action_taken") or "")
+                if action not in ("block", "ban", "blocked"):
+                    continue
+                ts = str(ecs.get("@timestamp") or fields.get("timestamp") or "")
+                if not _ts_in_window(ts, from_dt, to_dt):
+                    continue
+                sigs = ecs.get("ja4proxy.signals")
+                if sigs is None:
+                    sigs = _parse_signals(fields)
+                events.append(
+                    {
+                        "ip": str(ecs.get("source.ip") or fields.get("ip") or ""),
+                        "ja4": str(ecs.get("ja4proxy.fingerprint.ja4") or fields.get("ja4") or ""),
+                        "risk_score": ecs.get("event.risk_score", fields.get("risk_score", "")),
+                        "action_taken": action,
+                        "timestamp": ts,
+                        "signals": sigs,
+                    }
+                )
         except Exception as exc:
             logger.warning("pack_builder | event=stream_read_error | error=%s", exc)
             return []
-
-        events = []
-        for _entry_id, fields in raw:
-            if fields.get("action_taken") != "blocked":
-                continue
-            ts = fields.get("timestamp", "")
-            if not _ts_in_window(ts, from_dt, to_dt):
-                continue
-            events.append(
-                {
-                    "ip": fields.get("ip", ""),
-                    "ja4": fields.get("ja4", ""),
-                    "risk_score": fields.get("risk_score", ""),
-                    "action_taken": fields.get("action_taken", ""),
-                    "timestamp": ts,
-                    "signals": _parse_signals(fields),
-                }
-            )
         return events
 
     async def _query_audit_entries(
@@ -196,7 +215,7 @@ class PciDssPackBuilder:
         Reads in chunks of AUDIT_LOG_CHUNK_SIZE (10k) to avoid blocking
         the event loop on large audit logs.
         """
-        entries = []
+        entries: list[dict[str, Any]] = []
         start = 0
         while True:
             try:
@@ -215,8 +234,15 @@ class PciDssPackBuilder:
                     entry = json.loads(item)
                 except json.JSONDecodeError:
                     continue
-                if not _ts_in_window(entry.get("timestamp", ""), from_dt, to_dt):
-                    return entries
+                ts_val = entry.get("timestamp", "")
+                if not _ts_in_window(ts_val, from_dt, to_dt):
+                    try:
+                        ev_dt = datetime.fromisoformat(ts_val.replace("Z", "+00:00"))
+                        if ev_dt < from_dt:
+                            return entries
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                    continue
                 entries.append(entry)
 
             if len(raw) < AUDIT_LOG_CHUNK_SIZE:
@@ -331,7 +357,7 @@ class PciDssPackBuilder:
         writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         for c in classified:
-            row = {k: c.get(k, "") for k in fieldnames}
+            row = {k: sanitize_csv_cell(c.get(k, "")) for k in fieldnames}
             writer.writerow(row)
         zf.writestr("03_attack_classification.csv", buf.getvalue())
 
@@ -416,6 +442,11 @@ class PciDssPackBuilder:
         writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         for c in changes:
-            row = {k: c.get(k, "") for k in fieldnames}
+            row = {
+                "timestamp": sanitize_csv_cell(c.get("timestamp", "")),
+                "identity": sanitize_csv_cell(c.get("identity") or c.get("actor_id") or c.get("user") or ""),
+                "action_type": sanitize_csv_cell(c.get("action_type") or c.get("action") or ""),
+                "details": sanitize_csv_cell(c.get("details") or c.get("after_value") or ""),
+            }
             writer.writerow(row)
         zf.writestr("08_configuration_change_log.csv", buf.getvalue())

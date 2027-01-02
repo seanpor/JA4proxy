@@ -229,3 +229,38 @@ func TestPubSubHandler_RunOnce_ContextCancel(t *testing.T) {
 		t.Fatal("runOnce did not exit within 3s of context cancellation")
 	}
 }
+
+func TestPubSubHMAC_V2RejectsCrossChannelStaleAndDuplicateNonce(t *testing.T) {
+	secret := []byte("v2-hmac-secret-key")
+	h := NewPubSubHandler(nil, logrus.New(), func() {}, func() {})
+	h.SetHMACSecret(string(secret))
+
+	// 1. Cross-channel replay must fail.
+	signedForBL, err := SignPubSubMessage(secret, ChannelBlacklistAdd, "bad_ja4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPubSubHMAC(secret, ChannelDialChange, signedForBL); err == nil {
+		t.Error("expected cross-channel replay to be rejected")
+	}
+
+	// 2. Stale timestamp (>60s old) must fail.
+	staleEnv := `{"type":"config:dial:change","value":"50","ts":1000,"nonce":"0123456789abcdef0123456789abcdef","signature":"deadbeef"}`
+	if err := verifyPubSubHMAC(secret, ChannelDialChange, staleEnv); err == nil {
+		t.Error("expected stale timestamp envelope to be rejected")
+	}
+
+	// 3. Duplicate nonce must be accepted once and rejected on replay.
+	var calls atomic.Int32
+	h2 := NewPubSubHandler(nil, logrus.New(), func() { calls.Add(1) }, func() {})
+	h2.SetHMACSecret(string(secret))
+	valid, err := SignPubSubMessage(secret, ChannelDialChange, "50")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2.handleMessage(&goredis.Message{Channel: ChannelDialChange, Payload: valid})
+	h2.handleMessage(&goredis.Message{Channel: ChannelDialChange, Payload: valid})
+	if calls.Load() != 1 {
+		t.Fatalf("duplicate nonce replay accepted: calls=%d, want 1", calls.Load())
+	}
+}

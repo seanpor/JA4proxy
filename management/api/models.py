@@ -154,8 +154,17 @@ class BanList(BaseModel):
 class BanCreateRequest(BaseModel):
     """Body for POST /api/v1/bans/{ip}."""
 
-    ttl: int = Field(3600, ge=1, description="TTL in seconds (default 3600)")
+    ttl: int = Field(
+        3600,
+        ge=1,
+        le=86400 * 30,
+        description="TTL in seconds (default 3600, max 30 days)",
+    )
     reason: str = Field("manual", min_length=1, max_length=256)
+    allow_private: bool = Field(
+        False,
+        description="Set true to allow banning private/RFC1918 addresses.",
+    )
 
 
 class BanCreateResponse(BaseModel):

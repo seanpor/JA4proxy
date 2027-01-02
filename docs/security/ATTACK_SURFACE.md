@@ -22,12 +22,12 @@ Total Endpoints Discovered: **113**
 | `GET` | `/api/v1/attack/top` | `top_attackers` | `auditor` | Top attacking IPs in the last window_seconds, sorted by max risk score. |
 | `GET` | `/api/v1/attack/top-fingerprints` | `top_fingerprints` | `auditor` | Top JA4 fingerprints active in the last 5 minutes, with botnet signal. |
 | `GET` | `/api/v1/audit` | `get_audit_log` | `auditor` | Return management audit log entries with optional filters and format control. |
-| `GET` | `/api/v1/bans` | `list_bans` | `auditor` | List all active bans by scanning ban:* keys. |
-| `POST` | `/api/v1/bans` | `create_ban_cidr` | `operator` | Ban an IP address or CIDR range. |
-| `DELETE` | `/api/v1/bans/{ip:path}` | `lift_ban` | `operator` | Lift (remove) a ban for the given IP address. |
+| `GET` | `/api/v1/bans` | `list_bans` | `auditor` | List all active single-IP and CIDR bans. |
+| `POST` | `/api/v1/bans` | `create_ban_cidr` | `operator` | Ban an IP address or CIDR range using O(1) native storage. |
+| `DELETE` | `/api/v1/bans/{ip:path}` | `lift_ban` | `operator` | Lift (remove) a single-IP or CIDR ban. |
 | `PATCH` | `/api/v1/bans/{ip:path}` | `extend_ban` | `operator` | Extend an active ban's TTL by the given number of seconds. |
-| `POST` | `/api/v1/bans/{ip:path}` | `create_ban` | `operator` | Create a ban for the given IP address. |
-| `DELETE` | `/api/v1/compliance/dsar/{ip:path}` | `dsar_erase` | `admin` | GDPR Article 17 — Right to Erasure. |
+| `POST` | `/api/v1/bans/{ip:path}` | `create_ban` | `operator` | Create a ban for a single validated IP address. |
+| `DELETE` | `/api/v1/compliance/dsar/{ip:path}` | `dsar_erase` | `admin` | GDPR Article 17 — Right to Erasure (Phase 883a, [PRIV-01]). |
 | `GET` | `/api/v1/compliance/dsar/{ip:path}` | `dsar_export` | `auditor` | GDPR Article 15 — Data Subject Access Request export. |
 | `POST` | `/api/v1/compliance/pci-dss-pack` | `generate_pci_dss_pack` | `auditor` | Generate and download the PCI-DSS v4.0 evidence pack as a ZIP file. |
 | `POST` | `/api/v1/compliance/purge-expired` | `run_purge` | `admin` | Run the GDPR data retention purge immediately. |
@@ -50,8 +50,8 @@ Total Endpoints Discovered: **113**
 | `GET` | `/api/v1/health` | `health` | `public` | Return system health status. |
 | `GET` | `/api/v1/health/deep` | `health_deep` | `auditor` | Deep health check — verifies Redis connectivity and returns latency. |
 | `GET` | `/api/v1/health/ui` | `ui_health` | `auditor` | Report aggregate and per-panel health across all console partials. |
-| `POST` | `/api/v1/intelligence/dismiss/{finding_id}` | `dismiss_finding` | `public` | Dismiss an analytics finding. |
-| `POST` | `/api/v1/intelligence/mark-fp/{finding_id}` | `mark_finding_fp` | `public` | Mark an analytics finding as a false positive. |
+| `POST` | `/api/v1/intelligence/dismiss/{finding_id}` | `dismiss_finding` | `analyst` | Dismiss an analytics finding. |
+| `POST` | `/api/v1/intelligence/mark-fp/{finding_id}` | `mark_finding_fp` | `analyst` | Mark an analytics finding as a false positive. |
 | `GET` | `/api/v1/ip/{ip:path}/profile` | `get_ip_profile` | `analyst` | Aggregate profile for a source IP from the live event stream. |
 | `DELETE` | `/api/v1/ip/{ip}/offense` | `reset_offense_count` | `admin` | Reset the offense counter for an IP. Admin + MFA required. |
 | `GET` | `/api/v1/ip/{ip}/offense` | `get_offense_count` | `auditor` | Return current offense count and ban status for an IP. |
@@ -91,19 +91,19 @@ Total Endpoints Discovered: **113**
 | `POST` | `/api/v1/threat-intel/feeds/{feed_id}/poll` | `trigger_poll` | `operator` | Ask the runner to poll a feed right now. |
 | `GET` | `/api/v1/tls-health` | `tls_health` | `public` | Return TLS certificate expiry information. |
 | `GET` | `/api/v1/tokens` | `list_tokens` | `public` | List all tokens (metadata only — no hash, no plaintext). |
-| `POST` | `/api/v1/tokens` | `create_token` | `public` | Create a new bearer token.  The plaintext is returned exactly once. |
+| `POST` | `/api/v1/tokens` | `create_token` | `public` | Create a new O(1)-indexed bearer token (``ja4p_<id>_<secret>``). |
 | `DELETE` | `/api/v1/tokens/{token_id}` | `delete_token` | `public` | Revoke a token.  Idempotent — returns 204 even if token did not exist. |
 | `GET` | `/api/v1/tokens/{token_id}` | `get_token` | `public` | Inspect a single token by ID (no hash, no plaintext). |
 | `POST` | `/api/v1/tokens/{token_id}/rotate` | `rotate_token` | `public` | Replace an existing token with a new one. |
-| `POST` | `/api/v1/triage/dismiss/{ip}` | `triage_dismiss` | `public` | Dismiss an IP from the triage queue for 4 hours. |
+| `POST` | `/api/v1/triage/dismiss/{ip}` | `triage_dismiss` | `analyst` | Dismiss an IP from the triage queue for 4 hours. |
 | `GET` | `/api/v1/webhooks` | `list_webhooks` | `auditor` | Return all webhook subscriptions (no secrets). |
 | `POST` | `/api/v1/webhooks` | `create_webhook` | `operator` | Create a new webhook subscription. |
 | `DELETE` | `/api/v1/webhooks/{webhook_id}` | `delete_webhook` | `operator` | Delete a webhook subscription. |
 | `GET` | `/api/v1/webhooks/{webhook_id}` | `get_webhook` | `auditor` | Return a single webhook by ID (no secrets). |
 | `PUT` | `/api/v1/webhooks/{webhook_id}` | `update_webhook` | `operator` | Update an existing webhook in-place. |
 | `GET` | `/audit` | `audit_page` | `public` | Render the audit log page. |
-| `GET` | `/auth/mfa/totp/setup` | `totp_setup` | `public` | Enroll TOTP for the current user. |
-| `POST` | `/auth/mfa/totp/verify` | `totp_verify` | `public` | Verify a 6-digit TOTP code or a backup code. |
+| `POST` | `/auth/mfa/totp/setup` | `totp_setup` | `public` | Begin TOTP enrollment for the current user. |
+| `POST` | `/auth/mfa/totp/verify` | `totp_verify` | `public` | Verify a 6-digit TOTP code or a backup code with atomic replay and lockout. |
 | `POST` | `/auth/mfa/webauthn/auth/begin` | `webauthn_auth_begin` | `public` | Generate a WebAuthn authentication challenge. |
 | `POST` | `/auth/mfa/webauthn/auth/complete` | `webauthn_auth_complete` | `public` | Verify a WebAuthn assertion and mark the session as MFA-verified. |
 | `GET` | `/auth/mfa/webauthn/credentials` | `webauthn_list_credentials` | `public` | List all WebAuthn credential IDs enrolled for the authenticated user. |

@@ -15,14 +15,14 @@ import (
 // 2. Erroneous inputs return expected errors (ErrTruncated, ErrNotTLS, ErrNotClientHello, etc.).
 // 3. Valid inputs produce well-formed ClientHelloInfo and valid JA4 fingerprints.
 // 4. Edge cases match specific behavioral invariants:
-//    - 0-byte input -> ErrTruncated
-//    - Truncated record header (< 5 bytes) -> ErrTruncated
-//    - Truncated ClientHello -> ErrTruncated
-//    - Max length SNI (255 chars) -> parsed cleanly without overflow, valid JA4 computed
-//    - SNI with null byte -> parsed cleanly without crash, null byte preserved/handled safely
-//    - Duplicate extension types -> sorted and handled per JA4 spec without deduplication bugs
-//    - All GREASE ciphers -> filtered out of cipher list per JA4 spec (resulting in 00 ciphers)
-//    - Old TLS versions (SSL 3.0 / TLS 1.0) -> parsed cleanly with correct version indicator
+//   - 0-byte input -> ErrTruncated
+//   - Truncated record header (< 5 bytes) -> ErrTruncated
+//   - Truncated ClientHello -> ErrTruncated
+//   - Max length SNI (255 chars) -> parsed cleanly without overflow, valid JA4 computed
+//   - SNI with null byte -> parsed cleanly without crash, null byte preserved/handled safely
+//   - Duplicate extension types -> sorted and handled per JA4 spec without deduplication bugs
+//   - All GREASE ciphers -> filtered out of cipher list per JA4 spec (resulting in 00 ciphers)
+//   - Old TLS versions (SSL 3.0 / TLS 1.0) -> parsed cleanly with correct version indicator
 func TestAdversarialCorpus_Parity(t *testing.T) {
 	adversarialDir := "testdata/adversarial"
 	entries, err := os.ReadDir(adversarialDir)

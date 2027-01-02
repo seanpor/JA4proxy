@@ -82,13 +82,21 @@ async def _read_top_threats(redis, window_seconds: int = 3600) -> list[dict]:
         return []
     ip_scores: dict[str, float] = {}
     for _entry_id, fields in entries:
-        ip = fields.get(b"client_ip", fields.get("client_ip", b"")).decode() if isinstance(
-            fields.get(b"client_ip", fields.get("client_ip", "")), bytes
-        ) else fields.get("client_ip", "")
-        score_raw = fields.get(b"risk_score", fields.get("risk_score", b"0"))
+        raw_ev = fields.get(b"event", fields.get("event"))
+        ecs: dict[str, Any] = {}
+        if raw_ev:
+            try:
+                ecs = json.loads(raw_ev.decode() if isinstance(raw_ev, bytes) else raw_ev)
+            except (ValueError, TypeError, AttributeError):
+                ecs = {}
+        ip_raw = ecs.get("source.ip") or fields.get(b"client_ip", fields.get("client_ip", ""))
+        ip = ip_raw.decode() if isinstance(ip_raw, bytes) else str(ip_raw or "")
+        score_raw = ecs.get("event.risk_score")
+        if score_raw is None:
+            score_raw = fields.get(b"risk_score", fields.get("risk_score", 0))
         try:
             score = float(score_raw.decode() if isinstance(score_raw, bytes) else score_raw)
-        except (ValueError, AttributeError):
+        except (ValueError, TypeError, AttributeError):
             score = 0.0
         if ip:
             ip_scores[ip] = max(ip_scores.get(ip, 0.0), score)

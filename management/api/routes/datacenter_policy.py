@@ -125,7 +125,8 @@ async def update_datacenter_policy(
     old_raw = await redis.get(_REDIS_KEY)
     old_policy = json.loads(old_raw) if old_raw else dict(_DEFAULT_POLICY)
 
-    exceptions = body.exceptions if body.exceptions is not None else old_policy.get("exceptions", [])
+    raw_exceptions = body.exceptions if body.exceptions is not None else old_policy.get("exceptions", [])
+    exceptions: list[int] = list(raw_exceptions) if isinstance(raw_exceptions, list) else []
     log_actions = body.log_actions if body.log_actions is not None else old_policy.get("log_actions", True)
 
     new_policy = {

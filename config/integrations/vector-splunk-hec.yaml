@@ -33,12 +33,18 @@ transforms:
     type: remap
     inputs: ["proxy_stdout"]
     source: |
-      # Parse the raw JSON line emitted by JA4proxy
-      . = parse_json!(string!(.message))
+      # Parse the raw JSON line emitted by JA4proxy safely (no panicking parse_json!)
+      raw_msg, merr = string(.message)
+      if merr != null { abort }
+      parsed, perr = parse_json(raw_msg)
+      if perr != null { abort }
+      . = parsed
 
       # Splunk HEC expects `time` as a Unix epoch float, not ISO-8601.
-      # @timestamp arrives as "2026-04-07T10:00:00.000Z"
-      .time = to_unix_timestamp(parse_timestamp!(.["@timestamp"], format: "%+"), unit: "seconds")
+      ts_val, terr = parse_timestamp(.["@timestamp"], format: "%+")
+      if terr == null {
+        .time = to_unix_timestamp(ts_val, unit: "seconds")
+      }
       del(.["@timestamp"])
 
       # HEC metadata fields (not stored in the event body)

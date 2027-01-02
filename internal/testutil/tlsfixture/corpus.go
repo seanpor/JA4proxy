@@ -12,6 +12,7 @@ type CorpusEntry struct {
 	Raw     []byte
 	WantJA4 string
 }
+
 // Corpus loads ClientHello binary fixtures from tests/fixtures/clienthello.
 func Corpus(t testing.TB) []CorpusEntry {
 	basePath := filepath.Join("tests", "fixtures", "clienthello")

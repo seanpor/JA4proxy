@@ -22,7 +22,8 @@ func ParseClientHelloFeatures(body []byte) (*ClientHelloFeatures, error) {
 	features := &ClientHelloFeatures{}
 	off := 0
 
-	// client_version (2 bytes) — skip
+	// client_version (2 bytes)
+	features.LegacyVersion = uint16(body[0])<<8 | uint16(body[1])
 	off += 2
 
 	// random (32 bytes) — skip
@@ -42,6 +43,15 @@ func ParseClientHelloFeatures(body []byte) (*ClientHelloFeatures, error) {
 	}
 	cipherSuitesLen := int(body[off])<<8 | int(body[off+1])
 	off += 2
+	if cipherSuitesLen%2 != 0 || off+cipherSuitesLen > len(body) {
+		return nil, fmt.Errorf("tls: truncated or invalid cipher suites length %d", cipherSuitesLen)
+	}
+	if cipherSuitesLen > 0 {
+		features.CipherSuites = make([]uint16, cipherSuitesLen/2)
+		for i := 0; i < cipherSuitesLen; i += 2 {
+			features.CipherSuites[i/2] = uint16(body[off+i])<<8 | uint16(body[off+i+1])
+		}
+	}
 	off += cipherSuitesLen
 
 	// compression_methods_length (1 byte) + compression_methods
@@ -81,6 +91,7 @@ func ParseClientHelloFeatures(body []byte) (*ClientHelloFeatures, error) {
 
 		switch extType {
 		case 0x0000: // server_name (SNI)
+			features.SNIPresent = true
 			features.SNI = parseSNI(body[off : off+extLen])
 		case 0x000d: // signature_algorithms
 			features.SignatureAlgorithms = parseSignatureAlgorithms(body[off : off+extLen])

@@ -61,7 +61,7 @@
 
 </div>
 
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 (function() {
   // Update SSE connection indicator
   var indicator = document.getElementById('sse-indicator');

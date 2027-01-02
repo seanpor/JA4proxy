@@ -1,7 +1,3 @@
 package sync
 
-import "testing"
-
-func TestSyncAgent_IntegrityKeyPermissions(t *testing.T) {
-	t.Skip("Stub — regression test pending (JA4PROXY-2026-0071)")
-}
+// Tests live in agent_loop_test.go (Phase 879d un-skipped JA4PROXY-2026-0071).

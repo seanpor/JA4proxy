@@ -55,7 +55,10 @@ render_var() {
     # silently corrupt a secret value containing a literal backslash --
     # ENVIRON values are not escape-processed. `key` is a fixed, code-defined
     # placeholder string (never secret-derived), so -v is fine for it.
-    REDIS_ACL_SECRET_VALUE=$(cat "$secret_file") \
+    # Split command substitution onto its own statement so `set -e` fails closed
+    # if the secret file is unreadable (inline `VAR=$(cmd) awk` masks non-zero exits).
+    secret_val=$(cat "$secret_file")
+    REDIS_ACL_SECRET_VALUE="$secret_val" \
       awk -v key="\${${var_name}}" '
         {
             out = ""

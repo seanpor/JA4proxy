@@ -60,7 +60,10 @@ func (s *Server) EmitConnectionEvent(
 	backendHost string,
 	phase EventPhase,
 ) {
-	if s.Dispatcher == nil || connCtx == nil || result == nil {
+	// Phase 882a ([OBS-01]): always emit events:connection regardless of
+	// s.Dispatcher (webhooks.enabled defaults to false, so gating on
+	// s.Dispatcher blinded Analytics, SSE, Connections, and Compliance).
+	if connCtx == nil || result == nil {
 		return
 	}
 	ecsFields := map[string]interface{}{
@@ -116,15 +119,18 @@ func (s *Server) StartStreamEventWorkers(ctx context.Context) {
 	if s.StreamEventQueue == nil {
 		return
 	}
-	workers := s.Cfg.Webhooks.StreamWorkers
+	s.Mu.RLock()
+	cfg := s.Cfg
+	s.Mu.RUnlock()
+	workers := cfg.Webhooks.StreamWorkers
 	if workers <= 0 {
 		workers = 4
 	}
-	timeout := time.Duration(s.Cfg.Webhooks.StreamWriteTimeoutSeconds * float64(time.Second))
+	timeout := time.Duration(cfg.Webhooks.StreamWriteTimeoutSeconds * float64(time.Second))
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	streamKey := s.Cfg.Webhooks.StreamKey
+	streamKey := cfg.Webhooks.StreamKey
 	if streamKey == "" {
 		streamKey = "events:connection"
 	}
@@ -145,7 +151,10 @@ func (s *Server) StreamEventWorker(ctx context.Context, streamKey string, timeou
 			metrics.StreamEventQueueDepth.Set(float64(len(s.StreamEventQueue)))
 			writeCtx, cancel := context.WithTimeout(ctx, timeout)
 			values := map[string]interface{}{"event": string(event)}
-			if mac := SignStreamEvent(s.StreamHMACSecret, event); mac != "" {
+			s.Mu.RLock()
+			secret := s.StreamHMACSecret
+			s.Mu.RUnlock()
+			if mac := SignStreamEvent(secret, event); mac != "" {
 				values["hmac"] = mac
 			}
 			var err error

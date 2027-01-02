@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,7 @@ type Server struct {
 	Log        *logrus.Logger
 	Pipeline   *security.Pipeline
 	Redis      *redisclient.Client
+	PubSub     *redisclient.PubSubHandler
 	GeoIP      *geoip2.Reader
 	Dispatcher *webhook.Dispatcher
 
@@ -49,6 +51,13 @@ type Server struct {
 	geoIPMu sync.RWMutex
 
 	AcceptSem chan struct{}
+	TarpitSem chan struct{}
+	egressIdx atomic.Uint64
+	draining  atomic.Bool
+
+	healthDeepMu     sync.Mutex
+	healthDeepCache  []byte
+	healthDeepExpiry time.Time
 
 	TarpitConcurrent int
 	TarpitPerIP      map[string]int
@@ -112,6 +121,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	redisCfg := redisclient.Config{
 		Host:             cfg.Redis.Host,
 		Port:             cfg.Redis.Port.Int(),
+		UnixSocketPath:   cfg.Redis.UnixSocketPath,
 		MasterName:       cfg.Redis.MasterName,
 		Sentinels:        cfg.Redis.Sentinels,
 		DB:               cfg.Redis.DB,
@@ -123,19 +133,22 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	}
 	rc := redisclient.New(redisCfg, log)
 
-	if cfg.Sync.DCID != "" {
+	if cfg.Sync.DCID != "" && os.Getenv("JA4PROXY_ENABLE_SYNC") == "true" {
 		syncStream := fmt.Sprintf("ja4proxy:dc:%s:sync:out", cfg.Sync.DCID)
 		rc.EnableSync(syncStream)
 	}
 
 	pipelineCfg := BuildPipelineConfig(cfg)
 	p := security.NewPipeline(pipelineCfg, rc, log)
+	if rc != nil {
+		rc.SetCircuitGate(p.CircuitBreakerAllow)
+	}
 
 	// Phase 875c: open GeoIP and run the country-rule fail-closed check BEFORE
 	// spawning background work, so an aborted cold start leaks nothing.
 	var geoReader *geoip2.Reader
 	if cfg.GeoIP.DBPath != "" {
-		if reader, err := geoip2.Open(cfg.GeoIP.DBPath); err == nil {
+		if reader, err := OpenGeoIPDatabase(cfg.GeoIP.DBPath, log); err == nil {
 			geoReader = reader
 		} else if log != nil {
 			log.WithError(err).Warn("proxy: failed to open GeoIP DB; country lookup disabled")
@@ -150,7 +163,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		SeedSecurityLists(ctx, rc, cfg)
-		LoadSecurityLists(ctx, rc, p)
+		LoadSecurityListsWithConfig(ctx, rc, p, cfg)
 	}()
 
 	maxConns := cfg.Proxy.MaxConnections
@@ -195,6 +208,7 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 	hostname, _ := os.Hostname()
 	derivedID := DeriveNodeID(hostname)
 
+	initialTrusted := config.BuildTrustedCIDRs(cfg)
 	srv := &Server{
 		Cfg:              cfg,
 		CfgPath:          cfgPath,
@@ -204,8 +218,9 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		GeoIP:            geoReader,
 		Dispatcher:       disp,
 		AcceptSem:        make(chan struct{}, maxConns),
+		TarpitSem:        make(chan struct{}, effectiveTarpitCap(cfg)),
 		TarpitPerIP:      make(map[string]int),
-		TrustedCIDRs:     cfg.TrustedUpstreamSources.StaticCIDRs,
+		TrustedCIDRs:     initialTrusted,
 		HealthState:      health.New(health.Config{FailThreshold: 3}),
 		StreamEventQueue: eventQueue,
 		StreamHMACSecret: cfg.Webhooks.StreamHMACSecret,
@@ -221,11 +236,50 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		dispatcher:       disp,
 		acceptSem:        make(chan struct{}, maxConns),
 		tarpitPerIP:      make(map[string]int),
-		trustedCIDRs:     cfg.TrustedUpstreamSources.StaticCIDRs,
+		trustedCIDRs:     initialTrusted,
 		healthState:      health.New(health.Config{FailThreshold: 3}),
 		streamEventQueue: eventQueue,
 		streamHMACSecret: cfg.Webhooks.StreamHMACSecret,
 		nodeID:           derivedID,
+	}
+
+	// Phase 879b ([STATE-02]): wire PubSubHandler for instant dial, ban, and
+	// security-list updates (started in Serve).
+	if rc != nil {
+		ps := redisclient.NewPubSubHandler(
+			rc,
+			log,
+			func() { _ = srv.Reload() },
+			func() {
+				srv.Mu.RLock()
+				cur := srv.Cfg
+				srv.Mu.RUnlock()
+				LoadSecurityListsWithConfig(context.Background(), srv.Redis, srv.Pipeline, cur)
+			},
+		)
+		ps.SetHMACSecret(cfg.Redis.PubSubHMACSecret)
+		ps.OnDialChange = func(val string) {
+			if d, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
+				srv.Pipeline.SetCachedDial(d)
+			} else {
+				srv.Pipeline.SetCachedDial(srv.Redis.GetDial(context.Background()))
+			}
+		}
+		ps.OnBanChange = func(val string) {
+			val = strings.TrimSpace(val)
+			if strings.HasPrefix(val, "del:") {
+				srv.Pipeline.DeleteLocalBan(strings.TrimPrefix(val, "del:"))
+				return
+			}
+			if idx := strings.IndexByte(val, '='); idx > 0 {
+				srv.Pipeline.SetLocalBan(val[:idx], val[idx+1:], 0)
+				return
+			}
+			if val != "" {
+				srv.Pipeline.SetLocalBan(val, "manual", 0)
+			}
+		}
+		srv.PubSub = ps
 	}
 
 	go func() {
@@ -260,6 +314,11 @@ func (s *Server) Start(ctx context.Context) error {
 }
 
 func (s *Server) Serve(ctx context.Context) {
+	s.Mu.RLock()
+	cfg := s.Cfg
+	s.Mu.RUnlock()
+
+	var bgWG sync.WaitGroup
 	// Phase 875c (PHASE_875.md :276): start the async scoring workers — and
 	// the bounded beaconing/audit/enrichment workers — bound to the serve
 	// context. OnScored was registered by NewWithConfigPath. Nothing else in
@@ -269,11 +328,31 @@ func (s *Server) Serve(ctx context.Context) {
 	if s.Pipeline != nil {
 		s.Pipeline.StartBackgroundWorkers(ctx)
 	}
+	if s.PubSub != nil {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			s.PubSub.Run(ctx)
+		}()
+	}
+	if s.Dispatcher != nil {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			s.Dispatcher.Run(ctx)
+		}()
+	}
 	s.StartStreamEventWorkers(ctx)
-	go s.StartIntegrityWorker(ctx)
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		s.StartIntegrityWorker(ctx)
+	}()
 
 	if s.Redis != nil {
+		bgWG.Add(1)
 		go func() {
+			defer bgWG.Done()
 			hostname, _ := os.Hostname()
 			key := "proxy:heartbeat:" + hostname
 			t := time.NewTicker(60 * time.Second)
@@ -282,7 +361,9 @@ func (s *Server) Serve(ctx context.Context) {
 			for {
 				select {
 				case <-ctx.Done():
-					s.Redis.Raw().Del(context.Background(), key)
+					delCtx, delCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					s.Redis.Raw().Del(delCtx, key)
+					delCancel()
 					return
 				case <-t.C:
 					s.Redis.Set(ctx, key, fmt.Sprintf("%d", time.Now().Unix()), 90*time.Second)
@@ -291,41 +372,56 @@ func (s *Server) Serve(ctx context.Context) {
 		}()
 	}
 
-	if s.Cfg.Metrics.Enabled {
+	if cfg.Metrics.Enabled {
+		bgWG.Add(1)
 		go func() {
-			mux := http.NewServeMux()
-			mux.Handle("/metrics", promhttp.Handler())
-			mux.HandleFunc("/health", s.HandleHealth)
-			mux.HandleFunc("/health/deep", s.HandleHealthDeep)
-			mux.HandleFunc("/metrics/summary", s.HandleMetricsSummary)
-			var handler http.Handler = mux
-			if s.Cfg.Metrics.RateLimitRPS > 0 {
-				limiter := NewMetricsRateLimiter(s.Cfg.Metrics.RateLimitRPS, s.Cfg.Metrics.RateLimitBurst)
-				handler = MetricsRateLimitMiddleware(handler, limiter, s.Log)
+			defer bgWG.Done()
+			authedMux := http.NewServeMux()
+			authedMux.Handle("/metrics", promhttp.Handler())
+			authedMux.HandleFunc("/health", s.HandleHealth)
+			authedMux.HandleFunc("/health/deep", s.HandleHealthDeep)
+			authedMux.HandleFunc("/metrics/summary", s.HandleMetricsSummary)
+			var authedHandler http.Handler = authedMux
+			if cfg.Metrics.RateLimitRPS > 0 {
+				limiter := NewMetricsRateLimiter(cfg.Metrics.RateLimitRPS, cfg.Metrics.RateLimitBurst)
+				authedHandler = MetricsRateLimitMiddleware(authedHandler, limiter, s.Log)
 			}
-			handler = MetricsAuthMiddleware(handler, s.Cfg.Metrics.AuthToken)
-			bindHost := s.Cfg.Metrics.BindHost
+			// Auth strictly wraps rate limiting so unauthenticated floods never
+			// exhaust the limiter and lock out authenticated Prometheus scrapes.
+			authedHandler = MetricsAuthMiddleware(authedHandler, cfg.Metrics.AuthToken)
+
+			rootMux := http.NewServeMux()
+			rootMux.HandleFunc("/livez", s.HandleLivez)
+			rootMux.HandleFunc("/readyz", s.HandleReadyz)
+			rootMux.Handle("/", authedHandler)
+			handler := rootMux
+			bindHost := cfg.Metrics.BindHost
 			if bindHost == "" {
 				bindHost = "127.0.0.1"
 			}
-			addr := fmt.Sprintf("%s:%d", bindHost, s.Cfg.Metrics.Port.Int())
+			addr := fmt.Sprintf("%s:%d", bindHost, cfg.Metrics.Port.Int())
 			if s.Log != nil {
 				s.Log.WithField("addr", addr).Info("proxy: metrics server listening")
 			}
 			srv := &http.Server{Addr: addr, Handler: handler, ReadTimeout: 10 * time.Second}
+			shutdownDone := make(chan struct{})
 			go func() {
+				defer close(shutdownDone)
 				<-ctx.Done()
-				if err := srv.Shutdown(context.Background()); err != nil && s.Log != nil {
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := srv.Shutdown(shutdownCtx); err != nil && s.Log != nil {
 					s.Log.WithError(err).Warn("metrics server shutdown error")
 				}
 			}()
 			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed && s.Log != nil {
 				s.Log.WithError(err).Warn("metrics server error")
 			}
+			<-shutdownDone
 		}()
 	}
 
-	addr := fmt.Sprintf("%s:%d", s.Cfg.Proxy.BindHost, s.Cfg.Proxy.BindPort.Int())
+	addr := fmt.Sprintf("%s:%d", cfg.Proxy.BindHost, cfg.Proxy.BindPort.Int())
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		if s.Log != nil {
@@ -338,6 +434,7 @@ func (s *Server) Serve(ctx context.Context) {
 	}
 
 	_ = s.ServeListener(ctx, ln)
+	bgWG.Wait()
 }
 
 func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
@@ -365,7 +462,13 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 		atomic.AddInt64(&s.ActiveConns, 1)
 		atomic.AddInt64(&s.activeConns, 1)
 		go func() {
-			defer func() { <-s.AcceptSem }()
+			var released atomic.Bool
+			releaseAccept := func() {
+				if released.CompareAndSwap(false, true) {
+					<-s.AcceptSem
+				}
+			}
+			defer releaseAccept()
 			defer func() {
 				if r := recover(); r != nil {
 					if s.Log != nil {
@@ -374,7 +477,7 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 					metrics.HandlerPanicsTotal.Inc()
 				}
 			}()
-			s.HandleConn(ctx, conn)
+			s.HandleConnWithRelease(ctx, conn, releaseAccept)
 		}()
 	}
 }
@@ -400,6 +503,28 @@ func (s *Server) AdmitConn(conn net.Conn) bool {
 	}
 }
 
+// TryAcquireAccept performs a non-blocking reservation on AcceptSem for
+// callers (such as tarpit overflow-to-allow) that previously released their
+// slot and need to re-admit before forwarding. Returns an idempotent release
+// function and true on success.
+func (s *Server) TryAcquireAccept() (func(), bool) {
+	if s.AcceptSem == nil {
+		return func() {}, true
+	}
+	select {
+	case s.AcceptSem <- struct{}{}:
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				<-s.AcceptSem
+			})
+		}, true
+	default:
+		metrics.ConnectionErrorsTotal.WithLabelValues("accept_overflow").Inc()
+		return nil, false
+	}
+}
+
 // LookupCountry resolves the ISO-3166 alpha-2 country code for ip using the
 // loaded GeoIP database. It takes geoIPMu.RLock so a concurrent Reload cannot
 // swap the reader out from under the lookup. Returns ("", nil) when no GeoIP
@@ -419,6 +544,10 @@ func (s *Server) LookupCountry(ip net.IP) string {
 }
 
 func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
+	s.HandleConnWithRelease(ctx, clientConn, nil)
+}
+
+func (s *Server) HandleConnWithRelease(ctx context.Context, clientConn net.Conn, releaseAccept func()) {
 	s.Mu.RLock()
 	cfg := s.Cfg
 	s.Mu.RUnlock()
@@ -461,14 +590,19 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 	if cfg.Proxy.ProxyProtocol {
 		data = s.ReassembleProxyHeader(clientConn, data, buf)
 		socketIP, _ := RemoteIP(clientConn)
-		trusted := proxypkg.IsTrustedProxySourceCIDRs(socketIP, s.GetTrustedCIDRs())
+		trusted := cfg.UpstreamTrustEnabled() && proxypkg.IsTrustedProxySourceCIDRs(socketIP, s.GetTrustedCIDRs())
 		stripped := false
 		if realIP, ok, hdrLen := proxypkg.ReadProxyProtocolV2WithLength(data); ok {
 			if trusted && realIP != "" {
 				connCtx.ClientIP = realIP
 				connCtx.ParsedIP = net.ParseIP(realIP)
+			} else if !trusted {
+				metrics.ProxyProtocolUntrustedTotal.Inc()
+				metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
+				if s.Log != nil {
+					s.Log.WithField("remote", socketIP).Warn("proxy: untrusted PROXY v2 header stripped")
+				}
 			}
-			metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
 			// JA4PROXY-2026-0135: compact the remainder back to buf[0] so the
 			// stripped header bytes are not re-prepended by downstream
 			// buf-offset arithmetic (ReassembleClientHello reads into
@@ -480,8 +614,13 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 			if trusted && realIP != "" {
 				connCtx.ClientIP = realIP
 				connCtx.ParsedIP = net.ParseIP(realIP)
+			} else if !trusted {
+				metrics.ProxyProtocolUntrustedTotal.Inc()
+				metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
+				if s.Log != nil {
+					s.Log.WithField("remote", socketIP).Warn("proxy: untrusted PROXY v1 header stripped")
+				}
 			}
-			metrics.ProxyProtocolParserEvents.WithLabelValues("spoof_stripped").Inc()
 			if idx := strings.Index(string(data), "\r\n"); idx != -1 {
 				// JA4PROXY-2026-0135: compact the remainder back to buf[0]
 				// (same rationale as the v2 strip above).
@@ -592,7 +731,24 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 		helloInfo, parseErr := tlsparse.ParseClientHello(data)
 		if parseErr == nil {
 			PopulateTLSFingerprints(connCtx, helloInfo)
+		} else {
+			metrics.TLSParseErrorsTotal.WithLabelValues(classifyTLSParseError(parseErr)).Inc()
 		}
+	}
+
+	// Phase 878a: track TCPAnalyzer lifecycle counters in Redis (concurrent,
+	// session resumption, return visitor) using the immutable post-PROXY IP so
+	// panics or early returns always decrement concurrent:<ip>.
+	connStart := time.Now()
+	trackedIP := connCtx.ClientIP
+	recordSession := cfg.TCPAnalyzer.Enabled && cfg.TCPAnalyzer.SessionResumptionEnabled
+	recordRV := cfg.TCPAnalyzer.Enabled && cfg.TCPAnalyzer.ReturnVisitorEnabled
+	connAllowed := false
+	if s.Redis != nil && trackedIP != "" && (cfg.TCPAnalyzer.Enabled || cfg.TCPAnalyzer.ConcurrencyEnabled) {
+		s.Redis.RecordConnOpen(ctx, trackedIP)
+		defer func() {
+			s.Redis.RecordConnClose(context.Background(), trackedIP, recordSession, connCtx.SessionResumed, recordRV, connAllowed)
+		}()
 	}
 
 	// JA4PROXY-2026-0114: Deep-copy initialData and return 32KB buffer to BufferPool early.
@@ -605,6 +761,8 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 	startPipeline := time.Now()
 	result := s.Pipeline.Process(ctx, connCtx)
 	metrics.PipelineDurationSeconds.Observe(time.Since(startPipeline).Seconds())
+	connAllowed = result.Action == "allow" || result.Action == "flag"
+	_ = connStart
 
 	metrics.ConnectionsTotal.WithLabelValues(result.Action).Inc()
 	metrics.RiskScore.Observe(float64(result.Score))
@@ -645,6 +803,11 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 	case "allow", "flag", "rate_limit":
 		s.Forward(clientConn, initialData, connCtx.ClientIP, connCtx.ClientPort)
 	case "tarpit":
+		// Release AcceptSem before holding the socket in Tarpit so tarpitted
+		// bots can never starve legitimate traffic (Phase 880a, [MEM-01]).
+		if releaseAccept != nil {
+			releaseAccept()
+		}
 		s.Tarpit(clientConn, initialData, connCtx.ClientIP)
 	case "block", "ban":
 		if tcpConn, ok := clientConn.(*net.TCPConn); ok {
@@ -654,6 +817,7 @@ func (s *Server) HandleConn(ctx context.Context, clientConn net.Conn) {
 }
 
 func (s *Server) Drain(timeoutSeconds int) {
+	s.draining.Store(true)
 	deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
 	for time.Now().Before(deadline) {
 		if atomic.LoadInt64(&s.ActiveConns) <= 0 && atomic.LoadInt64(&s.activeConns) <= 0 {
@@ -683,6 +847,10 @@ func (s *Server) Reload() error {
 		metrics.ConfigReloadFailuresTotal.Inc()
 		return err
 	}
+	if err := newCfg.Validate(); err != nil {
+		metrics.ConfigReloadFailuresTotal.Inc()
+		return fmt.Errorf("config validation failed: %w", err)
+	}
 	// config.Load already validated the TLS enforcer YAML (phase-875a);
 	// compile the connection policy here so a bad policy aborts the reload
 	// before any mutation (ReplaceConfig's keep-old-engine path remains as a
@@ -695,7 +863,7 @@ func (s *Server) Reload() error {
 	// GeoIP: open the replacement reader before touching live state.
 	var newGeo *geoip2.Reader
 	if newCfg.GeoIP.DBPath != "" {
-		reader, openErr := geoip2.Open(newCfg.GeoIP.DBPath)
+		reader, openErr := OpenGeoIPDatabase(newCfg.GeoIP.DBPath, s.Log)
 		if openErr == nil {
 			newGeo = reader
 		} else if cerr := checkGeoIPForCountryRules(newCfg, nil); cerr != nil {
@@ -753,8 +921,13 @@ func (s *Server) Reload() error {
 	s.Mu.Lock()
 	s.Cfg = newCfg
 	s.cfg = newCfg
+	s.StreamHMACSecret = newCfg.Webhooks.StreamHMACSecret
+	s.streamHMACSecret = newCfg.Webhooks.StreamHMACSecret
 	s.Mu.Unlock()
-	LoadSecurityLists(context.Background(), s.Redis, s.Pipeline)
+	if s.PubSub != nil {
+		s.PubSub.SetHMACSecret(newCfg.Redis.PubSubHMACSecret)
+	}
+	LoadSecurityListsWithConfig(context.Background(), s.Redis, s.Pipeline, newCfg)
 	metrics.ConfigReloadsTotal.Inc()
 	UpdateTLSCertExpiryGauge(os.Getenv("JA4PROXY_TLS_CERT_FILE"), s.Log)
 	s.ReloadTrustedCIDRs(context.Background(), newCfg)
@@ -765,9 +938,17 @@ func (s *Server) Reload() error {
 }
 
 func (s *Server) ReloadTrustedCIDRs(ctx context.Context, cfg *config.Config) {
+	if cfg == nil || !cfg.UpstreamTrustEnabled() {
+		s.SetTrustedCIDRs(nil)
+		if s.Log != nil {
+			s.Log.Debug("upstream_trust: disabled; trusted CIDRs cleared")
+		}
+		return
+	}
+	baseCIDRs := config.BuildTrustedCIDRs(cfg)
 	sources := cfg.TrustedUpstreamSources
 	if !sources.NetBox.Enabled {
-		s.SetTrustedCIDRs(sources.StaticCIDRs)
+		s.SetTrustedCIDRs(baseCIDRs)
 		if s.Log != nil {
 			s.Log.Debug("netbox: disabled; using static CIDRs only")
 		}
@@ -780,7 +961,7 @@ func (s *Server) ReloadTrustedCIDRs(ctx context.Context, cfg *config.Config) {
 			s.Log.WithError(err).Warn("netbox: LoadTrustedCIDRsFromNetBox returned error")
 		}
 		metrics.NetBoxCIDRsLoaded.WithLabelValues("error").Inc()
-		s.SetTrustedCIDRs(sources.StaticCIDRs)
+		s.SetTrustedCIDRs(baseCIDRs)
 		return
 	}
 
@@ -789,17 +970,17 @@ func (s *Server) ReloadTrustedCIDRs(ctx context.Context, cfg *config.Config) {
 			s.Log.Warn("netbox: returned zero CIDRs; using static CIDRs only")
 		}
 		metrics.NetBoxCIDRsLoaded.WithLabelValues("error").Inc()
-		s.SetTrustedCIDRs(sources.StaticCIDRs)
+		s.SetTrustedCIDRs(baseCIDRs)
 		return
 	}
 
-	merged := DedupStrings(append(sources.StaticCIDRs, netboxCIDRs...))
+	merged := DedupStrings(append(baseCIDRs, netboxCIDRs...))
 	s.SetTrustedCIDRs(merged)
 	metrics.NetBoxCIDRsLoaded.WithLabelValues("ok").Inc()
 
 	if s.Log != nil {
 		s.Log.WithFields(logrus.Fields{
-			"static": len(sources.StaticCIDRs),
+			"static": len(baseCIDRs),
 			"netbox": len(netboxCIDRs),
 			"total":  len(merged),
 		}).Info("netbox: trusted CIDRs reloaded successfully")

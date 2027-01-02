@@ -51,12 +51,16 @@ var perIPExtractors = []struct {
 	{"ban:", false},
 	{"fp:os:ip:", false},
 	{"fp:ja4t:ip:", false},
+	{"fp:ja4q:ip:", false},
 	{"fp:ban_intent:ip:", false},
 	{"fp:ip:", false},
 	{"beacon:", true},
+	{"session:ip:", true},
 	{"session:", false},
 	{"concurrent:", false},
+	{"rv:", false},
 	{"return_visitor:", false},
+	{"tls_alerts:", false},
 	{"dns:fcrdns:", false},
 	{"audit:last_score:", false},
 	{"rdap:ip:", false},
@@ -65,6 +69,8 @@ var perIPExtractors = []struct {
 	{"ratelimit:ip:", false},
 	{"offense:", false},
 	{"lifespan:", false},
+	{"mgmt:auth:login_failures:", false},
+	{"mgmt:auth:login_lockout:", false},
 	{"greynoise:data:", false},
 	{"alienvault:data:", false},
 	{"misp:data:", false},
@@ -84,17 +90,24 @@ func SubjectIP(key string) (string, bool) {
 		rest := key[len(ex.prefix):]
 		raw := rest
 		if ex.last {
+			if strings.HasPrefix(rest, "{") {
+				if end := strings.IndexByte(rest, '}'); end > 1 {
+					rest = rest[1:end]
+				}
+			}
 			i := strings.LastIndexByte(rest, ':')
 			if i < 0 {
 				return "", false // e.g. beacon:suspects — not a per-IP key
 			}
 			raw = rest[:i]
+		} else if strings.HasPrefix(raw, "{") && strings.HasSuffix(raw, "}") {
+			raw = raw[1 : len(raw)-1]
 		}
 		addr, err := netip.ParseAddr(raw)
 		if err != nil {
 			return "", false
 		}
-		return addr.String(), true
+		return addr.Unmap().String(), true
 	}
 	return "", false
 }

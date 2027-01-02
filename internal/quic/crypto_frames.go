@@ -45,9 +45,41 @@ func ParseCRYPTOFrames(payload []byte) ([]byte, error) {
 		}
 		off += n
 
-		if frameType != FrameCrypto {
-			// Skip non-CRYPTO frames (e.g., PADDING, ACK, etc.)
+		if frameType == 0x00 || frameType == 0x01 {
+			// PADDING (0x00) or PING (0x01): single-byte frames.
 			continue
+		}
+		if frameType == 0x02 || frameType == 0x03 {
+			// ACK frame (RFC 9000 §19.3): skip largest_acked, delay, range_count, first_range + ranges (+ ECN if 0x03).
+			var skipCount uint64 = 4
+			for s := uint64(0); s < skipCount; s++ {
+				v, vn := readVarint(payload[off:])
+				if vn <= 0 {
+					return nil, fmt.Errorf("quic: invalid ACK frame varint at offset %d", off)
+				}
+				off += vn
+				if s == 2 { // ack_range_count
+					if v > 4096 {
+						return nil, fmt.Errorf("quic: ACK range count %d exceeds cap", v)
+					}
+					skipCount += v * 2
+				}
+			}
+			if frameType == 0x03 {
+				for s := 0; s < 3; s++ {
+					_, vn := readVarint(payload[off:])
+					if vn <= 0 {
+						return nil, fmt.Errorf("quic: invalid ACK ECN varint at offset %d", off)
+					}
+					off += vn
+				}
+			}
+			continue
+		}
+		if frameType != FrameCrypto {
+			// Stop cleanly on unknown frame types instead of scanning into
+			// multi-byte frame bodies as faux frame types.
+			break
 		}
 
 		// Read offset (varint)
@@ -122,10 +154,11 @@ func defragment(frags []fragment) ([]byte, error) {
 // This allows crypto/tls to parse the ClientHello from QUIC CRYPTO frames.
 //
 // TLS Record Layer (RFC 8446 §5.1):
-//   ContentType (1): 0x16 = handshake
-//   LegacyRecordVersion (2): 0x0301 (TLS 1.0, for compatibility)
-//   Length (2): uint16 big-endian
-//   Fragment (*): the handshake message
+//
+//	ContentType (1): 0x16 = handshake
+//	LegacyRecordVersion (2): 0x0301 (TLS 1.0, for compatibility)
+//	Length (2): uint16 big-endian
+//	Fragment (*): the handshake message
 func WrapInTLSRecord(handshakeBytes []byte) []byte {
 	record := make([]byte, 5+len(handshakeBytes))
 	record[0] = 0x16 // ContentType: handshake
@@ -144,7 +177,7 @@ func readVarint(data []byte) (uint64, int) {
 	prefix := data[0] >> 6
 	switch prefix {
 	case 0:
-		return uint64(data[0]&0x3f), 1
+		return uint64(data[0] & 0x3f), 1
 	case 1:
 		if len(data) < 2 {
 			return 0, -1

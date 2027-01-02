@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
@@ -230,29 +231,19 @@ func (d *Dispatcher) deliverToEndpoint(ep WebhookEndpoint, event WebhookEvent) e
 		Transport: newSafeTransport(time.Duration(timeout * float64(time.Second))),
 	}
 
-	// Build the payload once so the signature is consistent.
-	// We sign the final payload (with signature field set to computed value).
-	// Two-pass: first build payload without signature, compute HMAC, then add.
+	// Phase 882a ([OBS-01]): marshal payload ONCE and compute X-JA4Proxy-Signature
+	// over the exact HTTP body bytes sent (Go map iteration order is randomized).
 	payloadMap := map[string]interface{}{
 		"id":         event.ID,
 		"timestamp":  event.Timestamp,
 		"event_type": event.EventType,
 		"data":       event.Data,
 	}
-	// Compute HMAC over a stable JSON encoding.
-	payloadForHMAC, err := json.Marshal(payloadMap)
+	payloadBytes, err := json.Marshal(payloadMap)
 	if err != nil {
 		return fmt.Errorf("webhook: marshal payload: %w", err)
 	}
-	sig := computeHMAC(ep.Secret, payloadForHMAC)
-
-	// Add signature to the payload.
-	payloadMap["signature"] = sig
-
-	payloadBytes, err := json.Marshal(payloadMap)
-	if err != nil {
-		return fmt.Errorf("webhook: marshal signed payload: %w", err)
-	}
+	sig := computeHMAC(ep.Secret, payloadBytes)
 
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -285,13 +276,43 @@ func (d *Dispatcher) deliverToEndpoint(ep WebhookEndpoint, event WebhookEvent) e
 	return lastErr
 }
 
+var blockedSSRFPrefixes = func() []netip.Prefix {
+	cidrs := []string{
+		"100.64.0.0/10",  // CGNAT / Alibaba IMDS (100.100.100.200)
+		"198.18.0.0/15",  // Benchmarking
+		"224.0.0.0/4",    // IPv4 multicast
+		"64:ff9b::/96",   // NAT64 well-known prefix
+		"64:ff9b:1::/48", // NAT64 local-use prefix
+	}
+	out := make([]netip.Prefix, 0, len(cidrs))
+	for _, c := range cidrs {
+		out = append(out, netip.MustParsePrefix(c))
+	}
+	return out
+}()
+
 // isPrivateIP reports whether an IP is private, loopback, unspecified,
-// link-local, or reserved — matching Python's ipaddress._ip_is_internal.
+// link-local, CGNAT, NAT64, multicast, or reserved — unmapping IPv4-in-IPv6
+// addresses first (Phase 881e, [SEC-07]).
 func isPrivateIP(ip net.IP) bool {
-	if os.Getenv("JA4PROXY_TEST_ALLOW_LOOPBACK") == "true" {
+	if ip == nil {
+		return true
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() && os.Getenv("JA4PROXY_TEST_ALLOW_LOOPBACK") == "true" {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || isReservedIPv4(ip)
+	for _, p := range blockedSSRFPrefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	ip = net.IP(addr.AsSlice())
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || isReservedIPv4(ip)
 }
 
 // newSafeTransport returns an http.Transport whose DialContext resolves the
@@ -299,7 +320,7 @@ func isPrivateIP(ip net.IP) bool {
 // time, closing the TOCTOU window between URL validation and TCP connect.
 func newSafeTransport(timeout time.Duration) *http.Transport {
 	return &http.Transport{
-		Proxy:             http.ProxyFromEnvironment,
+		Proxy:             nil,
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
@@ -378,8 +399,12 @@ func (d *Dispatcher) Run(ctx context.Context) {
 			Block:   200 * time.Millisecond,
 		}).Result()
 		if err != nil {
-			if err == context.Canceled || err == redis.Nil {
+			if err == context.Canceled {
 				return
+			}
+			// Idle 200ms XRead poll returns redis.Nil; keep polling!
+			if err == redis.Nil {
+				continue
 			}
 			// Transient error — check ctx and retry
 			select {

@@ -49,6 +49,7 @@ gh api "repos/${REPO}/branches/main/protection" \
   --field "required_status_checks[contexts][]=Traceability matrix check" \
   --field "required_status_checks[contexts][]=lychee on conformance + audience-scoped docs" \
   --field "required_status_checks[contexts][]=Cold-start smoke test (start-poc.sh)" \
+  --field "required_status_checks[contexts][]=Production Compose boot smoke test (docker-compose.prod.yml)" \
   --field "enforce_admins=true" \
   --field "required_pull_request_reviews[required_approving_review_count]=0" \
   --field "restrictions=null"

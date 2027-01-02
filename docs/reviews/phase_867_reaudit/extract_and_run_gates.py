@@ -132,7 +132,7 @@ def main() -> int:
     print(f"# run from: {repo_root}")
     print(f"# checkout HEAD: {git(['rev-parse', '--short=10', 'HEAD'])} "
           f"{git(['rev-parse', '--abbrev-ref', 'HEAD'])}")
-    print(f"# audited commit: origin/main @ fba6f574 (PR #719, Phase 867 merge)")
+    print("# audited commit: origin/main @ fba6f574 (PR #719, Phase 867 merge)")
     print(f"# host: {platform.platform()}")
     print(f"# python: {sys.version.split()[0]}")
     print("# GATE-10 (make preflight) is not re-run here; "

@@ -65,16 +65,16 @@ func TestFailOpen_ExternalDependencyDegradation(t *testing.T) {
 			}
 
 			cfg := &PipelineConfig{
-				ALPNBrowserBypass:            false, // Test with bypass disabled to execute full scoring
-				JA4BlockingEnabled:           true,
-				BeaconingEnabled:             true,
-				DNSEnrichmentEnabled:         true,
-				AbuseIPDBEnabled:             true,
-				RDAPEnabled:                  true,
-				TCPAnalyzerEnabled:           true,
+				ALPNBrowserBypass:                   false, // Test with bypass disabled to execute full scoring
+				JA4BlockingEnabled:                  true,
+				BeaconingEnabled:                    true,
+				DNSEnrichmentEnabled:                true,
+				AbuseIPDBEnabled:                    true,
+				RDAPEnabled:                         true,
+				TCPAnalyzerEnabled:                  true,
 				TCPAnalyzerSessionResumptionEnabled: true,
-				TCPAnalyzerConcurrencyEnabled: true,
-				TCPAnalyzerReturnVisitorEnabled: true,
+				TCPAnalyzerConcurrencyEnabled:       true,
+				TCPAnalyzerReturnVisitorEnabled:     true,
 			}
 
 			p := NewPipeline(cfg, redisDouble, log)

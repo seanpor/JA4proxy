@@ -255,12 +255,12 @@ func TestCollectStep1Basics(t *testing.T) {
 	// Responses: host, port, mode, bind IP, admin user, log level
 	// (password prompt uses GetPassFn which we set to noPass)
 	inputs := queuedInput([]string{
-		"mybackend",    // backend host
-		"443",          // port
-		"container",    // mode
-		"127.0.0.1",   // bind IP
-		"admin",        // admin user
-		"INFO",         // log level
+		"mybackend", // backend host
+		"443",       // port
+		"container", // mode
+		"127.0.0.1", // bind IP
+		"admin",     // admin user
+		"INFO",      // log level
 	})
 	w := &Wizard{Out: silentOutput{}, InputFn: inputs, GetPassFn: noPass}
 	if err := w.collectStep1Basics(context.Background()); err != nil {
@@ -447,9 +447,9 @@ func TestRun_Interactive(t *testing.T) {
 	// confirmAndWrite: confirm=y ... but DryRun=true avoids writes
 	inputs := queuedInput([]string{
 		"mybackend", "443", "container", "127.0.0.1", "admin", "INFO", // step 1
-		"0", "n", "n", "",        // step 2
-		"self-signed", dir,       // step 3 (dir used as geoip path)
-		"0", "test",              // step 4
+		"0", "n", "n", "", // step 2
+		"self-signed", dir, // step 3 (dir used as geoip path)
+		"0", "test", // step 4
 		// step 5: no inputs (all GetPassFn)
 		"ufw", "n", "n", "none", "none", "n", // step 6
 		"y", // confirm

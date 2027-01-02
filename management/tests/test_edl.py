@@ -5,12 +5,14 @@ import pytest
 
 from management.api.routes import edl as edl_module
 
-_RAW_TOKEN = "edl-firewall-token"
+_RAW_TOKEN = "ja4p_fw1_edl-firewall-token"
 
 
 async def _mint_token(redis, raw: str = _RAW_TOKEN, role: str = "auditor", token_id: str = "fw1") -> None:
     """Seed a management-API token in the fake Redis token store so the EDL
     auth path (get_bearer_user) accepts it."""
+    if not raw.startswith("ja4p_"):
+        raw = f"ja4p_{token_id}_{raw}"
     h = bcrypt.hashpw(raw.encode(), bcrypt.gensalt()).decode()
     await redis.sadd("mgmt:token:idx", token_id)
     await redis.hset(

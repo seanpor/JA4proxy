@@ -253,6 +253,13 @@ func (a *AbuseIPDB) lookup(ctx context.Context, ip string) {
 		a.log.Warn("abuseipdb: daily quota exhausted (HTTP 429); enrichment paused until reset")
 		return
 	}
+	// Phase 881e ([SEC-07]): never decode or cache score 0 on non-200 HTTP errors
+	// (401/403/5xx would otherwise poison local/Redis caches for 24 hours).
+	if resp.StatusCode != http.StatusOK {
+		metrics.AbuseIPDBLookupsTotal.WithLabelValues("error").Inc()
+		a.log.WithField("status", resp.StatusCode).Warn("abuseipdb: non-200 response; skipping cache write")
+		return
+	}
 	var result struct {
 		Data struct {
 			AbuseConfidenceScore int `json:"abuseConfidenceScore"`
@@ -275,7 +282,9 @@ func (a *AbuseIPDB) lookup(ctx context.Context, ip string) {
 	}
 	confidence := result.Data.AbuseConfidenceScore
 	a.localCache.Set(ip, confidence, 30*time.Minute)
-	a.redis.SetString(ctx, fmt.Sprintf("abuseipdb:%s", ip), strconv.Itoa(confidence), 86400)
+	if a.redis != nil {
+		a.redis.SetString(ctx, fmt.Sprintf("abuseipdb:%s", ip), strconv.Itoa(confidence), 86400)
+	}
 }
 
 // isHTTPSURL returns true only for fully-qualified https:// URLs — case

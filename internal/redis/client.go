@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -34,13 +36,86 @@ type Client struct {
 	slidingWinSHA    string       // EVALSHA hash for sliding_window.lua
 	syncStream       string       // Redis Stream for cross-DC sync
 	integrityKeyFile string       // path to HMAC secret
+	onResult         atomic.Pointer[func(error)]
+	circuitAllow     atomic.Pointer[func() bool]
+}
+
+// SetCircuitGate registers a callback checked before optional hot-path Redis
+// operations so an open circuit breaker short-circuits immediately.
+func (c *Client) SetCircuitGate(fn func() bool) {
+	if fn == nil {
+		c.circuitAllow.Store(nil)
+		return
+	}
+	c.circuitAllow.Store(&fn)
+}
+
+func (c *Client) circuitAllowed() bool {
+	fnPtr := c.circuitAllow.Load()
+	if fnPtr == nil || *fnPtr == nil {
+		return true
+	}
+	return (*fnPtr)()
+}
+
+// SetResultObserver registers a callback notified after Redis operations.
+// Errors are transport/timeout/server failures only; goredis.Nil (miss) is
+// reported as nil (healthy Redis) so misses never trip the circuit breaker
+// (Phase 879a, [STATE-01]).
+func (c *Client) SetResultObserver(fn func(error)) {
+	if fn == nil {
+		c.onResult.Store(nil)
+		return
+	}
+	c.onResult.Store(&fn)
+}
+
+func (c *Client) notifyResult(err error) {
+	fnPtr := c.onResult.Load()
+	if fnPtr == nil || *fnPtr == nil {
+		return
+	}
+	if errors.Is(err, goredis.Nil) {
+		err = nil
+	} else if errors.Is(err, context.Canceled) {
+		// Ignore caller cancellation (e.g., graceful drain) so shutdown never trips CB.
+		return
+	}
+	(*fnPtr)(err)
+}
+
+func resolveIntegrityKeyFile(path string, log *logrus.Logger) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) && path == "config/integrity.key" {
+		if log != nil {
+			log.WithField("path", path).Warn("redis: default sync.integrity_key_file not provisioned on disk; signed-dial verification inactive until key is created")
+		}
+		return ""
+	}
+	return path
+}
+
+func hotPathTimeouts(cfgTimeout time.Duration) (dialTO, rwTO time.Duration) {
+	dialTO = 100 * time.Millisecond
+	rwTO = 50 * time.Millisecond
+	if cfgTimeout > 0 && cfgTimeout < rwTO {
+		rwTO = cfgTimeout
+	}
+	if cfgTimeout > 0 && cfgTimeout < dialTO {
+		dialTO = cfgTimeout
+	}
+	return dialTO, rwTO
 }
 
 // Config holds the Redis connection parameters.
 type Config struct {
 	// Single node (legacy/standalone)
-	Host string
-	Port int
+	Host           string
+	Port           int
+	UnixSocketPath string // Phase 878b: optional Unix domain socket (overrides Host:Port)
 
 	// Sentinel (High Availability)
 	MasterName string
@@ -54,16 +129,26 @@ type Config struct {
 	IntegrityKeyFile string // JA4PROXY-2026-0040: Signed Dial secret path
 }
 
-// buildStandaloneOptions builds goredis.Options for single-node mode. phase-201a.
+// buildStandaloneOptions builds goredis.Options for single-node mode. phase-201a / 879a.
 func buildStandaloneOptions(cfg Config) *goredis.Options {
+	network := "tcp"
+	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	if strings.TrimSpace(cfg.UnixSocketPath) != "" {
+		network = "unix"
+		addr = strings.TrimSpace(cfg.UnixSocketPath)
+	}
+	dialTO, rwTO := hotPathTimeouts(cfg.Timeout)
 	opts := &goredis.Options{
-		Addr:         fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Network:      network,
+		Addr:         addr,
 		Username:     cfg.Username,
 		Password:     cfg.Password,
 		DB:           cfg.DB,
-		DialTimeout:  cfg.Timeout,
-		ReadTimeout:  cfg.Timeout,
-		WriteTimeout: cfg.Timeout,
+		DialTimeout:  dialTO,
+		ReadTimeout:  rwTO,
+		WriteTimeout: rwTO,
+		// In go-redis/v9, MaxRetries: 0 means default (3 retries); -1 disables retries!
+		MaxRetries: -1,
 		// phase-306 (from PR #95): a larger pool with pre-warmed idle
 		// connections keeps the hot path from serialising on Redis and avoids
 		// cold-start dial latency under load.
@@ -76,17 +161,20 @@ func buildStandaloneOptions(cfg Config) *goredis.Options {
 	return opts
 }
 
-// buildFailoverOptions builds goredis.FailoverOptions for Sentinel mode. phase-201a.
+// buildFailoverOptions builds goredis.FailoverOptions for Sentinel mode. phase-201a / 879a.
 func buildFailoverOptions(cfg Config) *goredis.FailoverOptions {
+	dialTO, rwTO := hotPathTimeouts(cfg.Timeout)
 	opts := &goredis.FailoverOptions{
 		MasterName:    cfg.MasterName,
 		SentinelAddrs: cfg.Sentinels,
 		Username:      cfg.Username,
 		Password:      cfg.Password,
 		DB:            cfg.DB,
-		DialTimeout:   cfg.Timeout,
-		ReadTimeout:   cfg.Timeout,
-		WriteTimeout:  cfg.Timeout,
+		DialTimeout:   dialTO,
+		ReadTimeout:   rwTO,
+		WriteTimeout:  rwTO,
+		// In go-redis/v9, MaxRetries: 0 means default (3 retries); -1 disables retries!
+		MaxRetries: -1,
 	}
 	if cfg.SSL {
 		opts.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -106,7 +194,7 @@ func newFromOptions(opts *goredis.Options, log *logrus.Logger) *Client {
 		log = logrus.New()
 	}
 	rdb := goredis.NewClient(opts)
-	c := &Client{rdb: rdb, log: log, integrityKeyFile: ""}
+	c := &Client{rdb: rdb, log: log}
 	c.loadScripts()
 	if opts.TLSConfig != nil {
 		pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -142,7 +230,7 @@ func New(cfg Config, log *logrus.Logger) *Client {
 		"username": cfg.Username != "",
 	}).Info("redis: dial options configured")
 
-	c := &Client{rdb: rdb, log: log, integrityKeyFile: ""}
+	c := &Client{rdb: rdb, log: log, integrityKeyFile: resolveIntegrityKeyFile(cfg.IntegrityKeyFile, log)}
 	c.loadScripts()
 
 	if cfg.SSL {
@@ -203,10 +291,19 @@ func (c *Client) loadScripts() {
 
 // loadScriptsLocked assumes the caller holds c.scriptMu.Lock().
 func (c *Client) loadScriptsLocked() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	c.loadScriptsWithCtxLocked(context.Background(), 5*time.Second)
+}
+
+// loadScriptsWithCtxLocked assumes the caller holds c.scriptMu.Lock().
+func (c *Client) loadScriptsWithCtxLocked(parent context.Context, timeout time.Duration) {
+	if parent.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	sha, err := c.rdb.ScriptLoad(ctx, SlidingWindowScript).Result()
 	if err != nil {
+		c.notifyResult(err)
 		c.log.WithError(err).Warn("redis: failed to load sliding_window.lua; rate limiting unavailable")
 		return
 	}
@@ -217,6 +314,7 @@ func (c *Client) loadScriptsLocked() {
 // Get retrieves a string value. Returns ("", nil) if key absent. Fails open.
 func (c *Client) Get(ctx context.Context, key string) (string, error) {
 	val, err := c.rdb.Get(ctx, key).Result()
+	c.notifyResult(err)
 	if err == goredis.Nil {
 		observeOp("get", "ok")
 		return "", nil
@@ -230,20 +328,32 @@ func (c *Client) Get(ctx context.Context, key string) (string, error) {
 	return val, nil
 }
 
-// Set stores a string value with optional TTL. Fails open.
+// Set stores a string value with optional TTL and emits to the sync stream. Fails open.
 func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) {
-	if err := c.rdb.Set(ctx, key, value, ttl).Err(); err != nil {
-		observeOp("set", "error")
-		c.log.WithError(err).WithField("key", key).Warn("redis: SET failed")
+	if err := c.SetRaw(ctx, key, value, ttl); err != nil {
 		return
 	}
-	observeOp("set", "ok")
 	c.maybeSync(ctx, "set", key, value, ttl)
+}
+
+// SetRaw stores a string value without invoking maybeSync (used by SyncAgent
+// inbound replication to prevent infinite echo loops, Phase 879d / [STATE-03]).
+func (c *Client) SetRaw(ctx context.Context, key, value string, ttl time.Duration) error {
+	err := c.rdb.Set(ctx, key, value, ttl).Err()
+	c.notifyResult(err)
+	if err != nil {
+		observeOp("set", "error")
+		c.log.WithError(err).WithField("key", key).Warn("redis: SET failed")
+		return err
+	}
+	observeOp("set", "ok")
+	return nil
 }
 
 // SIsMember checks set membership. Returns false on error (fail open).
 func (c *Client) SIsMember(ctx context.Context, key string, member interface{}) bool {
 	ok, err := c.rdb.SIsMember(ctx, key, member).Result()
+	c.notifyResult(err)
 	if err != nil {
 		observeOp("sismember", "error")
 		c.log.WithError(err).WithField("key", key).Warn("redis: SISMEMBER failed")
@@ -255,35 +365,53 @@ func (c *Client) SIsMember(ctx context.Context, key string, member interface{}) 
 
 // SMembers retrieves all members of a set. Returns nil on error (fail open).
 func (c *Client) SMembers(ctx context.Context, key string) []string {
-	result, err := c.rdb.SMembers(ctx, key).Result()
+	result, err := c.SMembersErr(ctx, key)
 	if err != nil {
-		observeOp("smembers", "error")
-		c.log.WithError(err).WithField("key", key).Warn("redis: SMEMBERS failed")
 		return nil
 	}
-	observeOp("smembers", "ok")
 	return result
 }
 
-// SAdd adds a member to a set. Fails open.
+// SMembersErr retrieves all members of a set and surfaces errors so callers
+// like LoadSecurityLists can preserve last-known-good state (Phase 879c, [STATE-04]).
+func (c *Client) SMembersErr(ctx context.Context, key string) ([]string, error) {
+	result, err := c.rdb.SMembers(ctx, key).Result()
+	c.notifyResult(err)
+	if err != nil {
+		observeOp("smembers", "error")
+		c.log.WithError(err).WithField("key", key).Warn("redis: SMEMBERS failed")
+		return nil, err
+	}
+	observeOp("smembers", "ok")
+	return result, nil
+}
+
+// SAdd adds a member to a set and emits to the sync stream. Fails open.
 func (c *Client) SAdd(ctx context.Context, key string, member interface{}) {
-	if err := c.rdb.SAdd(ctx, key, member).Err(); err != nil {
-		observeOp("sadd", "error")
-		c.log.WithError(err).WithField("key", key).Warn("redis: SADD failed")
+	if err := c.SAddRaw(ctx, key, member); err != nil {
 		return
 	}
-	observeOp("sadd", "ok")
 	c.maybeSync(ctx, "sadd", key, member, 0)
 }
 
-// SRem removes a member from a set. Fails open.
+// SAddRaw adds a member to a set without invoking maybeSync (Phase 879d).
+func (c *Client) SAddRaw(ctx context.Context, key string, member interface{}) error {
+	err := c.rdb.SAdd(ctx, key, member).Err()
+	c.notifyResult(err)
+	if err != nil {
+		observeOp("sadd", "error")
+		c.log.WithError(err).WithField("key", key).Warn("redis: SADD failed")
+		return err
+	}
+	observeOp("sadd", "ok")
+	return nil
+}
+
+// SRem removes a member from a set and syncs tombstones. Fails open.
 func (c *Client) SRem(ctx context.Context, key string, member interface{}) {
-	if err := c.rdb.SRem(ctx, key, member).Err(); err != nil {
-		observeOp("srem", "error")
-		c.log.WithError(err).WithField("key", key).Warn("redis: SREM failed")
+	if err := c.SRemRaw(ctx, key, member); err != nil {
 		return
 	}
-	observeOp("srem", "ok")
 
 	// Tombstone logic for whitelists/blacklists (per PHASE_88)
 	if key == "ja4:whitelist" || key == "ja4:blacklist" {
@@ -299,9 +427,62 @@ func (c *Client) SRem(ctx context.Context, key string, member interface{}) {
 	}
 }
 
+// SRemRaw removes a member from a set without invoking maybeSync (Phase 879d).
+func (c *Client) SRemRaw(ctx context.Context, key string, member interface{}) error {
+	err := c.rdb.SRem(ctx, key, member).Err()
+	c.notifyResult(err)
+	if err != nil {
+		observeOp("srem", "error")
+		c.log.WithError(err).WithField("key", key).Warn("redis: SREM failed")
+		return err
+	}
+	observeOp("srem", "ok")
+	return nil
+}
+
+// ScanActiveBans scans active ban:* entries into a map[ip]value for the
+// background zero-RTT ban mirror (Phase 879a, [STATE-01]).
+func (c *Client) ScanActiveBans(ctx context.Context) (map[string]string, error) {
+	scanCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out := make(map[string]string)
+	var cursor uint64
+	for {
+		keys, next, err := c.rdb.Scan(scanCtx, cursor, "ban:*", 200).Result()
+		if err != nil {
+			c.notifyResult(err)
+			return nil, err
+		}
+		if len(keys) > 0 {
+			pipe := c.rdb.Pipeline()
+			cmds := make([]*goredis.StringCmd, len(keys))
+			for i, k := range keys {
+				cmds[i] = pipe.Get(scanCtx, k)
+			}
+			_, pipeErr := pipe.Exec(scanCtx)
+			if pipeErr != nil && !errors.Is(pipeErr, goredis.Nil) {
+				c.notifyResult(pipeErr)
+				return nil, pipeErr
+			}
+			for i, k := range keys {
+				if val, gerr := cmds[i].Result(); gerr == nil && val != "" {
+					out[strings.TrimPrefix(k, "ban:")] = val
+				}
+			}
+		}
+		cursor = next
+		if cursor == 0 {
+			break
+		}
+	}
+	c.notifyResult(nil)
+	return out, nil
+}
+
 // GetDial reads the config:dial key. Returns 0 on error (fail open — monitor mode).
 func (c *Client) GetDial(ctx context.Context) int {
 	val, err := c.rdb.Get(ctx, "config:dial").Result()
+	c.notifyResult(err)
 	if err == goredis.Nil {
 		observeOp("get", "ok")
 		return 0
@@ -457,21 +638,62 @@ func (c *Client) CountKeys(ctx context.Context, pattern string) int {
 	return count
 }
 
-// SlidingWindowCount executes the sliding_window.lua EVALSHA.
-// KEYS[1]=key, KEYS[2]=key+":ctr", ARGV[1]=now, ARGV[2]=window, ARGV[3]=ttl
+// SlidingWindowCount executes the sliding_window.lua EVALSHA, auto-reloading
+// the script once on empty SHA or NOSCRIPT (Phase 879c, [STATE-05]).
+// KEYS[1]=key, KEYS[2]=key+":ctr", ARGV[1]=now, ARGV[2]=window, ARGV[3]=ttl, ARGV[4]=max_entries
 // Returns 0 on error (fail open).
 func (c *Client) SlidingWindowCount(ctx context.Context, key string, window float64, ttl int) int {
+	if ttl < 1 {
+		ttl = 1
+	}
 	c.scriptMu.RLock()
 	sha := c.slidingWinSHA
 	c.scriptMu.RUnlock()
 	if sha == "" {
-		return 0
+		if ctx.Err() != nil || !c.circuitAllowed() {
+			return 0
+		}
+		c.scriptMu.Lock()
+		if c.slidingWinSHA == "" {
+			c.loadScriptsWithCtxLocked(ctx, 100*time.Millisecond)
+			if c.slidingWinSHA != "" {
+				metrics.RedisScriptReloadsTotal.WithLabelValues("ok").Inc()
+			} else {
+				metrics.RedisScriptReloadsTotal.WithLabelValues("error").Inc()
+			}
+		}
+		sha = c.slidingWinSHA
+		c.scriptMu.Unlock()
+		if sha == "" {
+			return 0
+		}
 	}
 	now := float64(time.Now().UnixNano()) / 1e9
+	const maxEntries = 10000
 	result, err := c.rdb.EvalSha(ctx, sha,
 		[]string{key, key + ":ctr"},
-		now, window, ttl,
+		now, window, ttl, maxEntries,
 	).Int()
+	if err != nil && strings.Contains(err.Error(), "NOSCRIPT") && ctx.Err() == nil && c.circuitAllowed() {
+		c.scriptMu.Lock()
+		// Double-check so N concurrent callers seeing NOSCRIPT execute only one SCRIPT LOAD.
+		if c.slidingWinSHA == sha {
+			c.loadScriptsWithCtxLocked(ctx, 100*time.Millisecond)
+		}
+		newSHA := c.slidingWinSHA
+		c.scriptMu.Unlock()
+		if newSHA != "" {
+			metrics.RedisScriptReloadsTotal.WithLabelValues("ok").Inc()
+			sha = newSHA
+			result, err = c.rdb.EvalSha(ctx, sha,
+				[]string{key, key + ":ctr"},
+				now, window, ttl, maxEntries,
+			).Int()
+		} else {
+			metrics.RedisScriptReloadsTotal.WithLabelValues("error").Inc()
+		}
+	}
+	c.notifyResult(err)
 	if err != nil {
 		observeOp("evalsha", "error")
 		c.log.WithError(err).WithField("key", key).Debug("redis: EVALSHA failed")
@@ -479,6 +701,50 @@ func (c *Client) SlidingWindowCount(ctx context.Context, key string, window floa
 	}
 	observeOp("evalsha", "ok")
 	return result
+}
+
+const offenseIncrLua = `
+local ip_key = KEYS[1]
+local subnet_key = KEYS[2]
+local ip = ARGV[1]
+local ttl_ms = tonumber(ARGV[2]) or 3600000
+local threshold = tonumber(ARGV[3]) or 0
+if ttl_ms < 1000 then ttl_ms = 1000 end
+if threshold > 0 and subnet_key ~= '' then
+  local already = redis.call('SISMEMBER', subnet_key, ip)
+  local card = redis.call('SCARD', subnet_key)
+  if already == 0 and card >= threshold then
+    return {0, 1}
+  end
+  redis.call('SADD', subnet_key, ip)
+  redis.call('PEXPIRE', subnet_key, ttl_ms)
+end
+local c = redis.call('INCR', ip_key)
+redis.call('PEXPIRE', ip_key, ttl_ms)
+return {c, 0}
+`
+
+// IncrementOffense atomically tracks per-subnet distinct offending IPs (O(1),
+// zero SCAN) and increments offense:<ip> with a guaranteed TTL (Phase 879c, [STATE-05]).
+func (c *Client) IncrementOffense(ctx context.Context, ipKey, subnetKey, ip string, ttl time.Duration, sharedThreshold int) (count int64, skipped bool, err error) {
+	ttlMS := ttl.Milliseconds()
+	if ttlMS < 1000 {
+		ttlMS = 1000
+	}
+	res, err := c.rdb.Eval(ctx, offenseIncrLua, []string{ipKey, subnetKey}, ip, ttlMS, sharedThreshold).Int64Slice()
+	c.notifyResult(err)
+	if err != nil {
+		observeOp("eval", "error")
+		return 0, false, err
+	}
+	observeOp("eval", "ok")
+	if len(res) >= 2 && res[1] == 1 {
+		return 0, true, nil
+	}
+	if len(res) >= 1 {
+		return res[0], false, nil
+	}
+	return 0, false, nil
 }
 
 // HGetAll retrieves all fields of a hash. Returns nil on error (fail open).
@@ -519,15 +785,25 @@ func (c *Client) Exists(ctx context.Context, key string) bool {
 	return n > 0
 }
 
-// ZAdd adds a member to a sorted set. Fails open.
+// ZAdd adds a member to a sorted set and emits to sync stream. Fails open.
 func (c *Client) ZAdd(ctx context.Context, key string, score float64, member string) {
-	if err := c.rdb.ZAdd(ctx, key, goredis.Z{Score: score, Member: member}).Err(); err != nil {
-		observeOp("zadd", "error")
-		c.log.WithError(err).WithField("key", key).Warn("redis: ZADD failed")
+	if err := c.ZAddRaw(ctx, key, score, member); err != nil {
 		return
 	}
-	observeOp("zadd", "ok")
 	c.maybeSync(ctx, "zadd", key, fmt.Sprintf("%f:%s", score, member), 0)
+}
+
+// ZAddRaw adds a member to a sorted set without invoking maybeSync (Phase 879d).
+func (c *Client) ZAddRaw(ctx context.Context, key string, score float64, member string) error {
+	err := c.rdb.ZAdd(ctx, key, goredis.Z{Score: score, Member: member}).Err()
+	c.notifyResult(err)
+	if err != nil {
+		observeOp("zadd", "error")
+		c.log.WithError(err).WithField("key", key).Warn("redis: ZADD failed")
+		return err
+	}
+	observeOp("zadd", "ok")
+	return nil
 }
 
 // ZRemRangeByScore removes members with scores between min and max. Fails open.
@@ -661,4 +937,79 @@ func (c *Client) Expire(ctx context.Context, key string, ttl time.Duration) erro
 	}
 	observeOp("expire", "ok")
 	return nil
+}
+
+// RecordConnOpen increments the per-IP concurrent connection counter with a
+// safety TTL so crashed workers never leak counters indefinitely (Phase 878a).
+// Fail-open with a bounded 50ms timeout.
+func (c *Client) RecordConnOpen(ctx context.Context, ip string) {
+	if c == nil || c.rdb == nil || ip == "" || !c.circuitAllowed() {
+		return
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	key := "concurrent:" + ip
+	pipe := c.rdb.Pipeline()
+	pipe.Incr(opCtx, key)
+	pipe.Expire(opCtx, key, 5*time.Minute)
+	if _, err := pipe.Exec(opCtx); err != nil {
+		c.notifyResult(err)
+		observeOp("pipeline", "error")
+		return
+	}
+	c.notifyResult(nil)
+	observeOp("pipeline", "ok")
+}
+
+// RecordConnClose decrements concurrent:<ip> (clamped at 0 / deleted) and
+// optionally updates session:<ip> and return_visitor:<ip> hashes (Phase 878a).
+// Fail-open with a bounded 50ms timeout.
+func (c *Client) RecordConnClose(ctx context.Context, ip string, recordSession, resumed, recordReturnVisitor, allowed bool) {
+	if c == nil || c.rdb == nil || ip == "" || !c.circuitAllowed() {
+		return
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+
+	concKey := "concurrent:" + ip
+	if n, err := c.rdb.Decr(opCtx, concKey).Result(); err == nil {
+		c.notifyResult(nil)
+		observeOp("decr", "ok")
+		if n <= 0 {
+			_ = c.rdb.Del(opCtx, concKey).Err()
+		}
+	} else {
+		c.notifyResult(err)
+		observeOp("decr", "error")
+		return
+	}
+
+	if !recordSession && !recordReturnVisitor {
+		return
+	}
+	pipe := c.rdb.Pipeline()
+	if recordSession {
+		sessKey := "session:" + ip
+		pipe.HIncrBy(opCtx, sessKey, "total", 1)
+		if resumed {
+			pipe.HIncrBy(opCtx, sessKey, "resumed", 1)
+		}
+		pipe.Expire(opCtx, sessKey, time.Hour)
+	}
+	if recordReturnVisitor {
+		rvKey := "return_visitor:" + ip
+		pipe.HSetNX(opCtx, rvKey, "first_seen", fmt.Sprintf("%d", time.Now().Unix()))
+		pipe.HIncrBy(opCtx, rvKey, "total", 1)
+		if allowed {
+			pipe.HIncrBy(opCtx, rvKey, "allowed", 1)
+		}
+		pipe.Expire(opCtx, rvKey, 90*24*time.Hour)
+	}
+	if _, err := pipe.Exec(opCtx); err != nil {
+		c.notifyResult(err)
+		observeOp("pipeline", "error")
+		return
+	}
+	c.notifyResult(nil)
+	observeOp("pipeline", "ok")
 }

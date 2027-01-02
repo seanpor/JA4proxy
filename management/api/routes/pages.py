@@ -13,7 +13,7 @@ import urllib.parse
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from ..auth import COOKIE_NAME, _decode_token, get_current_user
@@ -65,12 +65,10 @@ def _extract_user_and_role(current_user) -> tuple[str, str]:
 
 
 @router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request) -> HTMLResponse:
+async def login_page(request: Request) -> Response:
     """Render the login page. If already authenticated, redirect to /."""
     user = _get_optional_user(request)
     if user:
-        from fastapi.responses import RedirectResponse
-
         return RedirectResponse(url="/", status_code=302)
 
     templates = _get_templates()

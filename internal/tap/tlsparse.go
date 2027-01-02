@@ -10,15 +10,13 @@ const (
 	tlsRecordHeaderLen  = 5       // content(1) + version(2) + length(2)
 	handshakeHeaderLen  = 4       // type(1) + length(3)
 	maxTLSRecordPayload = 1 << 14 // 16384 — RFC 8446 max TLSPlaintext fragment
-	maxHandshakeBytes   = 16384   // per-direction reassembly cap (PHASE_316a §5)
+	maxHandshakeBytes   = 65536   // per-direction reassembly cap (parity with ja4pd; JA4PROXY-2027-0147)
 
 	// minTLSRecordVersion/maxTLSRecordVersion bound the TLS record layer's
-	// legacy_record_version field (T-002). Even TLS 1.3 records carry 0x0303
-	// here for middlebox compatibility -- RFC 8446 §5.1 -- so this range
-	// (SSLv3 through the TLS-1.3-compatible ceiling) is valid across every
-	// TLS version, not just up to 1.2.
+	// legacy_record_version field (T-002). Accept 0x0300..0x0304 for parity
+	// with internal/tls (JA4PROXY-2027-0147).
 	minTLSRecordVersion = 0x0300
-	maxTLSRecordVersion = 0x0303
+	maxTLSRecordVersion = 0x0304
 )
 
 // handshakeResult reports the outcome of scanning a reassembled byte stream for
@@ -115,6 +113,12 @@ func extractFirstHandshake(buf []byte, want byte) handshakeResult {
 func firstMatchingHandshakeMessage(hs []byte, want byte) (handshakeResult, bool) {
 	off := 0
 	for len(hs)-off >= handshakeHeaderLen {
+		// Parity with ja4pd (JA4PROXY-2027-0147 / [TLS-04]): on the client
+		// stream, a leading non-ClientHello handshake message is fatal rather
+		// than silently skipped. ServerHello keeps skipping HRR/HelloRequest (T-001).
+		if want == handshakeClientHello && off == 0 && hs[off] != handshakeClientHello {
+			return handshakeResult{fatal: true}, true
+		}
 		msgLen := int(hs[off+1])<<16 | int(hs[off+2])<<8 | int(hs[off+3])
 		total := handshakeHeaderLen + msgLen
 		if len(hs)-off < total {

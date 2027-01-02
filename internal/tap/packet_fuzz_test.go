@@ -71,7 +71,7 @@ func FuzzPacketDecoder(f *testing.F) {
 func FuzzTCPReassembly(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{0x16, 0x03, 0x01, 0x00, 0x05, 0x01, 0x00, 0x00, 0x01, 0x00}) // ClientHello start
-	f.Add([]byte("HTTP/1.1 200 OK\r\n\r\n"))                                   // Non-TLS
+	f.Add([]byte("HTTP/1.1 200 OK\r\n\r\n"))                                  // Non-TLS
 
 	f.Fuzz(func(t *testing.T, chunk []byte) {
 		var emitted []HandshakeEvent
@@ -125,7 +125,7 @@ func FuzzParsePortList(f *testing.F) {
 // FuzzComputeJA4T fuzzes TCP option extraction and JA4T fingerprinting.
 func FuzzComputeJA4T(f *testing.F) {
 	f.Add(uint16(65535), uint8(64), []byte{})
-	f.Add(uint16(1024), uint8(128), []byte{2, 4, 0x05, 0xb4})             // MSS 1460
+	f.Add(uint16(1024), uint8(128), []byte{2, 4, 0x05, 0xb4})           // MSS 1460
 	f.Add(uint16(8192), uint8(255), []byte{3, 3, 7, 8, 10, 0, 0, 0, 0}) // WScale + Timestamps
 
 	f.Fuzz(func(t *testing.T, window uint16, ttl uint8, optBytes []byte) {
