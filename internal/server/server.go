@@ -259,8 +259,8 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 		)
 		ps.SetHMACSecret(cfg.Redis.PubSubHMACSecret)
 		ps.OnDialChange = func(val string) {
-			if d, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
-				srv.Pipeline.SetCachedDial(d)
+			if d, err := strconv.ParseInt(strings.TrimSpace(val), 10, 8); err == nil && d >= 0 && d <= 100 {
+				srv.Pipeline.SetCachedDial(int(d))
 			} else {
 				srv.Pipeline.SetCachedDial(srv.Redis.GetDial(context.Background()))
 			}

@@ -131,3 +131,30 @@ async def test_dsar_erase_avoids_prefix_collision_and_fails_closed_without_peppe
         headers={"X-CSRF-Token": csrf_tok},
     )
     assert r_fail.status_code == 500
+
+
+@pytest.mark.asyncio
+async def test_dsar_erase_partial_failures_do_not_expose_exception_details(
+    authenticated_client: AsyncClient,
+    fake_redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression test for CodeQL #114: partial_failures returns category names, not exception text."""
+    monkeypatch.setenv("GDPR_ERASURE_PEPPER", "test-pepper-secret")
+    orig_zrange = fake_redis.zrange
+
+    async def _fail_beacon_suspects(name, *args, **kwargs):
+        if name == "beacon:suspects":
+            raise RuntimeError("internal-redis-stack-secret")
+        return await orig_zrange(name, *args, **kwargs)
+
+    monkeypatch.setattr(fake_redis, "zrange", _fail_beacon_suspects)
+
+    r = await authenticated_client.request(
+        "DELETE",
+        "/api/v1/compliance/dsar/198.51.100.44",
+        json={"ticket": "GDPR-2027-PARTIAL"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["partial_failures"] == ["beacon:suspects"]
+    assert "internal-redis-stack-secret" not in r.text
