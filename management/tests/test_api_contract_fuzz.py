@@ -168,12 +168,20 @@ async def test_fuzz_bans_post_cidr_endpoint(
         },
     )
     elapsed = time.monotonic() - started
-    assert response.status_code < 500
+    assert response.status_code in (200, 201, 400, 422), (
+        f"unexpected status {response.status_code} for POST /api/v1/bans target={target!r}"
+    )
     assert elapsed < 0.250, f"POST /api/v1/bans took {elapsed:.3f}s for {target!r}"
 
 
 @pytest.mark.asyncio
-@given(token=st.text(alphabet=st.characters(codec="ascii"), min_size=1, max_size=150))
+@given(
+    token=st.text(
+        alphabet=st.characters(min_codepoint=32, max_codepoint=126),
+        min_size=1,
+        max_size=150,
+    )
+)
 @settings(max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture])
 async def test_fuzz_auth_headers_and_tokens(
     test_client: AsyncClient, token: str

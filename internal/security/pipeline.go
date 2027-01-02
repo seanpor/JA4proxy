@@ -922,6 +922,24 @@ func (p *Pipeline) DeleteLocalBan(ip string) {
 	p.InvalidateDecisionCacheForIP(ip)
 }
 
+// LocalBanCount returns the number of non-expired entries currently held in
+// the zero-RTT in-memory ban mirror without issuing a Redis SCAN.
+func (p *Pipeline) LocalBanCount() int {
+	if p == nil {
+		return 0
+	}
+	now := time.Now()
+	p.localBansMu.RLock()
+	defer p.localBansMu.RUnlock()
+	n := 0
+	for _, entry := range p.localBans {
+		if entry.expiresAt.IsZero() || now.Before(entry.expiresAt) {
+			n++
+		}
+	}
+	return n
+}
+
 func (p *Pipeline) applyScannedBans(bans map[string]string, seqBefore uint64) {
 	next := make(map[string]localBanEntry, len(bans))
 	for ip, val := range bans {

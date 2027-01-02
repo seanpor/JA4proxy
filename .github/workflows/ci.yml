@@ -714,9 +714,15 @@ jobs:
         with:
           filters: |
             relevant:
+              - 'cmd/**'
+              - 'internal/**'
+              - 'src/tarpit/**'
+              - 'go.mod'
+              - 'go.sum'
               - 'deploy/docker/docker-compose.prod.yml'
               - 'deploy/docker/Dockerfile.*'
               - 'deploy/docker/redis-entrypoint.sh'
+              - 'deploy/haproxy/haproxy.cfg'
               - 'config/seccomp/proxy.json'
               - 'config/redis_acl.conf.template'
               - 'config/haproxy.cfg'

@@ -7,10 +7,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,10 +61,8 @@ func TestInvariant_Splice_HomomorphicChunkSlicingAndReplay(t *testing.T) {
 	hello := tlsfixture.Build(spec)
 
 	rapid.Check(t, func(t *rapid.T) {
-		appDataLen := rapid.IntRange(512, 4096).Draw(t, "appDataLen")
-		appData := make([]byte, appDataLen)
-		_, _ = rand.Read(appData)
-		fullPayload := append(hello, appData...)
+		appData := rapid.SliceOfN(rapid.Byte(), 512, 4096).Draw(t, "appData")
+		fullPayload := append(append([]byte(nil), hello...), appData...)
 
 		chunkSizes := []int{1, 7, 64, 512, 1460}
 		chunkSize := rapid.SampledFrom(chunkSizes).Draw(t, "chunkSize")
@@ -73,17 +71,24 @@ func TestInvariant_Splice_HomomorphicChunkSlicingAndReplay(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Dial failed: %v", err)
 		}
-		defer conn.Close()
 
+		writerDone := make(chan struct{})
 		go func() {
+			defer close(writerDone)
 			for i := 0; i < len(fullPayload); i += chunkSize {
 				end := i + chunkSize
 				if end > len(fullPayload) {
 					end = len(fullPayload)
 				}
-				_, _ = conn.Write(fullPayload[i:end])
+				if _, werr := conn.Write(fullPayload[i:end]); werr != nil {
+					return
+				}
 				time.Sleep(50 * time.Microsecond)
 			}
+		}()
+		defer func() {
+			_ = conn.Close()
+			<-writerDone
 		}()
 
 		received := make([]byte, len(fullPayload))
@@ -138,10 +143,45 @@ func TestInvariant_Splice_LosslessClientHelloReplay(t *testing.T) {
 
 // INV-SPLICE-003: Backpressure Buffer Bounding
 func TestInvariant_Splice_BackpressureBufferBounding(t *testing.T) {
-	stalledAddr, cleanupStalled := startDiscardServer(t)
-	defer cleanupStalled()
+	stalledLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen stalled backend failed: %v", err)
+	}
+	releaseCh := make(chan struct{})
+	var stallMu sync.Mutex
+	var stallConns []net.Conn
+	var stallWG sync.WaitGroup
+	stallWG.Add(1)
+	go func() {
+		defer stallWG.Done()
+		for {
+			c, aerr := stalledLn.Accept()
+			if aerr != nil {
+				return
+			}
+			stallMu.Lock()
+			stallConns = append(stallConns, c)
+			stallMu.Unlock()
+			stallWG.Add(1)
+			go func(conn net.Conn) {
+				defer stallWG.Done()
+				defer conn.Close()
+				<-releaseCh
+			}(c)
+		}
+	}()
+	defer func() {
+		close(releaseCh)
+		_ = stalledLn.Close()
+		stallMu.Lock()
+		for _, c := range stallConns {
+			_ = c.Close()
+		}
+		stallMu.Unlock()
+		stallWG.Wait()
+	}()
 
-	prx, mr, cfg, listener := setupSpliceTestProxy(t, stalledAddr)
+	prx, mr, cfg, listener := setupSpliceTestProxy(t, stalledLn.Addr().String())
 	defer mr.Close()
 	defer listener.Close()
 	cfg.Proxy.BufferSize = 4096
@@ -170,8 +210,8 @@ func TestInvariant_Splice_BackpressureBufferBounding(t *testing.T) {
 			break
 		}
 	}
-	if writtenTotal > 64*1024*1024 {
-		t.Fatalf("Backpressure failed: allowed excessive write without buffer bounding: %d bytes", writtenTotal)
+	if writtenTotal >= 8*1024*1024 {
+		t.Fatalf("Backpressure failed: allowed excessive write to stalled backend: %d bytes", writtenTotal)
 	}
 	_ = prx
 }
@@ -246,13 +286,17 @@ func TestInvariant_Splice_MultiRecordLargeClientHelloParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Dial failed: %v", err)
 		}
+		writerDone := make(chan struct{})
 		go func(cuts []int) {
+			defer close(writerDone)
 			prev := 0
 			for _, c := range cuts {
 				if c <= prev || c > len(fullPayload) {
 					continue
 				}
-				_, _ = conn.Write(fullPayload[prev:c])
+				if _, werr := conn.Write(fullPayload[prev:c]); werr != nil {
+					return
+				}
 				time.Sleep(500 * time.Microsecond)
 				prev = c
 			}
@@ -265,6 +309,7 @@ func TestInvariant_Splice_MultiRecordLargeClientHelloParity(t *testing.T) {
 		received := make([]byte, len(fullPayload))
 		_, err = io.ReadFull(conn, received)
 		_ = conn.Close()
+		<-writerDone
 		if err != nil {
 			t.Fatalf("ReadFull failed for cuts %v: %v", cuts, err)
 		}

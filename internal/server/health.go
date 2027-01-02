@@ -230,6 +230,11 @@ func (s *Server) HandleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		status = "degraded"
 	}
 
+	activeBans := 0
+	if s.Pipeline != nil {
+		activeBans = s.Pipeline.LocalBanCount()
+	}
+
 	resp := map[string]any{
 		"status":             status,
 		"redis_connected":    redisOK,
@@ -238,6 +243,7 @@ func (s *Server) HandleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		"active_connections": atomic.LoadInt64(&s.ActiveConns),
 		"connections_total":  int(connTotal),
 		"block_rate_pct":     math.Round(blockRatePct*100) / 100,
+		"active_bans":        activeBans,
 		"tarpit": map[string]any{
 			"active": tarpitActive,
 			"max":    tarpitMax,

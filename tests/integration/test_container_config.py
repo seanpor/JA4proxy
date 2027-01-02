@@ -121,13 +121,21 @@ def test_compose_monitoring_requires_credentials(var_name: str) -> None:
     )
 
 
-HAPROXY_CFG = REPO_ROOT / "config" / "haproxy.cfg"
+HAPROXY_CFGS = [
+    REPO_ROOT / "config" / "haproxy.cfg",
+    REPO_ROOT / "deploy" / "haproxy" / "haproxy.cfg",
+]
 
 
 @pytest.mark.parametrize(
+    "haproxy_cfg", HAPROXY_CFGS, ids=lambda p: str(p.relative_to(REPO_ROOT))
+)
+@pytest.mark.parametrize(
     "var_name", ["HAPROXY_STATS_USER", "HAPROXY_STATS_PASSWORD"]
 )
-def test_haproxy_stats_credentials_are_required(var_name: str) -> None:
+def test_haproxy_stats_credentials_are_required(
+    haproxy_cfg: Path, var_name: str
+) -> None:
     """HAProxy's /stats page must never ship with default or empty credentials.
 
     phase-820: this check used to live against docker-compose.monitoring.yml,
@@ -141,19 +149,19 @@ def test_haproxy_stats_credentials_are_required(var_name: str) -> None:
     Note `/metrics` is deliberately NOT behind `stats auth`; it is bound to
     loopback and the monitoring network and exposes counters, not secrets.
     """
-    text = HAPROXY_CFG.read_text()
+    text = haproxy_cfg.read_text()
 
     pattern = re.compile(r"\$\{" + re.escape(var_name) + r"(:[^}]*)?\}")
     matches = pattern.findall(text)
     assert matches, (
-        f"{var_name} is not referenced in {HAPROXY_CFG.name} — the stats page "
+        f"{var_name} is not referenced in {haproxy_cfg} — the stats page "
         "would have no credentials at all."
     )
 
     bad_default = re.compile(r"\$\{" + re.escape(var_name) + r":-[^}]*\}")
     bad = bad_default.findall(text)
     assert not bad, (
-        f"{var_name} uses default-fallback syntax in {HAPROXY_CFG.name}: "
+        f"{var_name} uses default-fallback syntax in {haproxy_cfg}: "
         f"{bad!r}. Must use `${{VAR}}` in haproxy.cfg and fail fast in "
         "Dockerfile.haproxy (JA4PROXY-2026-0015, Phase 884c)."
     )
@@ -161,13 +169,24 @@ def test_haproxy_stats_credentials_are_required(var_name: str) -> None:
     # HAProxy does not support POSIX `:?` and treats it as a literal password.
     bad_required = [m for m in matches if m.startswith(":?")]
     assert not bad_required, (
-        f"{var_name} uses POSIX :? in {HAPROXY_CFG.name} (treated literally by HAProxy); "
+        f"{var_name} uses POSIX :? in {haproxy_cfg} (treated literally by HAProxy); "
         "enforce :? in deploy/docker/Dockerfile.haproxy instead."
     )
 
     dockerfile = (DEPLOY_DOCKER / "Dockerfile.haproxy").read_text()
     assert f': "${{{var_name}:?' in dockerfile or f'${{{var_name}:?' in dockerfile, (
         f"{var_name} must be enforced fail-fast in Dockerfile.haproxy"
+    )
+
+    prod_text = PROD_COMPOSE.read_text()
+    prod_matches = pattern.findall(prod_text)
+    assert prod_matches, (
+        f"{var_name} not referenced in {PROD_COMPOSE.name}"
+    )
+    non_required = [m for m in prod_matches if not m.startswith(":?")]
+    assert not non_required, (
+        f"{var_name} must use `${{VAR:?message}}` required syntax in {PROD_COMPOSE.name}; "
+        f"found non-required suffixes: {non_required!r}"
     )
 
 

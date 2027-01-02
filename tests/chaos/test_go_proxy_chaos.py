@@ -13,6 +13,7 @@ Build with: GOROOT=/snap/go/current go build -o bin/ja4pd ./cmd/ja4pd
 import glob
 import os
 import pathlib
+import re
 import signal
 import socket
 import struct
@@ -287,7 +288,9 @@ def test_go_proxy_starts_with_unknown_config_keys() -> None:
     try:
         try:
             proc.wait(timeout=3)
-            assert proc.returncode != -signal.SIGSEGV.value, "Proxy segfaulted on unknown config keys"
+            assert proc.returncode is not None and proc.returncode >= 0 and proc.returncode != 2, (
+                f"Proxy crashed or panicked on unknown config keys (rc={proc.returncode})"
+            )
         except subprocess.TimeoutExpired:
             assert _wait_for_port("127.0.0.1", proxy_port, timeout=5.0), (
                 "Proxy stayed alive on unknown config keys but never started listening"
@@ -347,8 +350,16 @@ def test_go_proxy_blackholed_redis_tls_forwarding_and_circuit_breaker() -> None:
             f"http://127.0.0.1:{metrics_port}/metrics", timeout=3.0
         ) as resp:
             metrics_body = resp.read().decode("utf-8", errors="replace")
-        assert "ja4proxy_redis_circuit_state" in metrics_body, (
+        cb_match = re.search(
+            r"^ja4proxy_redis_circuit_state(?:\{[^}]*\})?\s+([0-9eE.+-]+)",
+            metrics_body,
+            re.MULTILINE,
+        )
+        assert cb_match is not None, (
             "ja4proxy_redis_circuit_state metric missing from /metrics"
+        )
+        assert float(cb_match.group(1)) >= 1.0, (
+            f"expected circuit breaker open/half-open (>=1.0) under blackholed Redis, got {cb_match.group(1)}"
         )
     finally:
         _stop_proxy(proc, cfg_path)
@@ -410,10 +421,10 @@ def test_go_proxy_sigterm_drain() -> None:
         conn = socket.create_connection(("127.0.0.1", proxy_port), timeout=2)
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=15)
-        assert proc.returncode is not None
-        assert proc.returncode != -signal.SIGABRT.value, (
-            f"Go proxy aborted on SIGTERM: rc={proc.returncode}"
-        )
+        assert proc.returncode is not None and (
+            proc.returncode in (0, -signal.SIGTERM.value)
+            or (proc.returncode > 0 and proc.returncode != 2)
+        ), f"Go proxy crashed or panicked on SIGTERM: rc={proc.returncode}"
     finally:
         if conn is not None:
             conn.close()

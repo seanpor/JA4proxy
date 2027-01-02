@@ -12,6 +12,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/seanpor/ja4proxy/internal/config"
+	redisclient "github.com/seanpor/ja4proxy/internal/redis"
 	"github.com/seanpor/ja4proxy/internal/testutil/tlsfixture"
 )
 
@@ -118,6 +119,69 @@ func TestHandleConn_ZeroSocketAndTimerLeaks(t *testing.T) {
 	_ = ln.Close()
 	acceptWG.Wait()
 	srvWG.Wait()
+	if prx.redis != nil {
+		_ = prx.redis.Close()
+	}
+	mr.Close()
+}
+
+// TestBackgroundWorkersAndTarpit_ZeroGoroutineLeaks verifies that starting
+// Pipeline background workers, PubSubHandler, and driving a tarpit connection
+// exits with zero leaked goroutines on context cancellation.
+func TestBackgroundWorkersAndTarpit_ZeroGoroutineLeaks(t *testing.T) {
+	cur := goleak.IgnoreCurrent()
+	defer goleak.VerifyNone(t, cur)
+
+	tarpitAddr, cleanupTarpit := startDiscardServer(t)
+	prx, mr, cfg := newTestProxy(t)
+	host, portStr, _ := net.SplitHostPort(tarpitAddr)
+	port, _ := strconv.Atoi(portStr)
+	cfg.Proxy.TarpitHost = host
+	cfg.Proxy.TarpitPort = config.FlexInt(port)
+	cfg.Tarpit.MaxActiveConnections = 4
+	cfg.Tarpit.MaxPerIP = 2
+	cfg.Tarpit.MaxLifetimeSeconds = 1
+	cfg.Tarpit.InactivityTimeoutSeconds = 1
+	cfg.Tarpit.OverflowAction = "block"
+	if prx.Server != nil {
+		prx.Cfg = cfg
+	}
+	prx.cfg = cfg
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	prx.pipeline.StartBackgroundWorkers(ctx)
+
+	ps := redisclient.NewPubSubHandler(prx.redis, prx.log, func() {}, func() {})
+	ps.SetAllowUnsigned(true)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ps.Run(ctx)
+	}()
+
+	hello := tlsfixture.Build(tlsfixture.Spec{
+		LegacyVersion: 0x0303,
+		SNI:           "tarpit-leak.example.com",
+		ALPN:          []string{"http/1.1"},
+		SupportedVers: []uint16{0x0303},
+	})
+	clientConn, proxyConn := net.Pipe()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer proxyConn.Close()
+		prx.tarpit(proxyConn, hello, "198.51.100.77")
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+	_ = clientConn.Close()
+	cancel()
+	wg.Wait()
+	cleanupTarpit()
+	// Allow pipeline background workers bound to ctx a brief tick to unwind.
+	time.Sleep(50 * time.Millisecond)
 	if prx.redis != nil {
 		_ = prx.redis.Close()
 	}

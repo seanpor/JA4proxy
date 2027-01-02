@@ -10,13 +10,14 @@ import (
 	"encoding/binary"
 	"math/big"
 	"net"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 )
 
 // generateTestCertificate creates a minimal in-memory self-signed TLS cert for differential testing.
-func generateTestCertificate(t *testing.T) tls.Certificate {
+func generateTestCertificate(t testing.TB) tls.Certificate {
 	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -33,7 +34,7 @@ func generateTestCertificate(t *testing.T) tls.Certificate {
 		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{"example.com", "test.local"},
+		DNSNames:              []string{"example.com", "secure.com", "test.local"},
 	}
 
 	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
@@ -66,7 +67,7 @@ func FuzzDifferentialClientHello(f *testing.F) {
 	}
 	f.Add(seed1)
 
-	// Seed 2: ClientHello with SNI "example.com"
+	// Seed 2: ClientHello with SNI "secure.com"
 	seed2 := []byte{
 		0x16, 0x03, 0x01, 0x00, 0x43, // Record header (67 bytes)
 		0x01, 0x00, 0x00, 0x3f, // Handshake header
@@ -88,7 +89,7 @@ func FuzzDifferentialClientHello(f *testing.F) {
 	}
 	f.Add(seed2)
 
-	cert := generateTestCertificate(&testing.T{})
+	cert := generateTestCertificate(f)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// 1. Invocation of JA4proxy parser: MUST NEVER PANIC
@@ -202,13 +203,22 @@ func TestFragmentedMultiRecordEphemeralHeapSafety(t *testing.T) {
 		t.Fatalf("ParseClientHello failed on valid 2-record fragmented ClientHello: %v", err)
 	}
 
-	if info.SNI != "victim.corp" {
-		t.Fatalf("Expected SNI victim.corp, got %q", info.SNI)
+	// Mutate all input backing arrays in-place and trigger GC before asserting
+	// info.SNI remains intact (proves string copy, not transient aliasing).
+	for i := range wire {
+		wire[i] = 0xFF
 	}
+	for i := range rec1Payload {
+		rec1Payload[i] = 0xFF
+	}
+	for i := range rec2Payload {
+		rec2Payload[i] = 0xFF
+	}
+	runtime.GC()
 
-	// Invariant check: In ParseClientHello, if recordCount > 1, payloads was allocated on heap.
-	// info.SNI must be a safely cloned string rather than pointing into a transient buffer
-	// that could be collected or overwritten.
+	if info.SNI != "victim.corp" {
+		t.Fatalf("Expected SNI victim.corp after backing-array overwrite, got %q", info.SNI)
+	}
 	sniBytes := []byte(info.SNI)
 	if !bytes.Equal(sniBytes, []byte("victim.corp")) {
 		t.Fatalf("SNI corrupted: %s", info.SNI)

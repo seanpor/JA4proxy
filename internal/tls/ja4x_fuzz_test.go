@@ -16,7 +16,7 @@ import (
 
 var ja4xFormatRe = regexp.MustCompile(`^[0-9a-f]{12}_[0-9a-f]{12}_[0-9a-f]{12}$`)
 
-func seedJA4XCert(t *testing.T) ([]byte, []byte) {
+func seedJA4XCert(t testing.TB) ([]byte, []byte) {
 	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -46,7 +46,7 @@ func seedJA4XCert(t *testing.T) ([]byte, []byte) {
 // FuzzExtractJA4X exercises X.509 ASN.1 DER and PEM parsing in ExtractJA4X /
 // ExtractJA4XFromPEM, enforcing zero panics and bounded canonical 38-char output.
 func FuzzExtractJA4X(f *testing.F) {
-	der, pemBytes := seedJA4XCert(&testing.T{})
+	der, pemBytes := seedJA4XCert(f)
 	f.Add(der)
 	f.Add(pemBytes)
 	if len(der) > 16 {

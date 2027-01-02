@@ -280,12 +280,15 @@ func FuzzProtocolSmuggling(f *testing.F) {
 
 		// Capture backend data
 		receivedCh := make(chan []byte, 1)
+		beDone := make(chan struct{})
 		go func() {
+			defer close(beDone)
 			c, err := bl.Accept()
 			if err != nil {
 				return
 			}
 			defer c.Close()
+			_ = c.SetReadDeadline(time.Now().Add(1 * time.Second))
 			buf := make([]byte, 4096)
 			n, _ := c.Read(buf)
 			if n > 0 {
@@ -306,14 +309,15 @@ func FuzzProtocolSmuggling(f *testing.F) {
 
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
+			_ = bl.Close()
+			<-beDone
 			return
 		}
-		defer l.Close()
 
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
+		doneCh := make(chan struct{})
 		go func() {
+			defer close(doneCh)
 			c, err := l.Accept()
 			if err != nil {
 				return
@@ -323,9 +327,13 @@ func FuzzProtocolSmuggling(f *testing.F) {
 
 		conn, err := net.Dial("tcp", l.Addr().String())
 		if err != nil {
+			cancel()
+			_ = l.Close()
+			_ = bl.Close()
+			<-doneCh
+			<-beDone
 			return
 		}
-		defer conn.Close()
 
 		_, _ = conn.Write(data)
 
@@ -333,10 +341,22 @@ func FuzzProtocolSmuggling(f *testing.F) {
 		if data[0] != 0x16 {
 			select {
 			case d := <-receivedCh:
+				_ = conn.Close()
+				cancel()
+				_ = l.Close()
+				_ = bl.Close()
+				<-doneCh
+				<-beDone
 				t.Fatalf("Protocol smuggling successful! Backend received %d bytes: %x", len(d), d)
 			case <-time.After(20 * time.Millisecond):
 				// OK
 			}
 		}
+		_ = conn.Close()
+		cancel()
+		_ = l.Close()
+		_ = bl.Close()
+		<-doneCh
+		<-beDone
 	})
 }

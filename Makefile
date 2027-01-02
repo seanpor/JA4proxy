@@ -461,13 +461,13 @@ lint-types:  ## Run mypy type checker on src/
 #   pip-audit: CVE scan of requirements.txt; urllib3 CVEs acknowledged (transitive, tracked backlog)
 lint-static: tools-image bandit-image  ## mypy + bandit + ruff + pip-audit
 	@echo "=== mypy: type checking ==="
-	@$(TOOLS_RUN) mypy src/analytics/ src/tarpit/ management/api/ management/compliance/ && echo "  ✓ mypy passed"
+	@$(TOOLS_RUN) mypy src/analytics/ src/tarpit/ management/api/ management/compliance/ management/tasks/ && echo "  ✓ mypy passed"
 	@echo ""
 	@echo "=== bandit: SAST (medium/high, Python 3.11 — see Dockerfile.bandit) ==="
 	@$(BANDIT_RUN) bandit -r src/analytics/ src/tarpit/ management/ -ll -q --skip B104 && echo "  ✓ bandit passed"
 	@echo ""
 	@echo "=== ruff: linting ==="
-	@$(TOOLS_RUN) ruff check src/analytics/ src/tarpit/ management/ && echo "  ✓ ruff passed (tests advisory only)"
+	@$(TOOLS_RUN) ruff check src/analytics/ src/tarpit/ management/ && echo "  ✓ ruff passed"
 	@echo ""
 	@echo "=== pip-audit: CVE dependency scan ==="
 	@# phase-311: resilient wrapper — retries transient PyPI/OSV outages and
@@ -486,7 +486,7 @@ lint-static: tools-image bandit-image  ## mypy + bandit + ruff + pip-audit
 	@# gained a published port (or a dev dependency promoted into a runtime image)
 	@# fails the gate and demands re-justification instead of drifting silently.
 	@$(TOOLS_RUN) python scripts/reachability_checks.py >/dev/null && echo "  ✓ waiver reachability premises hold"
-	@$(TOOLS_RUN) bash scripts/pip-audit-resilient.sh -r requirements.txt \
+	@$(TOOLS_RUN) bash scripts/pip-audit-resilient.sh -r requirements.txt --strict \
 	  $$(grep -v '^[[:space:]]*#' .pip-audit-ignores) \
 	  && echo "  ✓ pip-audit (root) passed (waived CVEs: see security/waivers.yaml)"
 	@$(TOOLS_RUN) bash scripts/pip-audit-resilient.sh -r management/requirements.txt --strict \
