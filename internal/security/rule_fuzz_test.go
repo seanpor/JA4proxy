@@ -202,23 +202,23 @@ func FuzzPipelineBypassesAndHardBlocks(f *testing.F) {
 		log: nil,
 	}
 	snap := &PipelineSnapshot{
-		cfg:            cfg,
-		whitelist:      map[string]bool{"t13d1516h2_8daaf6152771_0123456789ab": true},
-		blacklist:      map[string]bool{"t12i0500_unknown": true},
-		ja4xWhitelist:  map[string]bool{"d1516_0123456789ab": true},
-		ja4xBlacklist:  map[string]bool{"malformed_ja4x": true},
+		cfg:           cfg,
+		whitelist:     map[string]bool{"t13d1516h2_8daaf6152771_0123456789ab": true},
+		blacklist:     map[string]bool{"t12i0500_unknown": true},
+		ja4xWhitelist: map[string]bool{"d1516_0123456789ab": true},
+		ja4xBlacklist: map[string]bool{"malformed_ja4x": true},
 	}
 	pipeline.snapshot.Store(snap)
 
 	f.Fuzz(func(t *testing.T, ip, ja4, ja4x, alpn, country string, validCert bool) {
 		conn := &ConnectionContext{
-			ClientIP:            ip,
-			JA4:                 ja4,
-			JA4X:                ja4x,
-			ALPN:                alpn,
-			Country:             country,
-			HasValidClientCert:  validCert,
-			ParsedIP:            net.ParseIP(ip),
+			ClientIP:           ip,
+			JA4:                ja4,
+			JA4X:               ja4x,
+			ALPN:               alpn,
+			Country:            country,
+			HasValidClientCert: validCert,
+			ParsedIP:           net.ParseIP(ip),
 		}
 
 		bypass, reasonB := pipeline.CheckBypasses(conn)

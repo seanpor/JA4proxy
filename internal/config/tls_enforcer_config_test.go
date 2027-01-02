@@ -160,9 +160,9 @@ proxy:
 // load failure); acknowledgement or a raised dial keeps enforcement.
 func TestLoad_TLSEnforcer_DialZeroDemotion(t *testing.T) {
 	cases := []struct {
-		name        string
-		yaml        string
-		wantMode    string
+		name         string
+		yaml         string
+		wantMode     string
 		wantUnparsed bool
 	}{
 		{

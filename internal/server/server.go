@@ -753,6 +753,8 @@ func (s *Server) Reload() error {
 	s.Mu.Lock()
 	s.Cfg = newCfg
 	s.cfg = newCfg
+	s.StreamHMACSecret = newCfg.Webhooks.StreamHMACSecret
+	s.streamHMACSecret = newCfg.Webhooks.StreamHMACSecret
 	s.Mu.Unlock()
 	LoadSecurityLists(context.Background(), s.Redis, s.Pipeline)
 	metrics.ConfigReloadsTotal.Inc()

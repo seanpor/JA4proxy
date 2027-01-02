@@ -1,5 +1,5 @@
 schema_version: 1
-last_allocated_id: 142
+last_allocated_id: 148
 findings:
 - id: JA4PROXY-2026-0001
   title: PROXY Protocol v2 Spoofing from Untrusted Source
@@ -4336,10 +4336,9 @@ findings:
     score: 7.5
     vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
   notes: 'Defect 1 of PHASE_875 Background. Fix in 875a: EffectiveTLSVersion (RFC 8446 semantics, LegacyVersion
-    cap 0x0303, HasTLS13Cipher spoof cap) + canonical rank table in internal/tls. Landed in 875a:
-    EffectiveTLSVersion + canonical rank table; helper suite internal/tls/version_test.go; wiring regression
-    internal/server/server_test.go::TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy (fails on revert
-    to raw legacy assignment) plus deep-copy pin TestPopulateTLSFingerprints_DeepCopiesSlices.'
+    cap 0x0303, HasTLS13Cipher spoof cap) + canonical rank table in internal/tls. Landed in 875a: EffectiveTLSVersion
+    + canonical rank table; helper suite internal/tls/version_test.go; wiring regression internal/server/server_test.go::TestPopulateTLSFingerprints_EffectiveVersionNotRawLegacy
+    (fails on revert to raw legacy assignment) plus deep-copy pin TestPopulateTLSFingerprints_DeepCopiesSlices.'
   github_issue: 806
 - id: JA4PROXY-2026-0135
   title: ClientHello reassembly prepends stripped PROXY header and drops short record reads
@@ -4375,8 +4374,7 @@ findings:
     vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N
   notes: 'Defect 2 of PHASE_875 Background. Fix in 875a: PROXY-strip buffer compaction (copy back to buf[0])
     + <5-byte read handling in internal/server/{server.go,forward.go}. Landed in 875a: strip-site compaction
-    plus entry pointer-equality compaction in ReassembleClientHello; regression suite
-    internal/server/tls_reassembly_test.go.'
+    plus entry pointer-equality compaction in ReassembleClientHello; regression suite internal/server/tls_reassembly_test.go.'
   github_issue: 807
 - id: JA4PROXY-2026-0136
   title: Unparseable ClientHello fails open silently; extension anomaly blind spots in parser
@@ -4411,8 +4409,8 @@ findings:
   notes: 'Defect 3 of PHASE_875 Background. Fix in 875a: zero-alloc stack anomaly flags on ClientHelloInfo
     (preserving err == nil compatibility and the <= 8 alloc budget) + canonical rank table + block_unparsed_tls.
     Landed in 875a: anomaly flags wired through parser + PopulateTLSFingerprints + CheckWithInfo; canonical
-    rank table in ComputeJA4; block_unparsed_tls config key. Regression suites:
-    internal/security/tls_version_bypass_test.go + internal/tls/version_test.go.'
+    rank table in ComputeJA4; block_unparsed_tls config key. Regression suites: internal/security/tls_version_bypass_test.go
+    + internal/tls/version_test.go.'
   github_issue: 808
 - id: JA4PROXY-2026-0137
   title: GeoIP skipped on parse failure; ClientAddr unpopulated; health hardcoded; async workers unwired
@@ -4445,14 +4443,14 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/server/server_875c_wiring_test.go::TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent
-  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
+  closed_commit: 2e224e909239b790bbd46558b1aa82d7f021ca5a
   notes: 'Defect 4 of PHASE_875 Background. Cluster spanning internal/server/{server.go,health.go} (875a)
     and internal/security/pipeline.go wiring in internal/server (875c). 875a portion landed - GeoIP hoisted
     outside the parse-error branch under geoIPMu.RLock, ClientAddr normalized via Unmap, health.go presence
     check guarded. 875c portion landed - Serve calls Pipeline.StartBackgroundWorkers(ctx), NewWithConfigPath
-    registers OnScored emitting EventPhaseFinal (reading Cfg under Mu.RLock), HandleConn emits
-    EventPhaseProvisional iff Deferred. Regression tests: TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent,
-    TestNewWithConfigPath_WiresOnScoredFinalEvent, TestHandleConn_EventPhaseSplit.'
+    registers OnScored emitting EventPhaseFinal (reading Cfg under Mu.RLock), HandleConn emits EventPhaseProvisional
+    iff Deferred. Regression tests: TestServe_StartsBackgroundWorkers_AsyncScoringEmitsFinalEvent, TestNewWithConfigPath_WiresOnScoredFinalEvent,
+    TestHandleConn_EventPhaseSplit.'
   github_issue: 809
 - id: JA4PROXY-2026-0138
   title: DecisionCache Dial data race and stale-snapshot unguarded cache writes
@@ -4484,16 +4482,15 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/pipeline_875c_test.go::TestWorkItem_StaleWorkerResurrectionRejected
-  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
+  closed_commit: 2e224e909239b790bbd46558b1aa82d7f021ca5a
   cvss_v3_1:
     score: 4.0
     vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:L
   notes: 'Defect 5 of PHASE_875 Background. Fixed in 875c: workItem{conn, snap} enqueue-time snapshot,
     epoch-fenced DecisionCache (Clear/Epoch/SetIfEpoch, JA4 + policy-allow cache guards, feed-swap and
-    reload epoch bumps) + copy-on-read Get with private Dial stamp. Regression tests:
-    TestWorkItem_StaleWorkerResurrectionRejected (stale snapshot write rejected), TestStep6_CacheHitOverlaysFreshTelemetry
-    (copy-on-read, cached entry untouched), TestReplaceConfig_CacheInvalidation, TestFeedSwap_ClearsCacheEpoch,
-    TestConcurrent_ProcessReloadUpdateSets_875c.'
+    reload epoch bumps) + copy-on-read Get with private Dial stamp. Regression tests: TestWorkItem_StaleWorkerResurrectionRejected
+    (stale snapshot write rejected), TestStep6_CacheHitOverlaysFreshTelemetry (copy-on-read, cached entry
+    untouched), TestReplaceConfig_CacheInvalidation, TestFeedSwap_ClearsCacheEpoch, TestConcurrent_ProcessReloadUpdateSets_875c.'
   github_issue: 810
 - id: JA4PROXY-2026-0139
   title: ConnectionContext telemetry fields mutated across workChan without synchronisation
@@ -4522,12 +4519,11 @@ findings:
   supersedes: []
   depends_on: []
   regression_test: internal/security/asn_provenance_test.go::TestPipeline_ProcessRecordsASNProvenanceOnResult
-  closed_commit: '2e224e909239b790bbd46558b1aa82d7f021ca5a'
+  closed_commit: 2e224e909239b790bbd46558b1aa82d7f021ca5a
   notes: 'Defect 6 of PHASE_875 Background. Fixed in 875c: JA4X extraction moved synchronous before the
     workChan hand-off; the async worker writes ASN/ASNOrg/JA4X to PipelineResult, never conn; EmitConnectionEvent
-    reads result provenance. Regression tests: TestPipeline_ProcessRecordsASNProvenanceOnResult,
-    TestNewWithConfigPath_WiresOnScoredFinalEvent (event carries result ASN/ASNOrg/JA4X), plus -race
-    TestConcurrent_ProcessReloadUpdateSets_875c.'
+    reads result provenance. Regression tests: TestPipeline_ProcessRecordsASNProvenanceOnResult, TestNewWithConfigPath_WiresOnScoredFinalEvent
+    (event carries result ASN/ASNOrg/JA4X), plus -race TestConcurrent_ProcessReloadUpdateSets_875c.'
   github_issue: 811
 - id: JA4PROXY-2026-0140
   title: proxy.yml indents tcp_analyzer, mtls and asn_classifier under tls_enforcer
@@ -4558,9 +4554,9 @@ findings:
   depends_on: []
   regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_ShippedProxyYMLSectionParity
   closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
-  notes: 'Config defect from PHASE_875 Background (second bullet). Must land before strict tls_enforcer
+  notes: Config defect from PHASE_875 Background (second bullet). Must land before strict tls_enforcer
     key checking so proxy.yml startup does not break. Landed in 875a - tcp_analyzer/mtls/asn_classifier
-    unindented to column 0; regression test pins top-level binding and shipped TLS posture.'
+    unindented to column 0; regression test pins top-level binding and shipped TLS posture.
   github_issue: 812
 - id: JA4PROXY-2026-0141
   title: TLSEnforcerConfigYAML silently drops enabled, block_ssl3, score and weak_ciphers keys
@@ -4591,10 +4587,9 @@ findings:
   depends_on: []
   regression_test: internal/config/tls_enforcer_config_test.go::TestLoad_TLSEnforcer_AllKeysBind
   closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
-  notes: 'Config defect from PHASE_875 Background (first bullet). Fix in 875a alongside the strict parser
-    and new keys. Landed in 875a - all 14 keys bound, strict UnmarshalYAML(*yaml.Node) rejects unknown and
-    duplicate keys, fail-open normalization for every default. Regression suite
-    internal/config/tls_enforcer_config_test.go.'
+  notes: Config defect from PHASE_875 Background (first bullet). Fix in 875a alongside the strict parser
+    and new keys. Landed in 875a - all 14 keys bound, strict UnmarshalYAML(*yaml.Node) rejects unknown
+    and duplicate keys, fail-open normalization for every default. Regression suite internal/config/tls_enforcer_config_test.go.
   github_issue: 813
 - id: JA4PROXY-2026-0142
   title: TLSEnforcer.Check early-returns on TLS 1.0/1.1 before weak-cipher evaluation
@@ -4627,7 +4622,159 @@ findings:
   closed_commit: a298a01c9ce17db784d115dead3db5c111e432f6
   notes: Discovered during Phase 875 investigation; not covered by any numbered defect in PHASE_875 Background,
     but mandated by PHASE_875 line 52 (all applicable bugs must be logged). Landed in 875a - single-pass
-    CheckWithInfo evaluates SSLv3, block_unparsed_tls, min_tls_version and block_weak_ciphers without early
-    returns; legacy Check kept intact for legacy tests. Regression tests pin weak-cipher evaluation after
-    TLS 1.0/1.1 signals.
+    CheckWithInfo evaluates SSLv3, block_unparsed_tls, min_tls_version and block_weak_ciphers without
+    early returns; legacy Check kept intact for legacy tests. Regression tests pin weak-cipher evaluation
+    after TLS 1.0/1.1 signals.
   github_issue: 814
+- id: JA4PROXY-2027-0143
+  title: Multi-record ReassembleClientHello TCP-coalescing framing desync, mid-stream byte loss, and 1-3
+    byte handshake-header fragmentation evasion
+  severity: CRITICAL
+  severity_rationale: 'CRITICAL: Triggered organically by >16 KiB post-quantum ClientHellos over TCP segmentation
+    and trivially weaponized in 2 packets for complete JA4/SNI evasion and byte loss (CWE-436).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-01
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/reassemble_multirecord_test.go::TestReassembleClientHello_CoalescedPartialSecondRecord
+  closed_commit: ''
+- id: JA4PROXY-2027-0144
+  title: Data races on Server.Cfg in ReassembleClientHello and Server.StreamHMACSecret during Server.Reload()
+  severity: MEDIUM
+  severity_rationale: 'MEDIUM: Unlocked reads of Server.Cfg and Server.StreamHMACSecret race Server.Reload()
+    under concurrent SIGHUP reload (CWE-362).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: MEM-06
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877a
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-03-03'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/server/reassemble_multirecord_test.go::TestServerReload_ZeroConfigAndHMACRaces
+  closed_commit: ''
+- id: JA4PROXY-2027-0145
+  title: ParseClientHello multi-record coalescing bypasses RFC 8446 16 KiB and zero-length record bounds
+    and aliases caller buffer via unsafe.String
+  severity: HIGH
+  severity_rationale: "HIGH: Multi-record loop omits RFC 8446 \xA75.1 0 < recLen <= 16384 checks and single-record\
+    \ path returns unsafe.String aliases into caller-owned buffers (CWE-436, CWE-125)."
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-02
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877b
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/tls/parser_test.go::TestParseClientHello_DetachesStringsFromCallerBuffer
+  closed_commit: ''
+- id: JA4PROXY-2027-0146
+  title: Declarative PolicyEngine drops sibling leaf predicates on combinator nodes and enforces inverted
+    De Morgan country negation
+  severity: CRITICAL
+  severity_rationale: 'CRITICAL: compilePolicyMatch overwrites node.kind and ignores sibling predicates
+    like cidr:, while validatePolicyMatch forces country_known: true inside not:, matching all unknown-country
+    traffic (CWE-863).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-03
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877c
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-01-09'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/security/policy_engine_test.go::TestPolicyEngine_SiblingPredicatesWithCombinators
+  closed_commit: ''
+- id: JA4PROXY-2027-0147
+  title: Cross-component TLS parser differentials between ja4pd, ja4-tap, and SNIAnalyzer (0x0304, >16
+    KiB PQ ClientHellos, IPv6/FQDN/SRV SNIs)
+  severity: HIGH
+  severity_rationale: 'HIGH: ja4-tap rejects 0x0304 and >16 KiB ClientHellos while skipping leading non-0x01
+    handshakes; SNIAnalyzer scores IPv6/FQDN/SRV SNIs +100 malicious_sni and skips ExpectedHostnames lowercasing
+    (CWE-436).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-04
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877d
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/tap/tlsparse_parity_test.go::TestExtractFirstHandshake_ParityWithInlineParser
+  closed_commit: ''
+- id: JA4PROXY-2027-0148
+  title: QUIC Initial decryption and ComputeJA4Q violate RFC 9001 and FoxIO JA4 specification and allow
+    4096-packet UDP table exhaustion
+  severity: HIGH
+  severity_rationale: 'HIGH: Non-RFC 9001 Initial key derivation/unprotection fails 100% of real QUIC
+    packets, ComputeJA4Q embeds raw SNI without GREASE filtering, and MaxActive hard-drops legitimate
+    flows on spoof floods (CWE-327, CWE-400).'
+  source_refs:
+  - report: ZERO_TRUST_RISK_AUDIT_2027_01_02
+    id: TLS-05
+    discovered: '2027-01-02'
+  remediation_phases:
+  - 877e
+  owner: '@seanpor'
+  lane: go-proxy
+  discovered: '2027-01-02'
+  due: '2027-02-01'
+  found_against:
+    git_sha: 20810419befd9f9be9b2b905f2afa0c5d1d59cb9
+    config_sha256: 424817b227889f20
+    note: Zero-trust risk audit baseline (2027-01-02); fixes land in Phase 877
+  status: FIXED
+  supersedes: []
+  depends_on: []
+  regression_test: internal/quic/rfc9001_vectors_test.go::TestDecodeInitial_DecryptsRFC9001ProtectedPacketWithoutKeyLog
+  closed_commit: ''

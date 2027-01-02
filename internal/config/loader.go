@@ -1077,6 +1077,10 @@ func validateConnectionPolicy(cfg *Config) error {
 // policyMaxMatchDepth, PHASE_875.md :218). totalNodes accumulates across all
 // rules for the 1024-node budget.
 func validatePolicyMatch(m *PolicyMatchYAML, depth int, totalNodes *int, cp *ConnectionPolicyConfig) error {
+	return validatePolicyMatchWithCtx(m, depth, totalNodes, cp, false)
+}
+
+func validatePolicyMatchWithCtx(m *PolicyMatchYAML, depth int, totalNodes *int, cp *ConnectionPolicyConfig, outerCountryKnown bool) error {
 	*totalNodes++
 	if depth > policyMaxMatchDepth {
 		return fmt.Errorf("match nesting depth %d exceeds the maximum of %d", depth, policyMaxMatchDepth)
@@ -1224,12 +1228,20 @@ func validatePolicyMatch(m *PolicyMatchYAML, depth int, totalNodes *int, cp *Con
 	if present == 0 && m.All == nil && m.Any == nil && m.Not == nil {
 		return fmt.Errorf("empty match: at least one predicate or combinator is required")
 	}
+	hereKnown := outerCountryKnown || (m.CountryKnown != nil && *m.CountryKnown)
 	if m.All != nil {
 		if len(m.All) == 0 {
 			return fmt.Errorf("all: must contain at least one match")
 		}
+		allKnown := hereKnown
 		for i := range m.All {
-			if err := validatePolicyMatch(&m.All[i], depth+1, totalNodes, cp); err != nil {
+			if m.All[i].CountryKnown != nil && *m.All[i].CountryKnown {
+				allKnown = true
+				break
+			}
+		}
+		for i := range m.All {
+			if err := validatePolicyMatchWithCtx(&m.All[i], depth+1, totalNodes, cp, allKnown); err != nil {
 				return fmt.Errorf("all[%d]: %w", i, err)
 			}
 		}
@@ -1239,23 +1251,27 @@ func validatePolicyMatch(m *PolicyMatchYAML, depth int, totalNodes *int, cp *Con
 			return fmt.Errorf("any: must contain at least one match")
 		}
 		for i := range m.Any {
-			if err := validatePolicyMatch(&m.Any[i], depth+1, totalNodes, cp); err != nil {
+			if err := validatePolicyMatchWithCtx(&m.Any[i], depth+1, totalNodes, cp, hereKnown); err != nil {
 				return fmt.Errorf("any[%d]: %w", i, err)
 			}
 		}
 	}
 	if m.Not != nil {
-		if err := validatePolicyMatch(m.Not, depth+1, totalNodes, cp); err != nil {
-			return fmt.Errorf("not: %w", err)
-		}
-		// PHASE_875.md :212 — negating a country predicate flips unknown-country
-		// connections into the rule (naive negation). Require either
-		// country_known: true inside the negated match or an explicit
-		// allow_unknown_country: true at the top level.
+		// JA4PROXY-2027-0146 ([TLS-03]): placing country_known: true INSIDE
+		// `not:` matches 100% of unknown-country connections by De Morgan's Law
+		// (!(country == X && country_known) == (country != X || !country_known)).
+		// Require country_known: true as an outer AND sibling of `not:` instead
+		// (or explicit allow_unknown_country: true at the policy level).
 		if matchContainsCountry(m.Not) && !cp.AllowUnknownCountry {
-			if m.Not.CountryKnown == nil || !*m.Not.CountryKnown {
-				return fmt.Errorf("not: negates a country predicate without country_known: true in the negated match or allow_unknown_country: true at the policy level — unknown-country connections would match the negation naively")
+			if m.Not.CountryKnown != nil && *m.Not.CountryKnown {
+				return fmt.Errorf("not: placing country_known: true inside 'not:' matches all unknown-country connections by De Morgan's Law; move 'country_known: true' outside 'not:' as an AND sibling or set allow_unknown_country: true")
 			}
+			if !hereKnown {
+				return fmt.Errorf("not: negates a country predicate without an outer AND sibling 'country_known: true' or allow_unknown_country: true at the policy level — unknown-country connections would match the negation naively")
+			}
+		}
+		if err := validatePolicyMatchWithCtx(m.Not, depth+1, totalNodes, cp, hereKnown); err != nil {
+			return fmt.Errorf("not: %w", err)
 		}
 	}
 	return nil

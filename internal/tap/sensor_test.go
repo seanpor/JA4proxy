@@ -248,10 +248,10 @@ func TestSensorCapExceededEmitsNothing(t *testing.T) {
 	f := newFlow(false)
 	before := testutil.ToFloat64(PacketsDroppedTotal.WithLabelValues(dropCapExceeded))
 
-	// A handshake header declaring a body far larger than the 16KB cap (100000
+	// A handshake header declaring a body far larger than the 64 KiB cap (100000
 	// bytes), streamed as TLS records that never complete it. The sensor must
 	// give up at the cap, not buffer unboundedly.
-	hsStream := append([]byte{handshakeClientHello, 0x01, 0x86, 0xA0}, bytes.Repeat([]byte{0xAB}, 24000)...)
+	hsStream := append([]byte{handshakeClientHello, 0x01, 0x86, 0xA0}, bytes.Repeat([]byte{0xAB}, 70000)...)
 	frames := [][]byte{f.seg(t, true, cISN, true, false, false, nil)}
 	seq := uint32(cISN + 1)
 	for off := 0; off < len(hsStream); off += 4000 {

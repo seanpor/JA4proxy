@@ -40,6 +40,24 @@ func NewSNIAnalyzer(cfg *SNIAnalyzerConfig, log *logrus.Logger) *SNIAnalyzer {
 	if cfg == nil {
 		cfg = &SNIAnalyzerConfig{}
 	}
+	// JA4PROXY-2027-0147 ([TLS-04]): normalize ExpectedHostnames (lowercase,
+	// trim whitespace and single trailing dot) so lookups match canonical SNI.
+	if len(cfg.ExpectedHostnames) > 0 {
+		norm := make(map[string]bool, len(cfg.ExpectedHostnames))
+		for k, v := range cfg.ExpectedHostnames {
+			if !v {
+				continue
+			}
+			nk := strings.ToLower(strings.TrimSpace(k))
+			if strings.HasSuffix(nk, ".") && !strings.HasSuffix(nk, "..") && len(nk) > 1 {
+				nk = nk[:len(nk)-1]
+			}
+			norm[nk] = true
+		}
+		cfgCopy := *cfg
+		cfgCopy.ExpectedHostnames = norm
+		cfg = &cfgCopy
+	}
 	return &SNIAnalyzer{cfg: cfg, log: log}
 }
 
@@ -54,20 +72,10 @@ func (a *SNIAnalyzer) Analyze(sni string) (signals []RiskSignal) {
 		}
 	}()
 
-	// JA4PROXY-2026-0042: SNI Sanitization & Grading
-	sni, valid := CanonicalizeSNI(sni)
-	if !valid && a.cfg.MaliciousSNIEnabled {
-		metrics.SNISignalTotal.WithLabelValues("malicious_sni").Inc()
-		signals = append(signals, RiskSignal{
-			Name:   "malicious_sni",
-			Score:  a.cfg.MaliciousSNIScore,
-			Reason: "malformed or malicious SNI string",
-			Weight: 1.0,
-		})
-	}
+	trimmed := strings.ToLower(strings.TrimSpace(sni))
 
 	// Missing SNI
-	if sni == "" {
+	if trimmed == "" {
 		if a.cfg.MissingSNIEnabled {
 			metrics.SNISignalTotal.WithLabelValues("missing_sni").Inc()
 			signals = append(signals, RiskSignal{
@@ -80,16 +88,41 @@ func (a *SNIAnalyzer) Analyze(sni string) (signals []RiskSignal) {
 		return signals
 	}
 
-	// IP literal SNI
-	if a.cfg.IPLiteralSNIEnabled && net.ParseIP(sni) != nil {
-		metrics.SNISignalTotal.WithLabelValues("ip_literal_sni").Inc()
-		signals = append(signals, RiskSignal{
-			Name:   "ip_literal_sni",
-			Score:  a.cfg.IPLiteralSNIScore,
-			Reason: "SNI is an IP literal: " + sni,
-			Weight: 1.0,
-		})
+	// JA4PROXY-2027-0147 ([TLS-04]): check IP literal SNIs (bare or bracketed
+	// IPv6) BEFORE maliciousSNIRegex so IPv6 literals score ip_literal_sni (+25)
+	// rather than malicious_sni (+100).
+	ipCand := trimmed
+	if strings.HasPrefix(ipCand, "[") && strings.HasSuffix(ipCand, "]") {
+		ipCand = ipCand[1 : len(ipCand)-1]
+	}
+	if net.ParseIP(ipCand) != nil {
+		if a.cfg.IPLiteralSNIEnabled {
+			metrics.SNISignalTotal.WithLabelValues("ip_literal_sni").Inc()
+			signals = append(signals, RiskSignal{
+				Name:   "ip_literal_sni",
+				Score:  a.cfg.IPLiteralSNIScore,
+				Reason: "SNI is an IP literal: " + ipCand,
+				Weight: 1.0,
+			})
+		}
 		return signals
+	}
+
+	// JA4PROXY-2026-0042: SNI Sanitization & Grading
+	canon, valid := CanonicalizeSNI(trimmed)
+	if !valid {
+		if a.cfg.MaliciousSNIEnabled {
+			metrics.SNISignalTotal.WithLabelValues("malicious_sni").Inc()
+			signals = append(signals, RiskSignal{
+				Name:   "malicious_sni",
+				Score:  a.cfg.MaliciousSNIScore,
+				Reason: "malformed or malicious SNI string",
+				Weight: 1.0,
+			})
+		}
+		sni = canon
+	} else {
+		sni = canon
 	}
 
 	// DGA detection
@@ -146,18 +179,22 @@ var skipPrefixes = map[string]bool{
 
 // dgaDigitRun matches 4+ consecutive digits anywhere in the label
 // (Python's re.search(r"\d{4,}")).
-// maliciousSNIRegex matches RFC 1123 / RFC 952 compliant hostnames.
-// Anything else is suspect (smuggling, command injection, etc.)
-var maliciousSNIRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+// maliciousSNIRegex matches RFC 1123 / RFC 952 hostnames plus RFC 2782
+// underscore-prefixed service labels (_sip._tls.example.com).
+// Anything else is suspect (smuggling, command injection, etc.).
+var maliciousSNIRegex = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$`)
 
 // CanonicalizeSNI normalizes and validates an SNI hostname.
-// Returns normalized string and true if it matches RFC rules.
+// Strips at most one trailing dot (valid FQDN) and returns normalized string
+// and true if it matches RFC hostname rules.
 func CanonicalizeSNI(sni string) (string, bool) {
 	sni = strings.ToLower(strings.TrimSpace(sni))
 	if sni == "" {
 		return "", true
 	}
-	// Basic RFC 1123 / 952 hostname validation
+	if strings.HasSuffix(sni, ".") && !strings.HasSuffix(sni, "..") && len(sni) > 1 {
+		sni = sni[:len(sni)-1]
+	}
 	if !maliciousSNIRegex.MatchString(sni) {
 		return sni, false
 	}

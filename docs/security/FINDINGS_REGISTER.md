@@ -100,20 +100,20 @@ get forgotten.
 
 <!-- BEGIN GENERATED: findings_register.py render -->
 
-## Register snapshot (2026-10-13)
+## Register snapshot (2027-01-02)
 
-**Total:** 130 canonical finding(s).
+**Total:** 146 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 15 | OPEN | 0 |
-| HIGH | 39 | IN_PROGRESS | 0 |
-| MEDIUM | 48 | FIXED | 65 |
+| CRITICAL | 17 | OPEN | 0 |
+| HIGH | 45 | IN_PROGRESS | 0 |
+| MEDIUM | 56 | FIXED | 81 |
 | LOW | 28 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
 
-### SLA breaches (86)
+### SLA breaches (127)
 
 | ID | Severity | Due | Title |
 |----|----------|-----|-------|
@@ -179,13 +179,25 @@ get forgotten.
 | JA4PROXY-2026-0061 | LOW | 2026-10-01 | Active Connection Gauge May Overcount After Handler Panic |
 | JA4PROXY-2026-0062 | LOW | 2026-10-01 | Config MaxConnectionLimit Field Not Implemented in Production Path |
 | JA4PROXY-2026-0063 | HIGH | 2026-07-22 | Reassembled TLS Handshake >16KB Bypasses JA4 Fingerprinting |
+| JA4PROXY-2026-0064 | LOW | 2026-10-20 | GetDial HMAC Signature Comparison Uses Non-Constant-Time String Compare |
 | JA4PROXY-2026-0065 | MEDIUM | 2026-08-21 | GetDial Log Message Leaks Expected HMAC Signature |
+| JA4PROXY-2026-0066 | LOW | 2026-10-20 | Webhook URL Validation TOCTOU — DNS Rebinding Between Validation and Delivery |
 | JA4PROXY-2026-0067 | HIGH | 2026-07-22 | Unbounded Fire-and-Forget Goroutines for Mesh Drift Audit |
 | JA4PROXY-2026-0068 | HIGH | 2026-07-22 | forward() Copy Goroutines Read Config Without Lock |
 | JA4PROXY-2026-0069 | MEDIUM | 2026-08-21 | processInternal Reads PipelineConfig Fields Outside Lock |
 | JA4PROXY-2026-0070 | MEDIUM | 2026-08-23 | Integrity Key File Read Without Permission Check |
 | JA4PROXY-2026-0071 | MEDIUM | 2026-08-23 | Ed25519 Private Key File Read Without Permission Check or Length Validation |
+| JA4PROXY-2026-0072 | LOW | 2026-10-22 | RDAP and AbuseIPDB Response Bodies Not Size-Limited |
+| JA4PROXY-2026-0073 | LOW | 2026-10-22 | Async Scoring Channel Drops Are Not Observable |
+| JA4PROXY-2026-0074 | LOW | 2026-10-22 | PubSub Debug Log Includes Full HMAC-Signed Payload |
+| JA4PROXY-2026-0075 | LOW | 2026-10-22 | Dial Signature Mismatch Log Includes Tampered Signature |
+| JA4PROXY-2026-0077 | LOW | 2026-10-22 | Management Service Missing read_only and tmpfs in PoC Compose |
+| JA4PROXY-2026-0078 | LOW | 2026-10-22 | Entrypoint Logs Full Command Arguments to Docker Logs |
+| JA4PROXY-2026-0079 | LOW | 2026-10-22 | Redis Password Exposed on Command Line in PoC Compose |
+| JA4PROXY-2026-0080 | LOW | 2026-10-22 | pubsub_hmac_secret Absent from Default Config |
 | JA4PROXY-2026-0081 | MEDIUM | 2026-08-21 | LoadSeccomp Is a Placeholder — TAP Sensor Runs With Full Syscall Access |
+| JA4PROXY-2026-0082 | LOW | 2026-10-20 | NTP Drift Monitor Silently Degrades When chronyc/ntpstat Missing |
+| JA4PROXY-2026-0083 | LOW | 2026-10-20 | CountKeys Uses O(N) KEYS Command in Health Endpoint |
 | JA4PROXY-2026-0084 | CRITICAL | 2026-07-01 | Capability Drop Ordering Inverted (sensor unusable in live mode) |
 | JA4PROXY-2026-0085 | CRITICAL | 2026-07-01 | BPF Port Filter Jump Offset Wrong for Multi-Port Configurations (silent packet loss) |
 | JA4PROXY-2026-0086 | CRITICAL | 2026-07-01 | Double-close of events channel on sensor panic (process crash) |
@@ -193,6 +205,7 @@ get forgotten.
 | JA4PROXY-2026-0088 | MEDIUM | 2026-08-31 | Data race: processInternal reads p.cfg and sub-analyzers unlocked while ReplaceConfig swaps them on hot reload |
 | JA4PROXY-2026-0089 | MEDIUM | 2026-08-31 | Hot config reload orphans async enrichment workers (DNS/AbuseIPDB/RDAP/feed) — enrichment silently degrades after SIGHUP |
 | JA4PROXY-2026-0090 | MEDIUM | 2026-08-31 | beaconing/audit workers started at construction with no stop path leak goroutines per Pipeline |
+| JA4PROXY-2026-0091 | LOW | 2026-10-30 | BlocklistManager nil-Ranger could panic in Check() (ReplaceFeed nil); already guarded, read-side hardened |
 | JA4PROXY-2026-0092 | MEDIUM | 2026-08-31 | connCtx SNI/ALPN alias the pooled read buffer and escape to async scorer (use-after-return, cross-connection bleed) |
 | JA4PROXY-2026-0093 | HIGH | 2026-08-01 | Security escape-hatches (TEST_MODE hardcoded JWT secret, CSRF disable, SAML strict-off) fail open when ENVIRONMENT is not exactly 'production' |
 | JA4PROXY-2026-0094 | MEDIUM | 2026-08-31 | Manual ban (ban:{ip}) and Spamhaus blocklist bypassed when the async scoring queue (workChan) is saturated |
@@ -203,6 +216,34 @@ get forgotten.
 | JA4PROXY-2026-0099 | HIGH | 2026-09-08 | Redis ACL: proxy user under-scoped — rate limiting, audit trail, and event stream silently dead |
 | JA4PROXY-2026-0100 | MEDIUM | 2026-10-08 | Stream-key drift: analytics consumes retired ja4proxy:events; Go proxy writes events:connection |
 | JA4PROXY-2026-0101 | HIGH | 2026-09-08 | GDPR purge targets the wrong stream — retention/erasure never applied to the stream holding connection PII |
+| JA4PROXY-2026-0103 | HIGH | 2026-11-10 | OIDC ID token claim extraction fails to validate aud and iss claims |
+| JA4PROXY-2026-0104 | MEDIUM | 2026-12-10 | CSRF middleware scopes enforcement to /api/v1/ prefix, exposing non-API mutating MFA and WebAuthn routes |
+| JA4PROXY-2026-0106 | HIGH | 2026-11-10 | maintainer-automerge workflow on pull_request_target allows arbitrary fork PRs to trigger auto-merge via head_ref name |
+| JA4PROXY-2026-0108 | HIGH | 2026-11-10 | ParseClientHello unsafeString zero-copy points to transient heap slice during multi-record reassembly |
+| JA4PROXY-2026-0109 | MEDIUM | 2026-12-10 | parseSNI and parseALPN permit embedded NUL bytes and control characters causing log and event stream injection |
+| JA4PROXY-2026-0110 | CRITICAL | 2026-10-18 | Multi-packet PROXY protocol smuggling bypasses secondary read anti-smuggling check |
+| JA4PROXY-2026-0111 | HIGH | 2026-11-10 | Fragmented PROXY protocol header prematurely dropped by TLS protocol lockdown causing false positive denial of service |
+| JA4PROXY-2026-0112 | HIGH | 2026-11-10 | Management API auth client IP extraction trusts leftmost X-Forwarded-For header allowing rate limit and lockout bypass |
+| JA4PROXY-2026-0113 | MEDIUM | 2026-12-10 | PROXY protocol v1 and v2 parsers accept out-of-spec lines, tokens, and fail to discard LOCAL command headers |
+| JA4PROXY-2026-0114 | HIGH | 2026-11-11 | HandleConn retains 32KB BufferPool allocation for entire connection lifespan across Forward |
+| JA4PROXY-2026-0115 | HIGH | 2026-11-11 | workChan saturation forces fail-open bypass of TLS version and cipher suite enforcement |
+| JA4PROXY-2026-0116 | MEDIUM | 2026-12-11 | Tarpit copyOne missing write deadline enables zero-window connection and goroutine leak |
+| JA4PROXY-2026-0117 | MEDIUM | 2026-12-11 | Unbounded Redis structures in beaconing ZSET (missing TTL) and webhook DLQ stream (missing MaxLen) |
+| JA4PROXY-2026-0118 | MEDIUM | 2026-12-11 | Management API normalise_path passes arbitrary path segments allowing Prometheus cardinality DoS |
+| JA4PROXY-2026-0119 | MEDIUM | 2026-12-11 | AdmitConn synchronous warning log on accept overflow stalls listener loop under connection flood |
+| JA4PROXY-2026-0120 | HIGH | 2026-11-10 | Missing CODEOWNERS and instruction file review gates permit agent prompt poisoning via untrusted PRs |
+| JA4PROXY-2026-0121 | HIGH | 2026-11-11 | Unauthenticated control-plane Pub/Sub message forgery when HMAC secret is unconfigured |
+| JA4PROXY-2026-0122 | HIGH | 2026-11-11 | GDPR Right-to-Erasure resurrection during backup restore due to incomplete perIPExtractors coverage |
+| JA4PROXY-2026-0123 | MEDIUM | 2026-12-11 | GDPR deletion script omits rate-limiting and offense counter namespaces |
+| JA4PROXY-2026-0124 | HIGH | 2026-11-11 | SAML Assertion Replay Vulnerability in Management API ACS Endpoint |
+| JA4PROXY-2026-0125 | HIGH | 2026-11-11 | Committed-Default Secrets Permitted by Production Boot Guard and Remote Redis Validation |
+| JA4PROXY-2026-0126 | MEDIUM | 2026-12-11 | Non-Atomic Single-Use Nonce and Challenge Verification Race Condition |
+| JA4PROXY-2026-0127 | HIGH | 2026-11-11 | TAP sensor fails open without seccomp filtering due to missing PR_SET_NO_NEW_PRIVS and default non-enforcement |
+| JA4PROXY-2026-0128 | HIGH | 2026-11-11 | Unrestricted 0.0.0.0 host port bindings in multi-process scale compose bypass HAProxy ingress and expose internal worker and stats ports |
+| JA4PROXY-2026-0129 | MEDIUM | 2026-12-11 | Read-only root filesystem and capability drop omissions in production and monitoring compose files (CIS Docker Benchmark 5.12 & 5.27) |
+| JA4PROXY-2026-0130 | HIGH | 2026-11-11 | HAProxy stats dashboard exposed without authentication |
+| JA4PROXY-2026-0131 | HIGH | 2026-11-11 | Unverified remote binary download in Ansible ja4proxy role |
+| JA4PROXY-2026-0132 | MEDIUM | 2026-12-11 | Downstream telemetry injection in ServiceNow SIR incident integration |
 
 ### All findings
 
@@ -338,5 +379,21 @@ get forgotten.
 | JA4PROXY-2026-0130 | HIGH | VERIFIED | infrastructure | 2026-11-11 | HAProxy stats dashboard exposed without authentication |
 | JA4PROXY-2026-0131 | HIGH | VERIFIED | infrastructure | 2026-11-11 | Unverified remote binary download in Ansible ja4proxy role |
 | JA4PROXY-2026-0132 | MEDIUM | VERIFIED | infrastructure | 2026-12-11 | Downstream telemetry injection in ServiceNow SIR incident integration |
+| JA4PROXY-2026-0133 | MEDIUM | FIXED | go-proxy | 2027-01-08 | Unbounded context.Background in AbuseIPDB GetSignal blocks request evaluation loop under Redis stall |
+| JA4PROXY-2026-0134 | HIGH | FIXED | go-proxy | 2027-01-25 | RFC 8446 effective-version bug mis-scores and bypasses TLS enforcement |
+| JA4PROXY-2026-0135 | HIGH | FIXED | go-proxy | 2027-01-25 | ClientHello reassembly prepends stripped PROXY header and drops short record reads |
+| JA4PROXY-2026-0136 | MEDIUM | FIXED | go-proxy | 2027-02-24 | Unparseable ClientHello fails open silently; extension anomaly blind spots in parser |
+| JA4PROXY-2026-0137 | MEDIUM | FIXED | go-proxy | 2027-02-24 | GeoIP skipped on parse failure; ClientAddr unpopulated; health hardcoded; async workers unwired |
+| JA4PROXY-2026-0138 | HIGH | FIXED | go-proxy | 2027-01-25 | DecisionCache Dial data race and stale-snapshot unguarded cache writes |
+| JA4PROXY-2026-0139 | MEDIUM | FIXED | go-proxy | 2027-02-24 | ConnectionContext telemetry fields mutated across workChan without synchronisation |
+| JA4PROXY-2026-0140 | MEDIUM | FIXED | go-proxy | 2027-02-24 | proxy.yml indents tcp_analyzer, mtls and asn_classifier under tls_enforcer |
+| JA4PROXY-2026-0141 | MEDIUM | FIXED | go-proxy | 2027-02-24 | TLSEnforcerConfigYAML silently drops enabled, block_ssl3, score and weak_ciphers keys |
+| JA4PROXY-2026-0142 | MEDIUM | FIXED | go-proxy | 2027-02-24 | TLSEnforcer.Check early-returns on TLS 1.0/1.1 before weak-cipher evaluation |
+| JA4PROXY-2027-0143 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Multi-record ReassembleClientHello TCP-coalescing framing desync, mid-stream byte loss, and 1-3 byte handshake-header fragmentation evasion |
+| JA4PROXY-2027-0144 | MEDIUM | FIXED | go-proxy | 2027-03-03 | Data races on Server.Cfg in ReassembleClientHello and Server.StreamHMACSecret during Server.Reload() |
+| JA4PROXY-2027-0145 | HIGH | FIXED | go-proxy | 2027-02-01 | ParseClientHello multi-record coalescing bypasses RFC 8446 16 KiB and zero-length record bounds and aliases caller buffer via unsafe.String |
+| JA4PROXY-2027-0146 | CRITICAL | FIXED | go-proxy | 2027-01-09 | Declarative PolicyEngine drops sibling leaf predicates on combinator nodes and enforces inverted De Morgan country negation |
+| JA4PROXY-2027-0147 | HIGH | FIXED | go-proxy | 2027-02-01 | Cross-component TLS parser differentials between ja4pd, ja4-tap, and SNIAnalyzer (0x0304, >16 KiB PQ ClientHellos, IPv6/FQDN/SRV SNIs) |
+| JA4PROXY-2027-0148 | HIGH | FIXED | go-proxy | 2027-02-01 | QUIC Initial decryption and ComputeJA4Q violate RFC 9001 and FoxIO JA4 specification and allow 4096-packet UDP table exhaustion |
 
 <!-- END GENERATED -->

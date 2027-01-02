@@ -19,22 +19,22 @@ import (
 func TestDialZero_NonBlockingInvariantProof(t *testing.T) {
 	// Construct an extreme worst-case connection context designed to accumulate maximum risk score
 	conn := &ConnectionContext{
-		ClientIP:           "198.51.100.99",
-		ParsedIP:           net.ParseIP("198.51.100.99"),
-		JA4:                "t13d091100_extremebad_0011223344",
-		ALPN:               "",
-		SNI:                "x9q8z7w6v5u4t3s2r1.evil-domain-1234567.com", // high DGA score
-		TLSVersion:         0x0301,                                       // TLS 1.0
-		ConnectionLifespanMS: 50,                                         // very short lifespan
+		ClientIP:             "198.51.100.99",
+		ParsedIP:             net.ParseIP("198.51.100.99"),
+		JA4:                  "t13d091100_extremebad_0011223344",
+		ALPN:                 "",
+		SNI:                  "x9q8z7w6v5u4t3s2r1.evil-domain-1234567.com", // high DGA score
+		TLSVersion:           0x0301,                                       // TLS 1.0
+		ConnectionLifespanMS: 50,                                           // very short lifespan
 	}
 
 	cfg := &PipelineConfig{
-		ALPNBrowserBypass:    false,
-		MissingSNIEnabled:    true,
-		MissingSNIScore:      30,
-		DGAEnabled:           true,
-		DGAScoreCap:          40,
-		TCPAnalyzerEnabled:   true,
+		ALPNBrowserBypass:               false,
+		MissingSNIEnabled:               true,
+		MissingSNIScore:                 30,
+		DGAEnabled:                      true,
+		DGAScoreCap:                     40,
+		TCPAnalyzerEnabled:              true,
 		TCPAnalyzerShortLifespanEnabled: true,
 	}
 

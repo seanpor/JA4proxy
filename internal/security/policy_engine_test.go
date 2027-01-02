@@ -296,7 +296,7 @@ func TestPolicyEngineCountryUnknown(t *testing.T) {
 		DefaultAction:       "pipeline",
 		Rules: []config.PolicyRuleConfig{
 			{Name: "not-ru", Action: "block", Match: config.PolicyMatchYAML{
-				Country: policyStringList{"RU"}, Not: &config.PolicyMatchYAML{Country: policyStringList{"RU"}},
+				Not: &config.PolicyMatchYAML{Country: policyStringList{"RU"}},
 			}},
 		},
 	})
@@ -318,7 +318,7 @@ func TestPolicyEngineCountryUnknown(t *testing.T) {
 	// allow_unknown_country: false — negated country DOES match unknown (naive).
 	eng, err = CompilePolicy(policyConfig([]config.PolicyRuleConfig{
 		{Name: "not-ru", Action: "block", Match: config.PolicyMatchYAML{
-			Country: policyStringList{"RU"}, Not: &config.PolicyMatchYAML{Country: policyStringList{"RU"}},
+			Not: &config.PolicyMatchYAML{Country: policyStringList{"RU"}},
 		}},
 	}))
 	if err != nil {
@@ -355,6 +355,85 @@ func TestPolicyEngineCountryKnownPredicate(t *testing.T) {
 	eng2.Evaluate(conn2)
 	if len(conn2.PolicySignals()) != 0 {
 		t.Fatal("unknown country must not match country_known:true")
+	}
+}
+
+// TestPolicyEngine_SiblingPredicatesWithCombinators verifies JA4PROXY-2027-0146 ([TLS-03]):
+// leaf predicates alongside any/all/not on the same match map, and multiple combinators
+// on the same match map, must all be AND-ed rather than silently overwritten or dropped.
+func TestPolicyEngine_SiblingPredicatesWithCombinators(t *testing.T) {
+	parsed := true
+	eng, err := CompilePolicy(policyConfig([]config.PolicyRuleConfig{
+		{
+			Name:   "internal-any-sni",
+			Action: "allow",
+			Match: config.PolicyMatchYAML{
+				CIDR: policyStringList{"10.0.0.0/8"},
+				Any: []config.PolicyMatchYAML{
+					{SNI: policyStringList{"a.example"}},
+					{SNI: policyStringList{"b.example"}},
+				},
+			},
+		},
+		{
+			Name:   "multi-combinator",
+			Action: "flag",
+			Score:  25,
+			Match: config.PolicyMatchYAML{
+				TLSParsed: &parsed,
+				All:       []config.PolicyMatchYAML{{TLSVersion: policyStringList{">=1.3"}}},
+				Not:       &config.PolicyMatchYAML{SNI: policyStringList{"blocked.example"}},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+
+	// External IP with matching any-SNI must NOT match internal-any-sni.
+	ext := policyTestConn()
+	ext.ClientAddr = parseIPAddr("203.0.113.9")
+	ext.SNI = "a.example"
+	ext.SNIValid = true
+	ext.ClientHelloParsed = true
+	ext.TLSVersion = 0x0303
+	decExt := eng.Evaluate(ext)
+	if decExt.Action == "allow" {
+		t.Fatalf("external IP 203.0.113.9 bypassed sibling cidr predicate and matched internal-any-sni: %+v", decExt)
+	}
+
+	// Internal IP with matching any-SNI MUST match.
+	internal := policyTestConn()
+	internal.ClientAddr = parseIPAddr("10.1.2.3")
+	internal.SNI = "a.example"
+	internal.SNIValid = true
+	if decInt := eng.Evaluate(internal); decInt.Action != "allow" || decInt.RuleName != "internal-any-sni" {
+		t.Fatalf("internal IP 10.1.2.3 should match internal-any-sni, got %+v", decInt)
+	}
+
+	// Multiple combinators: tls_parsed + all(>=1.3) + not(sni=blocked.example).
+	cBlocked := policyTestConn()
+	cBlocked.ClientAddr = parseIPAddr("198.51.100.1")
+	cBlocked.ClientHelloParsed = true
+	cBlocked.TLSVersion = 0x0304
+	cBlocked.CipherSuites = []uint16{0x1301}
+	cBlocked.SNI = "blocked.example"
+	cBlocked.SNIValid = true
+	eng.Evaluate(cBlocked)
+	if len(cBlocked.PolicySignals()) != 0 {
+		t.Fatalf("multi-combinator rule dropped sibling 'not:' predicate: signals=%+v", cBlocked.PolicySignals())
+	}
+
+	cAllowed := policyTestConn()
+	cAllowed.ClientAddr = parseIPAddr("198.51.100.1")
+	cAllowed.ClientHelloParsed = true
+	cAllowed.TLSVersion = 0x0304
+	cAllowed.CipherSuites = []uint16{0x1301}
+	cAllowed.SNI = "ok.example"
+	cAllowed.SNIValid = true
+	eng.Evaluate(cAllowed)
+	if len(cAllowed.PolicySignals()) != 1 || cAllowed.PolicySignals()[0].Name != "policy:multi-combinator" {
+		t.Fatalf("multi-combinator rule failed to match valid TLS 1.3 non-blocked connection: signals=%+v", cAllowed.PolicySignals())
 	}
 }
 

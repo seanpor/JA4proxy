@@ -7,6 +7,9 @@ package quic
 // ClientHelloFeatures holds the raw ClientHello fields needed for TLS/QUIC fingerprinting.
 // Unlike tls.ClientHelloInfo, this preserves wire-order information.
 type ClientHelloFeatures struct {
+	LegacyVersion       uint16
+	CipherSuites        []uint16
+	SNIPresent          bool
 	SNI                 string
 	SupportedVersions   []uint16
 	ALPN                []string

@@ -51,14 +51,14 @@ flowchart TD
 ## Sub-Phase 877a: Lossless Multi-Record `ReassembleClientHello` Walker & Reload Snapshot Safety (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TLS-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
-- **`[MEM-06]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TLS-01]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[MEM-06]` (Medium)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (zero dropped bytes, zero JA4 evasion), Memory/Concurrency Stability (race-free hot reload).
 
 ### Files & Symbols Touch List
-- Modify: [forward.go](../../internal/server/forward.go#L105-L235) (`Server.ReassembleClientHello`)
-- Modify: [events.go](../../internal/server/events.go#L154) (`Server.StreamEventWorker`)
-- Modify: [server.go](../../internal/server/server.go#L548-L580) and `Server.Reload()` (`s.Cfg`, `s.StreamHMACSecret`)
+- Modify: [forward.go](../../../internal/server/forward.go#L105-L235) (`Server.ReassembleClientHello`)
+- Modify: [events.go](../../../internal/server/events.go#L154) (`Server.StreamEventWorker`)
+- Modify: [server.go](../../../internal/server/server.go#L548-L580) and `Server.Reload()` (`s.Cfg`, `s.StreamHMACSecret`)
 - Create: `internal/server/reassemble_multirecord_test.go`
 
 ### Root Cause Walk-Through
@@ -130,11 +130,11 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -run='^$' -fuzz='^FuzzFragm
 ## Sub-Phase 877b: `ParseClientHello` Multi-Record 16 KiB Bounds & Zero-Alias String Detachment (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TLS-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TLS-02]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (RFC 8446 §5.1 framing parity), Memory Stability (zero dangling slice aliasing into pooled buffers).
 
 ### Files & Symbols Touch List
-- Modify: [parser.go](../../internal/tls/parser.go#L43-L98), [parser.go](../../internal/tls/parser.go#L297), [parser.go](../../internal/tls/parser.go#L349), [parser.go](../../internal/tls/parser.go#L419-L421)
+- Modify: [parser.go](../../../internal/tls/parser.go#L43-L98), [parser.go](../../../internal/tls/parser.go#L297), [parser.go](../../../internal/tls/parser.go#L349), [parser.go](../../../internal/tls/parser.go#L419-L421)
 - Modify: `internal/tls/parser_test.go`
 
 ### Root Cause Walk-Through
@@ -192,12 +192,12 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -bench=BenchmarkParseClient
 ## Sub-Phase 877c: `PolicyEngine` Sibling-Predicate Evaluation & Negated-Country Validation (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TLS-03]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TLS-03]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (policy rules must evaluate every written field), Fail-Safe Validation (prevent accidental 100% outage).
 
 ### Files & Symbols Touch List
-- Modify: [policy_engine.go](../../internal/security/policy_engine.go#L263-L294) (`compilePolicyMatch`), [policy_engine.go](../../internal/security/policy_engine.go#L726-L762) (`matchPolicyNode`)
-- Modify: [loader.go](../../internal/config/loader.go#L1080-L1241) (`validatePolicyMatch`)
+- Modify: [policy_engine.go](../../../internal/security/policy_engine.go#L263-L294) (`compilePolicyMatch`), [policy_engine.go](../../../internal/security/policy_engine.go#L726-L762) (`matchPolicyNode`)
+- Modify: [loader.go](../../../internal/config/loader.go#L1080-L1241) (`validatePolicyMatch`)
 - Modify: `internal/security/policy_engine_test.go` and `internal/config/loader_test.go`
 
 ### Root Cause Walk-Through
@@ -277,13 +277,13 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -run='^$' -fuzz='^FuzzPolic
 ## Sub-Phase 877d: `ja4-tap` TLS Framing Parity & `SNIAnalyzer` RFC/IPv6/Case Normalization (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TLS-04]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TLS-04]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (eliminate passive-vs-inline fingerprinting split-brain and false `+100` bans).
 
 ### Files & Symbols Touch List
-- Modify: [tlsparse.go](../../internal/tap/tlsparse.go#L13), [tlsparse.go](../../internal/tap/tlsparse.go#L88-L132)
-- Modify: [sni_analyzer.go](../../internal/security/sni_analyzer.go#L58-L95), [sni_analyzer.go](../../internal/security/sni_analyzer.go#L152)
-- Modify: [pipeline_helpers.go](../../internal/server/pipeline_helpers.go#L65)
+- Modify: [tlsparse.go](../../../internal/tap/tlsparse.go#L13), [tlsparse.go](../../../internal/tap/tlsparse.go#L88-L132)
+- Modify: [sni_analyzer.go](../../../internal/security/sni_analyzer.go#L58-L95), [sni_analyzer.go](../../../internal/security/sni_analyzer.go#L152)
+- Modify: [pipeline_helpers.go](../../../internal/server/pipeline_helpers.go#L65)
 - Create: `internal/tap/tlsparse_parity_test.go`
 - Modify: `internal/security/sni_analyzer_test.go`
 
@@ -343,14 +343,14 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -run='^$' -fuzz='^FuzzSNIAn
 ## Sub-Phase 877e: RFC 9001 QUIC Initial Decryption, Canonical GREASE-Filtered `JA4Q` & UDP Spoof Eviction (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[TLS-05]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[TLS-05]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Accuracy Over Throughput (100% RFC 9001 decryption & deterministic `q13...` JA4), Zero Unbounded Resource Growth (prevent UDP table lockup).
 
 ### Files & Symbols Touch List
-- Modify: [decoder.go](../../internal/quic/decoder.go#L79-L87), [decoder.go](../../internal/quic/decoder.go#L180-L279)
-- Modify: [keylog.go](../../internal/quic/keylog.go#L147-L189)
-- Modify: [clienthello.go](../../internal/quic/clienthello.go#L39-L48)
-- Modify: [ja4q.go](../../internal/quic/ja4q.go#L37-L113)
+- Modify: [decoder.go](../../../internal/quic/decoder.go#L79-L87), [decoder.go](../../../internal/quic/decoder.go#L180-L279)
+- Modify: [keylog.go](../../../internal/quic/keylog.go#L147-L189)
+- Modify: [clienthello.go](../../../internal/quic/clienthello.go#L39-L48)
+- Modify: [ja4q.go](../../../internal/quic/ja4q.go#L37-L113)
 - Create: `internal/quic/rfc9001_vectors_test.go`
 
 ### Root Cause Walk-Through

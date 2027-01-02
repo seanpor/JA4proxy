@@ -4,9 +4,9 @@ import (
 	"regexp"
 	"testing"
 
-	"pgregory.net/rapid"
-	tlsparse "github.com/seanpor/ja4proxy/internal/tls"
 	"github.com/seanpor/ja4proxy/internal/testutil/tlsfixture"
+	tlsparse "github.com/seanpor/ja4proxy/internal/tls"
+	"pgregory.net/rapid"
 )
 
 var ja4Regex = regexp.MustCompile(`^t[0-9]{2}[di][0-9]{2}[0-9]{2}[0-9a-z]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)

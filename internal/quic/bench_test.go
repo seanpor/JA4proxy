@@ -6,11 +6,11 @@ import (
 
 func BenchmarkComputeJA4Q(b *testing.B) {
 	features := &ClientHelloFeatures{
-		SNI:               "benchmark.example.com",
-		SupportedVersions: []uint16{0x0303},
-		ALPN:              []string{"h3", "h3-29", "h2"},
+		SNI:                 "benchmark.example.com",
+		SupportedVersions:   []uint16{0x0303},
+		ALPN:                []string{"h3", "h3-29", "h2"},
 		SignatureAlgorithms: []uint16{0x0403, 0x0503, 0x0603, 0x0401, 0x0501, 0x0601},
-		ExtensionOrder:    []uint16{0x0000, 0x000d, 0x0010, 0x002b, 0x0012, 0xff01},
+		ExtensionOrder:      []uint16{0x0000, 0x000d, 0x0010, 0x002b, 0x0012, 0xff01},
 	}
 
 	b.ResetTimer()
@@ -25,8 +25,8 @@ func BenchmarkParseClientHelloFeatures(b *testing.B) {
 	body[0] = 0x03 // client_version TLS 1.2
 	body[1] = 0x03
 	// session_id_len = 0 (at offset 34)
-	body[35] = 0 // cipher_suites_len high byte
-	body[36] = 4 // cipher_suites_len low byte
+	body[35] = 0    // cipher_suites_len high byte
+	body[36] = 4    // cipher_suites_len low byte
 	body[37] = 0x13 // cipher_suites[0] = TLS_AES_128_GCM_SHA256
 	body[38] = 0x01
 	body[39] = 0x13 // cipher_suites[1] = TLS_AES_256_GCM_SHA384
@@ -34,14 +34,14 @@ func BenchmarkParseClientHelloFeatures(b *testing.B) {
 	body[41] = 0 // compression_methods_len
 
 	// extensions
-	body[42] = 0 // extensions_len high byte
+	body[42] = 0  // extensions_len high byte
 	body[43] = 48 // extensions_len low byte
 
 	// SNI extension (type=0x0000)
 	body[44] = 0x00
 	body[45] = 0x00
 	body[46] = 0x00 // SNI len high byte
-	body[47] = 16 // SNI len low byte
+	body[47] = 16   // SNI len low byte
 	body[48] = 0x00 // list_len high byte
 	body[49] = 0x14 // list_len low byte (20)
 	body[50] = 0x00 // name_type

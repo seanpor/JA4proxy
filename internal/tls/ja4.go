@@ -38,9 +38,15 @@ func appendHexUint16(dst []byte, v uint16) []byte {
 //
 // Aligned with FoxIO JA4 Specification.
 func ComputeJA4(info *ClientHelloInfo) string {
-	// ── Protocol ──────────────────────────────────────────────────────────
-	// Always 't' for TLS; 'q' for QUIC (not handled here — placeholder 't').
-	proto := "t"
+	return ComputeJA4WithProto('t', info)
+}
+
+// ComputeJA4WithProto generates a canonical FoxIO JA4 fingerprint using the
+// specified transport byte ('t' for TCP/TLS, 'q' for QUIC).
+func ComputeJA4WithProto(protoByte byte, info *ClientHelloInfo) string {
+	if info == nil {
+		return ""
+	}
 
 	// ── TLS Version ───────────────────────────────────────────────────────
 	// Prefer the supported_versions extension (0x002b) when present, using
@@ -146,7 +152,7 @@ func ComputeJA4(info *ClientHelloInfo) string {
 
 	// Build output string directly with 36 chars: {proto(1)}{version(2)}{sni(1)}{cc(2)}{ec(2)}{alpn(2)}_{ch(12)}_{eh(12)} = 36
 	var buf [36]byte
-	buf[0] = proto[0]
+	buf[0] = protoByte
 	buf[1] = version[0]
 	buf[2] = version[1]
 	buf[3] = sni[0]

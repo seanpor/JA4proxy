@@ -7,9 +7,9 @@ import (
 func TestParseCRYPTOFrames_SingleFrame(t *testing.T) {
 	// Single CRYPTO frame with type=0x06, offset=0, length=4, data=[1,2,3,4]
 	payload := []byte{
-		0x06,       // type: CRYPTO
-		0x00,       // offset: 0
-		0x04,       // length: 4
+		0x06,                   // type: CRYPTO
+		0x00,                   // offset: 0
+		0x04,                   // length: 4
 		0x01, 0x02, 0x03, 0x04, // data
 	}
 
@@ -91,9 +91,9 @@ func TestParseCRYPTOFrames_NoFrames(t *testing.T) {
 func TestParseCRYPTOFrames_Truncated(t *testing.T) {
 	// CRYPTO frame with length exceeding payload
 	payload := []byte{
-		0x06, // type: CRYPTO
-		0x00, // offset: 0
-		0x10, // length: 16
+		0x06,                   // type: CRYPTO
+		0x00,                   // offset: 0
+		0x10,                   // length: 16
 		0x01, 0x02, 0x03, 0x04, // only 4 bytes of data
 	}
 

@@ -183,3 +183,68 @@ func TestRegression_JA4PROXY_2026_0027_CanonicalizeSNIRejectsKeyInjection(t *tes
 		t.Error("CanonicalizeSNI(good.example.com) rejected a legitimate hostname")
 	}
 }
+
+// TestSNIAnalyzer_IPv6DoesNotTriggerMaliciousSNI verifies JA4PROXY-2027-0147 ([TLS-04]):
+// IPv6 literals (bare or bracketed) must be classified as ip_literal_sni (+25) before
+// maliciousSNIRegex runs, never scored +100 malicious_sni.
+func TestSNIAnalyzer_IPv6DoesNotTriggerMaliciousSNI(t *testing.T) {
+	a := newSNIAnalyzer(&SNIAnalyzerConfig{
+		IPLiteralSNIEnabled: true,
+		IPLiteralSNIScore:   25,
+		MaliciousSNIEnabled: true,
+		MaliciousSNIScore:   100,
+	})
+	for _, sni := range []string{"2001:db8::1", "[2001:db8::1]", "192.0.2.1"} {
+		sigs := a.Analyze(sni)
+		if len(sigs) != 1 || sigs[0].Name != "ip_literal_sni" || sigs[0].Score != 25 {
+			t.Errorf("Analyze(%q) = %+v; want single ip_literal_sni (+25)", sni, sigs)
+		}
+	}
+}
+
+// TestSNIAnalyzer_TrailingDotAndUnderscoreServiceLabels verifies JA4PROXY-2027-0147 ([TLS-04]):
+// valid trailing-dot FQDNs and RFC 2782 underscore SRV labels must not trigger malicious_sni,
+// while double dots and injection payloads remain rejected.
+func TestSNIAnalyzer_TrailingDotAndUnderscoreServiceLabels(t *testing.T) {
+	a := newSNIAnalyzer(&SNIAnalyzerConfig{
+		MaliciousSNIEnabled: true,
+		MaliciousSNIScore:   100,
+	})
+	for _, okHost := range []string{"api.example.com.", "_sip._tls.example.com"} {
+		sigs := a.Analyze(okHost)
+		for _, s := range sigs {
+			if s.Name == "malicious_sni" {
+				t.Errorf("Analyze(%q) falsely triggered malicious_sni: %+v", okHost, sigs)
+			}
+		}
+	}
+	for _, badHost := range []string{"api.example.com..", "evil.com:key", "a\x00b.com"} {
+		sigs := a.Analyze(badHost)
+		found := false
+		for _, s := range sigs {
+			if s.Name == "malicious_sni" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("Analyze(%q) failed to trigger malicious_sni", badHost)
+		}
+	}
+}
+
+// TestSNIAnalyzer_ExpectedHostnamesCaseAndTrailingDotNormalized verifies JA4PROXY-2027-0147 ([TLS-04]).
+func TestSNIAnalyzer_ExpectedHostnamesCaseAndTrailingDotNormalized(t *testing.T) {
+	a := newSNIAnalyzer(&SNIAnalyzerConfig{
+		UnexpectedSNIEnabled: true,
+		UnexpectedSNIScore:   15,
+		ExpectedHostnames:    map[string]bool{"MyApp.Example.COM.": true},
+	})
+	for _, host := range []string{"myapp.example.com", "MYAPP.EXAMPLE.COM."} {
+		sigs := a.Analyze(host)
+		for _, s := range sigs {
+			if s.Name == "unexpected_sni" {
+				t.Errorf("Analyze(%q) falsely triggered unexpected_sni against normalized ExpectedHostnames", host)
+			}
+		}
+	}
+}

@@ -6672,16 +6672,18 @@ phases:
       36-finding alpine/openssl init image replaced in redis-tls. Waivers 58 to 44.
   877a:
     name: Lossless Multi-Record ReassembleClientHello Walker & Reload Snapshot Safety
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_877.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_877.md
     dependencies:
     - 875
     size: SMALL
     summary: '[TLS-01, MEM-06] Rewrite ReassembleClientHello as a lossless single-buffer TLS record walker handling coalesced partial records and 1-3 byte handshake headers, and snapshot s.Cfg and s.StreamHMACSecret safely across Server.Reload().'
   877b:
     name: ParseClientHello Multi-Record 16 KiB Bounds & Zero-Alias String Detachment
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_877.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_877.md
     dependencies:
     - 875
     - 877a
@@ -6689,8 +6691,9 @@ phases:
     summary: '[TLS-02] Enforce 0 < recLen <= 16384 in ParseClientHello multi-record coalescing and replace unsafe.String aliasing on SNI/ALPN in the single-record path with detached string copies.'
   877c:
     name: PolicyEngine Sibling-Predicate Evaluation & Negated-Country Validation
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_877.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_877.md
     dependencies:
     - 875
     - 877b
@@ -6698,16 +6701,18 @@ phases:
     summary: '[TLS-03] Compile PolicyEngine sibling leaf predicates and multiple combinators as logical AND nodes, and reject De Morgan country_known inside not: in validatePolicyMatch.'
   877d:
     name: ja4-tap TLS Framing Parity & SNIAnalyzer RFC/IPv6/Case Normalization
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_877.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_877.md
     dependencies:
     - 877c
     size: SMALL
     summary: '[TLS-04] Raise ja4-tap ClientHello cap to 64 KiB, accept 0x0300-0x0304 and reject leading non-0x01 handshakes; order netip.ParseAddr ahead of regex, allow trailing-dot/SRV labels, and lowercase ExpectedHostnames in SNIAnalyzer.'
   877e:
     name: RFC 9001 QUIC Initial Decryption, Canonical JA4Q & UDP Spoof Eviction
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_877.md
+    status: COMPLETE
+    completed: '2027-01-02'
+    action_plan: docs/phases/complete/PHASE_877.md
     dependencies:
     - 877d
     size: SMALL

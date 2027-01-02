@@ -677,17 +677,17 @@ All 42 findings (`13 Critical`, `20 High`, `7 Medium`, `2 Low`) are decomposed i
 
 | Finding ID | Domain | Severity | Sub-Phase(s) | Phase Document |
 | :--- | :--- | :--- | :--- | :--- |
-| `[TLS-01]` | 1. TLS Parsing | **Critical** | `877a` | [PHASE_877.md](../phases/PHASE_877.md) |
-| `[TLS-02]` | 1. TLS Parsing | **High** | `877b` | [PHASE_877.md](../phases/PHASE_877.md) |
-| `[TLS-03]` | 1. TLS Parsing | **Critical** | `877c` | [PHASE_877.md](../phases/PHASE_877.md) |
-| `[TLS-04]` | 1. TLS Parsing | **High** | `877d` | [PHASE_877.md](../phases/PHASE_877.md) |
-| `[TLS-05]` | 1. TLS Parsing | **High** | `877e` | [PHASE_877.md](../phases/PHASE_877.md) |
+| `[TLS-01]` | 1. TLS Parsing | **Critical** | `877a` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
+| `[TLS-02]` | 1. TLS Parsing | **High** | `877b` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
+| `[TLS-03]` | 1. TLS Parsing | **Critical** | `877c` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
+| `[TLS-04]` | 1. TLS Parsing | **High** | `877d` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
+| `[TLS-05]` | 1. TLS Parsing | **High** | `877e` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
 | `[MEM-01]` | 2. Memory & Concurrency | **Critical** | `880a` | [PHASE_880.md](../phases/PHASE_880.md) |
 | `[MEM-02]` | 2. Memory & Concurrency | **High** | `880b` | [PHASE_880.md](../phases/PHASE_880.md) |
 | `[MEM-03]` | 2. Memory & Concurrency | **High** | `880c` | [PHASE_880.md](../phases/PHASE_880.md) |
 | `[MEM-04]` | 2. Memory & Concurrency | **High** | `881d` | [PHASE_881.md](../phases/PHASE_881.md) |
 | `[MEM-05]` | 2. Memory & Concurrency | **Medium** | `879d`, `880d` | [PHASE_879.md](../phases/PHASE_879.md), [PHASE_880.md](../phases/PHASE_880.md) |
-| `[MEM-06]` | 2. Memory & Concurrency | **Medium** | `877a` | [PHASE_877.md](../phases/PHASE_877.md) |
+| `[MEM-06]` | 2. Memory & Concurrency | **Medium** | `877a` | [PHASE_877.md](../phases/complete/PHASE_877.md) |
 | `[SEC-01]` | 3. Cybersecurity | **Critical** | `878a`, `878b` | [PHASE_878.md](../phases/PHASE_878.md) |
 | `[SEC-02]` | 3. Cybersecurity | **Critical** | `878c` | [PHASE_878.md](../phases/PHASE_878.md) |
 | `[SEC-03]` | 3. Cybersecurity | **Critical** | `878d` | [PHASE_878.md](../phases/PHASE_878.md) |

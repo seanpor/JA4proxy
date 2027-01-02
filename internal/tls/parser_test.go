@@ -120,9 +120,9 @@ func TestParseClientHello_BoundaryConditions(t *testing.T) {
 				var body []byte
 				body = append(body, 0x03, 0x03)
 				body = append(body, make([]byte, 32)...)
-				body = append(body, 0x00) // session ID
+				body = append(body, 0x00)                   // session ID
 				body = append(body, 0x00, 0x02, 0x00, 0x9c) // ciphers
-				body = append(body, 0x01, 0x00) // compression
+				body = append(body, 0x01, 0x00)             // compression
 				body = append(body, byte(len(exts)>>8), byte(len(exts)))
 				body = append(body, exts...)
 				handshakeLen := len(body)
@@ -144,9 +144,9 @@ func TestParseClientHello_BoundaryConditions(t *testing.T) {
 				var body []byte
 				body = append(body, 0x03, 0x03)
 				body = append(body, make([]byte, 32)...)
-				body = append(body, 0x00) // session ID
+				body = append(body, 0x00)                   // session ID
 				body = append(body, 0x00, 0x02, 0x00, 0x9c) // ciphers
-				body = append(body, 0x01, 0x00) // compression
+				body = append(body, 0x01, 0x00)             // compression
 				body = append(body, byte(len(exts)>>8), byte(len(exts)))
 				body = append(body, exts...)
 				handshakeLen := len(body)
@@ -176,11 +176,11 @@ func TestParseClientHello_BoundaryConditions(t *testing.T) {
 				exts = append(exts, alpnData...)
 
 				var body []byte
-				body = append(body, 0x03, 0x03) // TLS 1.2
-				body = append(body, make([]byte, 32)...) // random
-				body = append(body, 0x00) // session ID len
+				body = append(body, 0x03, 0x03)             // TLS 1.2
+				body = append(body, make([]byte, 32)...)    // random
+				body = append(body, 0x00)                   // session ID len
 				body = append(body, 0x00, 0x02, 0x00, 0x9c) // ciphers
-				body = append(body, 0x01, 0x00) // compression
+				body = append(body, 0x01, 0x00)             // compression
 				body = append(body, byte(len(exts)>>8), byte(len(exts)))
 				body = append(body, exts...)
 
@@ -215,5 +215,102 @@ func TestParseClientHello_BoundaryConditions(t *testing.T) {
 				t.Errorf("ParseClientHello() returned nil info with nil error")
 			}
 		})
+	}
+}
+
+// TestParseClientHello_MultiRecordBounds verifies JA4PROXY-2027-0145 ([TLS-02]):
+// multi-record coalescing must reject zero-length (recLen == 0) and oversized
+// (recLen > 16384) TLS Handshake records per RFC 8446 §5.1.
+func TestParseClientHello_MultiRecordBounds(t *testing.T) {
+	base := generateTestClientHello()
+	hs := base[5:] // handshake header + ClientHello body
+
+	wrapRec := func(payload []byte) []byte {
+		rec := make([]byte, 5+len(payload))
+		rec[0] = 0x16
+		rec[1] = 0x03
+		rec[2] = 0x01
+		rec[3] = byte(len(payload) >> 8)
+		rec[4] = byte(len(payload))
+		copy(rec[5:], payload)
+		return rec
+	}
+
+	t.Run("zero-length second record rejected", func(t *testing.T) {
+		mid := len(hs) / 2
+		var wire []byte
+		wire = append(wire, wrapRec(hs[:mid])...)
+		wire = append(wire, 0x16, 0x03, 0x01, 0x00, 0x00) // recLen == 0
+		wire = append(wire, wrapRec(hs[mid:])...)
+		if _, err := ParseClientHello(wire); err == nil {
+			t.Fatal("expected error for zero-length TLS handshake record in multi-record ClientHello")
+		}
+	})
+
+	t.Run("oversized second record (>16384) rejected", func(t *testing.T) {
+		mid := len(hs) / 2
+		var wire []byte
+		wire = append(wire, wrapRec(hs[:mid])...)
+		wire = append(wire, 0x16, 0x03, 0x01, 0x40, 0x01) // recLen == 16385
+		wire = append(wire, make([]byte, 16385)...)
+		if _, err := ParseClientHello(wire); err == nil {
+			t.Fatal("expected error for >16384-byte TLS handshake record in multi-record ClientHello")
+		}
+	})
+}
+
+// TestParseClientHello_DetachesStringsFromCallerBuffer verifies JA4PROXY-2027-0145 ([TLS-02]):
+// mutating the caller's byte slice immediately after ParseClientHello returns must not
+// corrupt SNI, ALPNProtocols, or CompressionMethods (no unsafe.String / slice aliasing).
+func TestParseClientHello_DetachesStringsFromCallerBuffer(t *testing.T) {
+	// Build a single-record ClientHello with SNI "example.com" and ALPN ["h2", "http/1.1"].
+	var exts []byte
+	sni := "example.com"
+	sniListLen := 3 + len(sni)
+	exts = append(exts, 0x00, 0x00, byte((sniListLen+2)>>8), byte(sniListLen+2), byte(sniListLen>>8), byte(sniListLen), 0x00, byte(len(sni)>>8), byte(len(sni)))
+	exts = append(exts, sni...)
+	// ALPN: "h2" (2) + "http/1.1" (8) => list len = 1+2+1+8 = 12
+	exts = append(exts, 0x00, 0x10, 0x00, 0x0e, 0x00, 0x0c, 0x02, 'h', '2', 0x08)
+	exts = append(exts, "http/1.1"...)
+
+	var body []byte
+	body = append(body, 0x03, 0x03)
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0x00)
+	body = append(body, 0x00, 0x04, 0x13, 0x01, 0x13, 0x02)
+	body = append(body, 0x01, 0x00) // compression method 0x00
+	body = append(body, byte(len(exts)>>8), byte(len(exts)))
+	body = append(body, exts...)
+
+	buf := make([]byte, 5+4+len(body))
+	buf[0] = 0x16
+	buf[1] = 0x03
+	buf[2] = 0x01
+	recLen := 4 + len(body)
+	buf[3] = byte(recLen >> 8)
+	buf[4] = byte(recLen)
+	buf[5] = 0x01
+	buf[6] = byte(len(body) >> 16)
+	buf[7] = byte(len(body) >> 8)
+	buf[8] = byte(len(body))
+	copy(buf[9:], body)
+
+	info, err := ParseClientHello(buf)
+	if err != nil {
+		t.Fatalf("ParseClientHello failed: %v", err)
+	}
+	// Destroy caller buffer completely.
+	for i := range buf {
+		buf[i] = 0xFF
+	}
+
+	if info.SNI != "example.com" {
+		t.Fatalf("SNI mutated after caller buffer overwrite: got %q, want %q", info.SNI, "example.com")
+	}
+	if len(info.ALPNProtocols) != 2 || info.ALPNProtocols[0] != "h2" || info.ALPNProtocols[1] != "http/1.1" {
+		t.Fatalf("ALPNProtocols mutated after caller buffer overwrite: got %v", info.ALPNProtocols)
+	}
+	if len(info.CompressionMethods) != 1 || info.CompressionMethods[0] != 0x00 {
+		t.Fatalf("CompressionMethods mutated after caller buffer overwrite: got %x", info.CompressionMethods)
 	}
 }

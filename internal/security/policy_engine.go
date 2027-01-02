@@ -243,38 +243,70 @@ func policyActionTerminal(action string) bool {
 	}
 }
 
-// compilePolicyMatch compiles one match map into a node. The config layer has
-// already enforced non-empty predicates, bounded depth, and bounded total
-// nodes, so compile errors here are defensive only.
+// compilePolicyMatch compiles one match map into a node. Sibling leaf
+// predicates and any/all/not combinators on the same match map are ALL
+// preserved and AND-ed together (JA4PROXY-2027-0146 / [TLS-03]).
 func compilePolicyMatch(m *config.PolicyMatchYAML, allowUnknownCountry bool) policyMatchNode {
-	node := policyMatchNode{kind: nodeLeaf}
+	var preds []policyCompiledPred
+	compilePolicyLeafPreds(m, &preds)
 
-	compilePolicyLeafPreds(m, &node.preds)
-
+	combCount := 0
 	if m.All != nil {
-		node.kind = nodeAll
-		node.children = make([]policyMatchNode, 0, len(m.All))
-		for i := range m.All {
-			child := compilePolicyMatch(&m.All[i], allowUnknownCountry)
-			node.children = append(node.children, child)
-		}
-	} else if m.Any != nil {
-		node.kind = nodeAny
-		node.children = make([]policyMatchNode, 0, len(m.Any))
-		for i := range m.Any {
-			child := compilePolicyMatch(&m.Any[i], allowUnknownCountry)
-			node.children = append(node.children, child)
-		}
-	} else if m.Not != nil {
-		node.kind = nodeNot
-		c := compilePolicyMatch(m.Not, allowUnknownCountry)
-		node.child = &c
-		node.hasCountry = nodeContainsCountry(&c)
+		combCount++
+	}
+	if m.Any != nil {
+		combCount++
+	}
+	if m.Not != nil {
+		combCount++
 	}
 
-	// A leaf with no predicates is vacuously true; config validation rejects
-	// empty match maps, so this is unreachable in practice.
-	return node
+	if combCount == 0 {
+		return policyMatchNode{kind: nodeLeaf, preds: preds}
+	}
+
+	if combCount == 1 && len(preds) == 0 {
+		switch {
+		case m.All != nil:
+			children := make([]policyMatchNode, 0, len(m.All))
+			for i := range m.All {
+				children = append(children, compilePolicyMatch(&m.All[i], allowUnknownCountry))
+			}
+			return policyMatchNode{kind: nodeAll, children: children}
+		case m.Any != nil:
+			children := make([]policyMatchNode, 0, len(m.Any))
+			for i := range m.Any {
+				children = append(children, compilePolicyMatch(&m.Any[i], allowUnknownCountry))
+			}
+			return policyMatchNode{kind: nodeAny, children: children}
+		default: // m.Not != nil
+			c := compilePolicyMatch(m.Not, allowUnknownCountry)
+			return policyMatchNode{kind: nodeNot, child: &c, hasCountry: nodeContainsCountry(&c)}
+		}
+	}
+
+	// Multiple combinators and/or sibling leaf predicates: wrap all in an AND parent.
+	parent := policyMatchNode{kind: nodeAll}
+	if len(preds) > 0 {
+		parent.children = append(parent.children, policyMatchNode{kind: nodeLeaf, preds: preds})
+	}
+	if m.All != nil {
+		for i := range m.All {
+			parent.children = append(parent.children, compilePolicyMatch(&m.All[i], allowUnknownCountry))
+		}
+	}
+	if m.Any != nil {
+		anyChildren := make([]policyMatchNode, 0, len(m.Any))
+		for i := range m.Any {
+			anyChildren = append(anyChildren, compilePolicyMatch(&m.Any[i], allowUnknownCountry))
+		}
+		parent.children = append(parent.children, policyMatchNode{kind: nodeAny, children: anyChildren})
+	}
+	if m.Not != nil {
+		c := compilePolicyMatch(m.Not, allowUnknownCountry)
+		parent.children = append(parent.children, policyMatchNode{kind: nodeNot, child: &c, hasCountry: nodeContainsCountry(&c)})
+	}
+	return parent
 }
 
 // nodeContainsCountry reports whether the node's subtree contains a country

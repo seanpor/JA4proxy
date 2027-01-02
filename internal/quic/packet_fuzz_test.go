@@ -54,13 +54,13 @@ func FuzzReadVarint(f *testing.F) {
 	// Seed 1-byte, 2-byte, 4-byte, 8-byte valid varints and empty/truncated inputs
 	f.Add([]byte{})
 	f.Add([]byte{0x00})
-	f.Add([]byte{0x25})       // 37 (1 byte)
-	f.Add([]byte{0x7b, 0xbd}) // 15293 (2 byte)
-	f.Add([]byte{0x9d, 0x7f, 0x3e, 0x7d}) // 494878333 (4 byte)
+	f.Add([]byte{0x25})                                           // 37 (1 byte)
+	f.Add([]byte{0x7b, 0xbd})                                     // 15293 (2 byte)
+	f.Add([]byte{0x9d, 0x7f, 0x3e, 0x7d})                         // 494878333 (4 byte)
 	f.Add([]byte{0xc2, 0x19, 0x7c, 0x5e, 0xff, 0x14, 0xe8, 0x8c}) // (8 byte)
-	f.Add([]byte{0x40})       // 2-byte prefix but truncated
-	f.Add([]byte{0x80, 0x01}) // 4-byte prefix but truncated
-	f.Add([]byte{0xc0, 0x01, 0x02, 0x03}) // 8-byte prefix but truncated
+	f.Add([]byte{0x40})                                           // 2-byte prefix but truncated
+	f.Add([]byte{0x80, 0x01})                                     // 4-byte prefix but truncated
+	f.Add([]byte{0xc0, 0x01, 0x02, 0x03})                         // 8-byte prefix but truncated
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		val, n := readVarint(data)
@@ -98,8 +98,8 @@ func FuzzParseCRYPTOFrames(f *testing.F) {
 	// Seed with valid CRYPTO frames, multiple frames, non-crypto frames, and malformed inputs
 	f.Add([]byte{})
 	f.Add([]byte{0x06, 0x00, 0x04, 't', 'e', 's', 't'})
-	f.Add([]byte{0x00, 0x06, 0x00, 0x02, 'h', 'i', 0x01}) // PADDING, CRYPTO, PING
-	f.Add([]byte{0x06, 0x00, 0x80, 0x00, 0x00, 0x05})    // truncated length
+	f.Add([]byte{0x00, 0x06, 0x00, 0x02, 'h', 'i', 0x01})     // PADDING, CRYPTO, PING
+	f.Add([]byte{0x06, 0x00, 0x80, 0x00, 0x00, 0x05})         // truncated length
 	f.Add([]byte{0x06, 0x40, 0x04, 0x04, 'd', 'a', 't', 'a'}) // offset 4
 
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -141,9 +141,9 @@ func FuzzDecodeInitialHeader(f *testing.F) {
 		)
 
 		ci := gopacket.CaptureInfo{
-			Timestamp:      time.Now(),
-			CaptureLength:  len(payload),
-			Length:         len(payload),
+			Timestamp:     time.Now(),
+			CaptureLength: len(payload),
+			Length:        len(payload),
 		}
 
 		res, err := dec.DecodeInitial(netFlow, udp, ci, 64)
@@ -248,8 +248,8 @@ func TestProperty_DecoderCapacityBound(t *testing.T) {
 
 		// Version 1 encoded as varint (prefix 0b00, value 1 -> 0x01)
 		basePayload := []byte{
-			0x80, // Initial packet (ptype 0x00, Long Header 0x80)
-			0x01, // Version 1 as varint (RFC 9000 varint 1)
+			0xc0,                   // Initial packet (Long Header 0x80 | Fixed 0x40 | ptype 0x00)
+			0x00, 0x00, 0x00, 0x01, // Version 1 (fixed 4-byte uint32 per RFC 9000 §17.2)
 			0x08, // DCID length = 8
 		}
 
@@ -260,9 +260,9 @@ func TestProperty_DecoderCapacityBound(t *testing.T) {
 			payload := make([]byte, 0, len(basePayload)+8+1+1+1+10)
 			payload = append(payload, basePayload...)
 			payload = append(payload, dcid...)
-			payload = append(payload, 0x00) // SCID length = 0
-			payload = append(payload, 0x00) // Token length = 0 (varint 0)
-			payload = append(payload, 0x0a) // Length = 10 (varint 10)
+			payload = append(payload, 0x00)                // SCID length = 0
+			payload = append(payload, 0x00)                // Token length = 0 (varint 0)
+			payload = append(payload, 0x0a)                // Length = 10 (varint 10)
 			payload = append(payload, make([]byte, 10)...) // Ciphertext padding
 
 			udp := &layers.UDP{
@@ -271,21 +271,18 @@ func TestProperty_DecoderCapacityBound(t *testing.T) {
 				DstPort:   8443,
 			}
 
-			_, err := dec.DecodeInitial(netFlow, udp, ci, 64)
+			if _, err := dec.DecodeInitial(netFlow, udp, ci, 64); err != nil {
+				rt.Fatalf("unexpected error at connection index %d (expected LRU eviction, not hard drop): %v", i, err)
+			}
 			if dec.ActiveCount() > MaxActive {
 				rt.Fatalf("Decoder active count %d exceeded MaxActive %d", dec.ActiveCount(), MaxActive)
-			}
-
-			if i >= MaxActive && err == nil {
-				// Once MaxActive unique connections are active, new connections must fail
-				rt.Fatalf("expected capacity error at connection index %d, got nil", i)
 			}
 		}
 	})
 }
 
 // TestProperty_JA4QDeterminism proves that ComputeJA4Q is strictly deterministic
-// and always produces the expected 3-part format "{version}_{sni}_{12_hex}".
+// and always produces the canonical 36-char FoxIO format "q{ver}{sni}{cc}{ec}{alpn}_{ch}_{eh}".
 func TestProperty_JA4QDeterminism(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		version := rapid.Uint32().Draw(rt, "quic_version")
@@ -322,18 +319,16 @@ func TestProperty_JA4QDeterminism(t *testing.T) {
 			rt.Fatalf("ComputeJA4Q non-deterministic: %q != %q", fp1, fp2)
 		}
 
-		// Check format: 3 parts separated by underscores
+		// Canonical FoxIO JA4Q format: 36 chars, 3 underscore-separated parts, starts with 'q'.
 		parts := strings.Split(fp1, "_")
 		if len(parts) != 3 {
 			rt.Fatalf("JA4Q fingerprint must have 3 parts, got %q (parts: %d)", fp1, len(parts))
 		}
-		// Version part
-		if parts[0] != "quicv1" && parts[0] != "quicv2" && !strings.HasPrefix(parts[0], "draft") && parts[0] != "unknown" {
-			rt.Fatalf("unexpected JA4Q version prefix: %q", parts[0])
+		if len(fp1) != 36 || fp1[0] != 'q' {
+			rt.Fatalf("unexpected canonical JA4Q format: %q", fp1)
 		}
-		// Hash part must be 12 hex chars
-		if len(parts[2]) != 12 {
-			rt.Fatalf("JA4Q hash component must be 12 hex chars, got %q (len %d)", parts[2], len(parts[2]))
+		if len(parts[1]) != 12 || len(parts[2]) != 12 {
+			rt.Fatalf("JA4Q hash components must be 12 hex chars each, got %q", fp1)
 		}
 	})
 }
@@ -366,8 +361,8 @@ func BenchmarkReadVarint(b *testing.B) {
 
 func BenchmarkParseCRYPTOFramesMultiFrag(b *testing.B) {
 	// Construct a synthetic 512-byte payload with 3 CRYPTO frames
-	frame1 := append([]byte{0x06, 0x00, 0x80, 0x00, 0x00, 0x64}, make([]byte, 100)...) // len 100
-	frame2 := append([]byte{0x06, 0x40, 0x64, 0x80, 0x00, 0x00, 0x64}, make([]byte, 100)...) // offset 100, len 100
+	frame1 := append([]byte{0x06, 0x00, 0x80, 0x00, 0x00, 0x64}, make([]byte, 100)...)                   // len 100
+	frame2 := append([]byte{0x06, 0x40, 0x64, 0x80, 0x00, 0x00, 0x64}, make([]byte, 100)...)             // offset 100, len 100
 	frame3 := append([]byte{0x06, 0x80, 0x00, 0x00, 0xc8, 0x80, 0x00, 0x00, 0x64}, make([]byte, 100)...) // offset 200, len 100
 	payload := append(frame1, frame2...)
 	payload = append(payload, frame3...)

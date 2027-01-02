@@ -75,4 +75,15 @@ type ClientHelloInfo struct {
 	// out-of-list bounds, or contains a NUL / control byte (< 0x20 or == 0x7f).
 	// Protocols are still populated (fail-open).
 	ALPNMalformed bool
+
+	// Inline backing arrays (JA4PROXY-2027-0145 / [TLS-02]): keep
+	// ParseClientHello well within its allocation budget even after removing
+	// unsafe.String and detaching CompressionMethods from caller buffers.
+	cipherInline  [32]uint16
+	extInline     [32]uint16
+	suppVerInline [8]uint16
+	groupsInline  [16]uint16
+	sigAlgInline  [24]uint16
+	alpnInline    [4]string
+	compInline    [4]byte
 }

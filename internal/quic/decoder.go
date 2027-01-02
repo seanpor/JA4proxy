@@ -3,6 +3,8 @@
 package quic
 
 import (
+	"container/list"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync"
@@ -40,17 +42,19 @@ func connIDKey(id []byte) quicConnID {
 
 // Handshake tracks in-flight QUIC handshakes keyed by DCID.
 type Handshake struct {
+	key      quicConnID
 	Version  uint32
 	DCID     []byte
 	SCID     []byte
 	LastSeen time.Time
 	Seen     int
+	lruElem  *list.Element
 }
 
 // Decoder manages state for QUIC connection tracking and decryption.
-// It is NOT safe for concurrent use — the Sensor is single-goroutine.
 type Decoder struct {
 	active map[quicConnID]*Handshake
+	lru    *list.List // front = oldest, back = newest (O(1) spoof eviction)
 	keyLog *KeyLog
 	mu     sync.Mutex
 }
@@ -59,6 +63,7 @@ type Decoder struct {
 func NewDecoder(keyLog *KeyLog) *Decoder {
 	return &Decoder{
 		active: make(map[quicConnID]*Handshake, 256),
+		lru:    list.New(),
 		keyLog: keyLog,
 	}
 }
@@ -82,6 +87,9 @@ func (d *Decoder) FlushEvicted() {
 	now := time.Now()
 	for k, hs := range d.active {
 		if now.Sub(hs.LastSeen) > HandshakeTTL {
+			if hs.lruElem != nil {
+				d.lru.Remove(hs.lruElem)
+			}
 			delete(d.active, k)
 		}
 	}
@@ -106,19 +114,21 @@ func (d *Decoder) DecodeInitial(
 		return nil, nil // Short Header — not an Initial
 	}
 
-	// Bits 6-4 (0x70) encode the Header Form type:
-	//   0x00 = Initial, 0x20 = 0-RTT, 0x40 = Handshake, 0x60 = Retry
-	ptype := (payload[0] >> 4) & 0x07
+	// Bits 5-4 (0x30) encode the Long Packet Type (RFC 9000 §17.2); bit 6 (0x40)
+	// is the Fixed Bit (always 1 in QUIC v1/v2 packets).
+	//   0x00 = Initial, 0x01 = 0-RTT, 0x02 = Handshake, 0x03 = Retry
+	ptype := (payload[0] >> 4) & 0x03
 	if ptype != 0x00 {
 		return nil, nil // not an Initial packet
 	}
 
 	off := 1
-	version, n := readVarint(payload[off:])
-	if n <= 0 || version > 0xffffffff {
-		return nil, fmt.Errorf("quic: invalid version varint at offset %d", off)
+	// RFC 9000 §17.2: Version is a fixed 4-byte big-endian uint32 (NOT a varint!).
+	if len(payload)-off < 4 {
+		return nil, errors.New("quic: truncated version")
 	}
-	off += n
+	version := binary.BigEndian.Uint32(payload[off : off+4])
+	off += 4
 
 	// DCID
 	if off >= len(payload) {
@@ -183,41 +193,47 @@ func (d *Decoder) DecodeInitial(
 		return nil, nil // already processed
 	}
 
-	// Check capacity before inserting
+	// Evict oldest entry at capacity instead of hard-dropping legitimate flows
+	// (JA4PROXY-2027-0148 / [TLS-05]).
 	if len(d.active) >= MaxActive {
-		d.mu.Unlock()
-		return nil, errors.New("quic: active connection limit exceeded")
+		if oldest := d.lru.Front(); oldest != nil {
+			d.lru.Remove(oldest)
+			if oldHS, ok := oldest.Value.(*Handshake); ok {
+				delete(d.active, oldHS.key)
+			}
+		}
 	}
 
-	d.active[key] = &Handshake{
-		Version:  uint32(version),
+	hs := &Handshake{
+		key:      key,
+		Version:  version,
 		DCID:     dcid,
 		SCID:     scid,
 		LastSeen: ci.Timestamp,
 		Seen:     1,
 	}
+	hs.lruElem = d.lru.PushBack(hs)
+	d.active[key] = hs
 	d.mu.Unlock()
 
-	// --- Attempt decryption ---
+	// --- Attempt RFC 9001 Initial decryption (no KeyLog required!) ---
 	result := &QUICResult{
 		ClientIP:   netFlow.Src().String(),
 		ServerIP:   netFlow.Dst().String(),
 		ClientPort: uint16(udp.SrcPort),
 		ServerPort: uint16(udp.DstPort),
-		Version:    uint32(version),
+		Version:    version,
 		DCID:       dcid,
 		FirstSeen:  ci.Timestamp,
 		TTL:        ttl,
 	}
 
-	if d.keyLog == nil {
-		return result, nil // no decryption keys available
+	plaintext, err := UnprotectAndDecryptInitial(payload, off, pktEnd, version, dcid)
+	if err != nil && d.keyLog != nil {
+		plaintext, err = d.decryptInitialPacket(ciphertext, dcid)
 	}
-
-	// Try to decrypt the Initial packet
-	plaintext, err := d.decryptInitialPacket(ciphertext, dcid)
 	if err != nil {
-		return result, nil // decryption failed; return result without ClientHello
+		return result, nil // decryption failed; return metadata without ClientHello
 	}
 
 	// --- Extract CRYPTO frames ---

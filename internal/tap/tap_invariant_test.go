@@ -59,10 +59,10 @@ func TestInvariant_Tap_SingleHandshakeEvent(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		var emitCount int32
 		s := &tlsStream{
-			clientIP:   "1.2.3.4",
-			serverIP:   "5.6.7.8",
-			clientPort: 12345,
-			serverPort: 443,
+			clientIP:    "1.2.3.4",
+			serverIP:    "5.6.7.8",
+			clientPort:  12345,
+			serverPort:  443,
 			clientHello: []byte{0x16, 0x03, 0x03},
 			serverHello: []byte{0x16, 0x03, 0x03},
 			emit: func(evt HandshakeEvent) {

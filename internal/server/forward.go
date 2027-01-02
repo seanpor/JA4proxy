@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"strings"
@@ -108,128 +107,129 @@ func (s *Server) ReassembleClientHello(clientConn net.Conn, data, buf []byte) []
 		data = buf[:n]
 	}
 
-	lockdown := s.Cfg != nil && s.Cfg.Security.ProtocolLockdownEnabled()
+	// JA4PROXY-2027-0144 ([MEM-06]): snapshot Cfg under Mu.RLock to prevent
+	// data races with Server.Reload().
+	s.Mu.RLock()
+	cfg := s.Cfg
+	s.Mu.RUnlock()
+	lockdown := cfg != nil && cfg.Security.ProtocolLockdownEnabled()
 
-	// JA4PROXY-2026-0135: a TLS record split across a packet boundary must
-	// be completed from the socket within the reassembly deadline instead of
-	// being returned truncated. Only attempted for a 0x16 first byte with a
-	// live connection (nil-conn and non-TLS callers keep the old
-	// return-unchanged contract).
-	if len(data) >= 1 && data[0] == 0x16 && len(data) < 5 && clientConn != nil {
-		shortDeadline := time.Now().Add(200 * time.Millisecond)
-		for len(data) < 5 {
-			if time.Now().After(shortDeadline) {
+	// Preserve nil-conn / non-TLS return-unchanged contract.
+	if len(data) == 0 || data[0] != 0x16 {
+		return data
+	}
+
+	const maxReassemblyBytes = 65536
+	const maxTLSRecordLen = 16384
+
+	var deadline time.Time
+	deadlineSet := false
+	defer func() {
+		if deadlineSet && clientConn != nil {
+			_ = clientConn.SetReadDeadline(time.Time{})
+		}
+	}()
+
+	// ensureBytes reads directly into the single backing buffer so no bytes
+	// pulled from clientConn are ever lost in detached temporary slices
+	// (JA4PROXY-2027-0143 / [TLS-01]).
+	ensureBytes := func(want int) bool {
+		if want > maxReassemblyBytes {
+			want = maxReassemblyBytes
+		}
+		if len(data) >= want {
+			return true
+		}
+		if clientConn == nil {
+			return false
+		}
+		if !deadlineSet {
+			deadline = time.Now().Add(200 * time.Millisecond)
+			deadlineSet = true
+		}
+		if want > cap(data) {
+			grown := make([]byte, len(data), maxReassemblyBytes)
+			copy(grown, data)
+			data = grown
+		}
+		for len(data) < want {
+			if time.Now().After(deadline) {
 				break
 			}
-			_ = clientConn.SetReadDeadline(shortDeadline)
-			offset := len(data)
-			if offset >= cap(buf) {
-				break
+			_ = clientConn.SetReadDeadline(deadline)
+			readCap := cap(data)
+			if readCap > maxReassemblyBytes {
+				readCap = maxReassemblyBytes
 			}
-			end := 5
-			if end > cap(buf) {
-				end = cap(buf)
-			}
-			m, err := clientConn.Read(buf[offset:end])
+			m, err := clientConn.Read(data[len(data):readCap])
 			if m > 0 {
-				data = buf[:offset+m]
+				data = data[:len(data)+m]
 			}
 			if err != nil {
 				break
 			}
 		}
+		return len(data) >= want
 	}
 
-	if len(data) < 5 {
-		return data
-	}
+	// Single-buffer iterative TLS record walker: handles TCP-coalesced partial
+	// second records, 1-3 byte first handshake headers, and multi-record
+	// post-quantum ClientHellos up to maxReassemblyBytes with zero byte loss.
+	pos := 0
+	var hsHdr [4]byte
+	hsHdrFill := 0
+	totalHandshakeWanted := -1
+	handshakeAccum := 0
 
-	recordLen := int(data[3])<<8 | int(data[4])
-	want := 5 + recordLen
-	const firstRecordCap = 65536
-	if want > firstRecordCap {
-		want = firstRecordCap
-	}
-
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for len(data) < want {
-		if time.Now().After(deadline) {
+	for pos < maxReassemblyBytes {
+		if !ensureBytes(pos + 5) {
 			break
 		}
-		_ = clientConn.SetReadDeadline(deadline)
-		offset := len(data)
-		if offset >= cap(buf) {
-			break
-		}
-		end := want
-		if end > cap(buf) {
-			end = cap(buf)
-		}
-		m, err := clientConn.Read(buf[offset:end])
-		if m > 0 {
-			data = buf[:offset+m]
-		}
-		if err != nil {
-			break
-		}
-	}
-
-	if len(data) >= 9 && data[0] == 0x16 && data[5] == 0x01 {
-		handshakeLen := int(data[6])<<16 | int(data[7])<<8 | int(data[8])
-		totalHandshakeWanted := 4 + handshakeLen
-		currentHandshake := len(data) - 5
-
-		const maxReassemblyBytes = 65536
-
-		// JA4PROXY-2026-0135: hoist fragment allocations out of the loop —
-		// one 5-byte header and one 16384-byte body buffer (nextLen is
-		// bounded by the 16384 break below).
-		header := make([]byte, 5)
-		body := make([]byte, 16384)
-
-		for currentHandshake < totalHandshakeWanted {
-			if len(data) >= maxReassemblyBytes || time.Now().After(deadline) {
-				break
-			}
-
-			_ = clientConn.SetReadDeadline(deadline)
-			if _, err := io.ReadFull(clientConn, header); err != nil {
-				break
-			}
-
-			if header[0] != 0x16 {
+		recType := data[pos]
+		if recType != 0x16 {
+			if pos > 0 {
 				if s.Log != nil {
-					s.Log.WithField("content_type", header[0]).
+					s.Log.WithField("content_type", recType).
 						Debug("reassembly: non-handshake record during fragment assembly")
 				}
 				if lockdown {
-					// JA4PROXY-2026-0135: fail closed under protocol
-					// lockdown — a non-TLS record spliced into the
-					// handshake invalidates it entirely. The caller's
-					// post-reassembly lockdown re-check drops the
-					// connection on the empty return.
-					_ = clientConn.SetReadDeadline(time.Time{})
+					// Fail closed under protocol lockdown — a non-TLS record
+					// spliced into the handshake invalidates it entirely.
 					return data[:0]
 				}
-				break
 			}
-
-			nextLen := int(header[3])<<8 | int(header[4])
-			if nextLen == 0 || nextLen > 16384 {
-				break
+			break
+		}
+		recLen := int(data[pos+3])<<8 | int(data[pos+4])
+		if recLen == 0 || recLen > maxTLSRecordLen {
+			break
+		}
+		if pos+5+recLen > maxReassemblyBytes {
+			_ = ensureBytes(maxReassemblyBytes)
+			break
+		}
+		if !ensureBytes(pos + 5 + recLen) {
+			break
+		}
+		payload := data[pos+5 : pos+5+recLen]
+		if hsHdrFill < 4 {
+			n := copy(hsHdr[hsHdrFill:], payload)
+			hsHdrFill += n
+			if hsHdrFill == 4 {
+				if hsHdr[0] != 0x01 {
+					break // first handshake message is not ClientHello
+				}
+				hsLen := int(hsHdr[1])<<16 | int(hsHdr[2])<<8 | int(hsHdr[3])
+				totalHandshakeWanted = 4 + hsLen
 			}
-
-			if _, err := io.ReadFull(clientConn, body[:nextLen]); err != nil {
-				break
-			}
-
-			data = append(data, header...)
-			data = append(data, body[:nextLen]...)
-			currentHandshake += nextLen
+		}
+		handshakeAccum += recLen
+		pos += 5 + recLen
+		if totalHandshakeWanted >= 0 && handshakeAccum >= totalHandshakeWanted {
+			break
 		}
 	}
 
-	_ = clientConn.SetReadDeadline(time.Time{})
 	return data
 }
 
@@ -333,4 +333,3 @@ func (s *Server) ReassembleProxyHeader(clientConn net.Conn, data, buf []byte) []
 
 	return data
 }
-
