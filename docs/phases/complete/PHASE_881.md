@@ -29,13 +29,13 @@ flowchart TD
 ## Sub-Phase 881a: Native CIDR Trie Storage for `POST /api/v1/bans` (Eliminating `O(2^64)` IPv6 DoS) & Strict `/bans/{ip}` Validation (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-04]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-04]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (prevent OOM/hang on `/64` IPv6 ban), Security Boundary Integrity (prevent self-lockout bans on loopback/RFC 1918).
 
 ### Files & Symbols Touch List
-- Modify: [bans.py](../../management/api/routes/bans.py#L61-L145), [bans.py](../../management/api/routes/bans.py#L234-L273)
-- Modify: [models.py](../../management/api/models.py#L149) (`BanCreateRequest`)
-- Modify: [pipeline_helpers.go](../../internal/server/pipeline_helpers.go) (load `ja4proxy:ban_cidrs` hash into `cidranger` trie)
+- Modify: [bans.py](../../../management/api/routes/bans.py#L61-L145), [bans.py](../../../management/api/routes/bans.py#L234-L273)
+- Modify: [models.py](../../../management/api/models.py#L149) (`BanCreateRequest`)
+- Modify: [pipeline_helpers.go](../../../internal/server/pipeline_helpers.go) (load `ja4proxy:ban_cidrs` hash into `cidranger` trie)
 - Create: `management/tests/test_bans_security.py`
 
 ### Root Cause Walk-Through
@@ -90,13 +90,13 @@ GOROOT=/snap/go/current /snap/go/current/bin/go test -race -count=1 ./internal/s
 ## Sub-Phase 881b: Close All 3 MFA Bypasses, Atomic TOTP Replay/Lockout & `O(1)` Indexed Bearer Token Lookup (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-05]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-05]` (Critical)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Security Boundary Integrity (no MFA bypass, no brute-force/replay, no auth CPU DoS).
 
 ### Files & Symbols Touch List
-- Modify: [mfa_totp.py](../../management/api/routes/mfa_totp.py#L83-L154), [mfa_totp.py](../../management/api/routes/mfa_totp.py#L210-L245)
-- Modify: [tokens.py](../../management/api/routes/tokens.py#L60-L106)
-- Modify: [auth.py](../../management/api/auth.py#L364-L438), [auth.py](../../management/api/auth.py#L525-L564)
+- Modify: [mfa_totp.py](../../../management/api/routes/mfa_totp.py#L83-L154), [mfa_totp.py](../../../management/api/routes/mfa_totp.py#L210-L245)
+- Modify: [tokens.py](../../../management/api/routes/tokens.py#L60-L106)
+- Modify: [auth.py](../../../management/api/auth.py#L364-L438), [auth.py](../../../management/api/auth.py#L525-L564)
 - Create: `management/tests/test_mfa_and_token_security.py`
 
 ### Root Cause Walk-Through
@@ -161,14 +161,14 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest management/tests/te
 ## Sub-Phase 881c: Escape SSE Live-Feed XSS, Nonce-Based CSP, Auditor RBAC Fixes & Expired Canonical-List Reaping (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-06]` (High)**, **`[STATE-04]` (High — Python half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-06]` (High)**, **`[STATE-04]` (High — Python half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Security Boundary Integrity (prevent stored XSS -> admin session hijacking & auditor privilege escalation), State Consistency.
 
 ### Files & Symbols Touch List
-- Modify: [events.py](../../management/api/routes/events.py#L45-L135) (`_build_row`)
-- Modify: [main.py](../../management/api/main.py#L344-L348) (CSP header middleware)
-- Modify: [partials.py](../../management/api/routes/partials.py#L1246), [partials.py](../../management/api/routes/partials.py#L1528), [partials.py](../../management/api/routes/partials.py#L1564)
-- Modify: [canonical_lists.py](../../management/api/routes/canonical_lists.py#L254-L309)
+- Modify: [events.py](../../../management/api/routes/events.py#L45-L135) (`_build_row`)
+- Modify: [main.py](../../../management/api/main.py#L344-L348) (CSP header middleware)
+- Modify: [partials.py](../../../management/api/routes/partials.py#L1246), [partials.py](../../../management/api/routes/partials.py#L1528), [partials.py](../../../management/api/routes/partials.py#L1564)
+- Modify: [canonical_lists.py](../../../management/api/routes/canonical_lists.py#L254-L309)
 - Create: `management/tests/test_xss_csp_rbac.py`
 
 ### Root Cause Walk-Through
@@ -222,15 +222,15 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest management/tests/te
 ## Sub-Phase 881d: Paginate All 6 Unbounded `XRANGE` Endpoints & Multiplex `/api/v1/events` SSE via Single-Reader Broadcaster (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[MEM-04]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[MEM-04]` (High)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Zero Unbounded Resource Growth (prevent 256 MiB container OOM & Redis pool exhaustion).
 
 ### Files & Symbols Touch List
-- Modify: [pack_builder.py](../../management/compliance/pack_builder.py#L169)
-- Modify: [compliance.py](../../management/api/routes/compliance.py#L1070), [compliance.py](../../management/api/routes/compliance.py#L1107)
-- Modify: [connections.py](../../management/api/routes/connections.py#L225), [connections.py](../../management/api/routes/connections.py#L291), [connections.py](../../management/api/routes/connections.py#L343)
-- Modify: [events.py](../../management/api/routes/events.py#L185)
-- Modify: [redis_client.py](../../management/api/redis_client.py#L153)
+- Modify: [pack_builder.py](../../../management/compliance/pack_builder.py#L169)
+- Modify: [compliance.py](../../../management/api/routes/compliance.py#L1070), [compliance.py](../../../management/api/routes/compliance.py#L1107)
+- Modify: [connections.py](../../../management/api/routes/connections.py#L225), [connections.py](../../../management/api/routes/connections.py#L291), [connections.py](../../../management/api/routes/connections.py#L343)
+- Modify: [events.py](../../../management/api/routes/events.py#L185)
+- Modify: [redis_client.py](../../../management/api/redis_client.py#L153)
 - Create: `management/tests/test_stream_bounds_and_sse.py`
 
 ### Root Cause Walk-Through
@@ -288,17 +288,17 @@ docker run --rm -v "$PWD":/src -w /src ja4proxy-tools pytest management/tests/te
 ## Sub-Phase 881e: Outbound TI, Feed, Webhook & `SafeResolver` SSRF/Truncation/`/0`-Prefix Hardening (SMALL)
 
 ### Findings Closed & Invariant Impact
-- **`[SEC-07]` (High — outbound TI/SSRF/trie half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
+- **`[SEC-07]` (High — outbound TI/SSRF/trie half)** — [ZERO_TRUST_RISK_AUDIT_2027-01-02.md](../../security/ZERO_TRUST_RISK_AUDIT_2027-01-02.md)
 - **Invariants:** Security Boundary Integrity (block SSRF/NAT64/CGNAT/token leaks), Accuracy Over Throughput (prevent `/0` blocklist outages and HTTP 500 -> `0` cache poisoning).
 
 ### Files & Symbols Touch List
-- Modify: [abuseipdb.go](../../internal/security/abuseipdb.go#L255-L291)
-- Modify: [netbox.go](../../internal/config/netbox.go#L51-L103)
-- Modify: [feed_downloader.go](../../internal/security/feed_downloader.go#L167)
-- Modify: [blocklists.go](../../internal/security/blocklists.go#L117-L142)
-- Modify: [delivery.go](../../internal/webhook/delivery.go#L286-L328)
-- Modify: [safe_resolver.py](../../src/analytics/ti_feeds/safe_resolver.py#L24-L108)
-- Modify: [rest_generic.py](../../src/analytics/ti_feeds/rest_generic.py#L194-L212)
+- Modify: [abuseipdb.go](../../../internal/security/abuseipdb.go#L255-L291)
+- Modify: [netbox.go](../../../internal/config/netbox.go#L51-L103)
+- Modify: [feed_downloader.go](../../../internal/security/feed_downloader.go#L167)
+- Modify: [blocklists.go](../../../internal/security/blocklists.go#L117-L142)
+- Modify: [delivery.go](../../../internal/webhook/delivery.go#L286-L328)
+- Modify: [safe_resolver.py](../../../src/analytics/ti_feeds/safe_resolver.py#L24-L108)
+- Modify: [rest_generic.py](../../../src/analytics/ti_feeds/rest_generic.py#L194-L212)
 
 ### Root Cause Walk-Through
 1. `AbuseIPDB.lookupAPI` caches score `0` for 24h on HTTP 401/429/500, lacks `io.LimitReader`, and panics if `r.redis == nil`.

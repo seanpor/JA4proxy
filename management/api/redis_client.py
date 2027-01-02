@@ -151,7 +151,7 @@ async def init_redis(override_client: Optional[Redis] = None) -> None:
         _redis_pool = aioredis.ConnectionPool.from_url(
             url,
             decode_responses=True,
-            max_connections=20,
+            max_connections=100,
             # Must exceed every blocking read made on this pool — today that is
             # routes/events.py's xread(block=_BLOCK_MS). redis-py 8.x defaults
             # this to 5s; a block window >= the socket deadline makes the client

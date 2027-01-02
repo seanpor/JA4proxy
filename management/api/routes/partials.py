@@ -34,7 +34,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_role
 from ..ja4_corpus import (
     browser_label as _corpus_label,  # phase-250
 )
@@ -47,6 +47,7 @@ from ..ja4_corpus import (
 from ..ja4_corpus import (
     is_known_browser as _is_known_browser,
 )
+from ..models import Role
 from ..redis_client import get_redis
 
 logger = logging.getLogger(__name__)
@@ -1252,7 +1253,7 @@ async def triage_queue_partial(
 async def triage_dismiss(
     ip: str,
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_role(Role.analyst)),
     redis=Depends(get_redis),
 ) -> HTMLResponse:
     """Dismiss an IP from the triage queue for 4 hours."""
@@ -1512,7 +1513,7 @@ _FP_TEMPLATE = """
 async def dismiss_finding(
     finding_id: str,
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_role(Role.analyst)),
     redis=Depends(get_redis),
 ) -> HTMLResponse:
     """Dismiss an analytics finding.
@@ -1549,7 +1550,7 @@ async def dismiss_finding(
 async def mark_finding_fp(
     finding_id: str,
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_role(Role.analyst)),
     redis=Depends(get_redis),
 ) -> HTMLResponse:
     """Mark an analytics finding as a false positive.

@@ -222,11 +222,22 @@ async def _get_all_entries(
     uuids = await redis.smembers(cfg["idx_key"])
 
     results: list[ResourceResponse] = []
+    reaped = False
     for resource_id in uuids:
         record = await redis.hgetall(f"{cfg['hash_prefix']}:{resource_id}")
         if not record:
             continue
         if _is_expired(record.get("expires_at")):
+            # Phase 881c ([STATE-04]): actively reap expired entries from Redis
+            # so Go does not keep enforcing them indefinitely.
+            pipe = redis.pipeline()
+            pipe.delete(f"{cfg['hash_prefix']}:{resource_id}")
+            pipe.srem(cfg["idx_key"], resource_id)
+            entry_val = record.get("entry", "")
+            if entry_val:
+                pipe.srem(cfg["proxy_set"], entry_val)
+            await pipe.execute()
+            reaped = True
             continue
         if (
             managed_by_filter is not None
@@ -234,6 +245,14 @@ async def _get_all_entries(
         ):
             continue
         results.append(_hash_to_response(record))
+
+    if reaped:
+        try:
+            from ..pubsub_signing import publish_signed
+
+            await publish_signed(redis, "config:reload", cfg["proxy_set"])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("canonical_lists | event=reap_publish_failed | error=%s", exc)
 
     return results
 

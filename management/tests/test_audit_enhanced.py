@@ -349,7 +349,7 @@ async def test_ban_create_audited(
     async with _bearer_client("operator", fake_redis) as (client, token):
         r = await client.post(
             "/api/v1/bans/10.1.1.1",
-            json={"ttl": 3600, "reason": "test"},
+            json={"ttl": 3600, "reason": "test", "allow_private": True},
             headers=_auth_headers(token),
         )
         # bans.create_ban uses FastAPI default status (200); no explicit status_code=201

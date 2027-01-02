@@ -7,7 +7,7 @@
        exfil endpoints). 'unsafe-inline'/'unsafe-eval' are required by the small inline
        scripts and Alpine's expression evaluator; tighten later with Alpine's CSP build
        + nonces, and move this to a response header (adds frame-ancestors). -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'nonce-{{ request.state.csp_nonce }}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'" />
   <title>{% block title %}{{ page_title | default("JA4proxy") }} — JA4proxy Management{% endblock %}</title>
 
   <!-- Tailwind CSS — pre-built & purged (phase-230); replaces the 407KB Play/runtime build -->
@@ -223,7 +223,7 @@
 </div><!-- /flex layout -->
 
 <!-- UTC clock script (no framework needed, tiny) -->
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
   (function() {
     var el = document.getElementById('utc-clock');
     if (!el) return;

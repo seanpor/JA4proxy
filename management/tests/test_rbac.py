@@ -540,6 +540,7 @@ async def test_post_ban_operator_can_write(
     async with _bearer_client("operator", fake_redis) as (client, token):
         r = await client.post(
             "/api/v1/bans/10.0.0.1",
+            json={"ttl": 3600, "reason": "rbac test", "allow_private": True},
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         )
         assert r.status_code in (

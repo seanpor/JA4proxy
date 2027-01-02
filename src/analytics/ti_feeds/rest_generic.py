@@ -206,7 +206,21 @@ class RESTGenericClient(FeedClient):
         if aiohttp is None:
             raise ImportError("aiohttp is required but not installed")
         # H6 (PHASE_101): SafeResolver blocks DNS-level SSRF to private/metadata IPs.
-        from .safe_resolver import SafeResolver
+        from .safe_resolver import SafeResolver, is_publicly_routable_ip
+
+        _MAX_RESPONSE_BYTES = 256 * 1024
+        import ipaddress as _ipaddress
+        import json as _json
+        from urllib.parse import urlparse as _urlparse
+
+        parsed_host = _urlparse(self.config.url).hostname or ""
+        try:
+            _ipaddress.ip_address(parsed_host)
+        except ValueError:
+            pass
+        else:
+            if not is_publicly_routable_ip(parsed_host):
+                raise PermissionError(f"SSRF blocked: private IP literal {parsed_host}")
 
         connector = aiohttp.TCPConnector(resolver=SafeResolver())
         async with aiohttp.ClientSession(
@@ -215,13 +229,19 @@ class RESTGenericClient(FeedClient):
             async with session.get(
                 self.config.url,
                 timeout=aiohttp.ClientTimeout(total=60),
+                allow_redirects=False,
             ) as resp:
                 if resp.status != 200:
-                    text = await resp.text()
+                    text = (await resp.content.read(1024)).decode("utf-8", errors="replace")
                     raise RuntimeError(
                         f"REST feed returned HTTP {resp.status}: {text[:256]}"
                     )
-                return await resp.json()
+                raw = await resp.content.read(_MAX_RESPONSE_BYTES + 1)
+                if len(raw) > _MAX_RESPONSE_BYTES:
+                    raise ValueError(
+                        f"REST feed response exceeded {_MAX_RESPONSE_BYTES} bytes"
+                    )
+                return _json.loads(raw)
 
     # ── Apply ────────────────────────────────────────────────────────────
 

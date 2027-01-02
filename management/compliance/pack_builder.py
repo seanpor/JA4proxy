@@ -162,30 +162,30 @@ class PciDssPackBuilder:
     async def _query_blocked_events(
         self, from_dt: datetime, to_dt: datetime
     ) -> list[dict[str, Any]]:
-        """Read all blocked events from events:connection stream in the window."""
+        """Read blocked events from events:connection in bounded COUNT=1000 pages."""
+        from ..api.routes.events import iter_stream_bounded
+
+        events = []
         try:
-            raw = await self._redis.xrange(_STREAM_KEY)
+            async for _entry_id, fields in iter_stream_bounded(self._redis, _STREAM_KEY):
+                if fields.get("action_taken") != "blocked":
+                    continue
+                ts = fields.get("timestamp", "")
+                if not _ts_in_window(ts, from_dt, to_dt):
+                    continue
+                events.append(
+                    {
+                        "ip": fields.get("ip", ""),
+                        "ja4": fields.get("ja4", ""),
+                        "risk_score": fields.get("risk_score", ""),
+                        "action_taken": fields.get("action_taken", ""),
+                        "timestamp": ts,
+                        "signals": _parse_signals(fields),
+                    }
+                )
         except Exception as exc:
             logger.warning("pack_builder | event=stream_read_error | error=%s", exc)
             return []
-
-        events = []
-        for _entry_id, fields in raw:
-            if fields.get("action_taken") != "blocked":
-                continue
-            ts = fields.get("timestamp", "")
-            if not _ts_in_window(ts, from_dt, to_dt):
-                continue
-            events.append(
-                {
-                    "ip": fields.get("ip", ""),
-                    "ja4": fields.get("ja4", ""),
-                    "risk_score": fields.get("risk_score", ""),
-                    "action_taken": fields.get("action_taken", ""),
-                    "timestamp": ts,
-                    "signals": _parse_signals(fields),
-                }
-            )
         return events
 
     async def _query_audit_entries(

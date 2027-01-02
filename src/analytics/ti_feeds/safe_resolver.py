@@ -22,29 +22,35 @@ logger = logging.getLogger(__name__)
 
 _IPV4_PRIVATE = (
     ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("100.64.0.0/10"),  # CGNAT / Alibaba IMDS (100.100.100.200)
     ipaddress.IPv4Network("172.16.0.0/12"),
     ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("198.18.0.0/15"),  # Benchmarking
+    ipaddress.IPv4Network("224.0.0.0/4"),    # Multicast
 )
 _IPV6_PRIVATE = (
     ipaddress.IPv6Network("fc00::/7"),
     ipaddress.IPv6Network("fe80::/10"),
+    ipaddress.IPv6Network("64:ff9b::/96"),    # NAT64 well-known
+    ipaddress.IPv6Network("64:ff9b:1::/48"), # NAT64 local-use
 )
 _LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
 _LINK_LOCAL = ipaddress.IPv4Network("169.254.0.0/16")
 
 
 def is_publicly_routable_ip(ip_str: str) -> bool:
-    """Check if an IP is publicly routable.
+    """Check if an IP is publicly routable (fail-closed on parse errors).
 
     Returns False for RFC1918, loopback, link-local, cloud metadata
-    (169.254.169.254), and reserved ranges. Also unwraps IPv6
-    encapsulations (IPv4-mapped, 6to4, Teredo) so an IPv6-encoded
-    private IPv4 can't slip past the check.
+    (169.254.169.254, 100.100.100.200), CGNAT, NAT64, multicast, benchmarking,
+    and reserved ranges. Unwraps IPv6 encapsulations (IPv4-mapped, 6to4, Teredo).
     """
+    if not ip_str:
+        return False
     try:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
-        return True
+        return False
 
     if isinstance(ip, ipaddress.IPv6Address):
         # Unwrap IPv4-mapped (::ffff:a.b.c.d)

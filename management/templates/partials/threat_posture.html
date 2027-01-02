@@ -249,7 +249,7 @@
 
 </div>
 
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 function setThreatWindow(w) {
   localStorage.setItem('threat_posture_window', w);
   var url = '/api/v1/partials/threat-posture?window=' + encodeURIComponent(w);

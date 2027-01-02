@@ -101,7 +101,7 @@ async def test_totp_setup_returns_200(
     admin_client: AsyncClient,
 ) -> None:
     """GET /auth/mfa/totp/setup returns 200 for an authenticated user."""
-    r = await admin_client.get("/auth/mfa/totp/setup")
+    r = await admin_client.post("/auth/mfa/totp/setup")
     assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
 
 
@@ -110,7 +110,7 @@ async def test_totp_setup_returns_qr_code(
     admin_client: AsyncClient,
 ) -> None:
     """GET /auth/mfa/totp/setup returns a base64-encoded PNG QR code."""
-    r = await admin_client.get("/auth/mfa/totp/setup")
+    r = await admin_client.post("/auth/mfa/totp/setup")
     assert r.status_code == 200
     data = r.json()
     assert "qr_code" in data, f"Response missing 'qr_code' field: {data}"
@@ -132,7 +132,7 @@ async def test_totp_setup_returns_backup_codes(
     admin_client: AsyncClient,
 ) -> None:
     """GET /auth/mfa/totp/setup returns exactly 8 backup codes."""
-    r = await admin_client.get("/auth/mfa/totp/setup")
+    r = await admin_client.post("/auth/mfa/totp/setup")
     assert r.status_code == 200
     data = r.json()
     assert "backup_codes" in data, f"Response missing 'backup_codes': {data}"
@@ -154,11 +154,11 @@ async def test_totp_setup_stores_encrypted_secret(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """GET /auth/mfa/totp/setup stores a Fernet-encrypted secret in mgmt:totp:{user_id}."""
-    r = await admin_client.get("/auth/mfa/totp/setup")
+    r = await admin_client.post("/auth/mfa/totp/setup")
     assert r.status_code == 200
 
     # The admin user ID is "admin" (from _create_access_token("admin", role="admin"))
-    stored = await fake_redis.get("mgmt:totp:admin")
+    stored = await fake_redis.get("mfa:totp:pending:admin")
     assert stored is not None, "Expected mgmt:totp:admin to be set in Redis"
 
     # Stored value must NOT be a raw base32 string
@@ -187,11 +187,11 @@ async def test_totp_setup_stores_hashed_backup_codes(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """GET /auth/mfa/totp/setup stores bcrypt-hashed backup codes in Redis."""
-    r = await admin_client.get("/auth/mfa/totp/setup")
+    r = await admin_client.post("/auth/mfa/totp/setup")
     assert r.status_code == 200
     plaintext_codes = r.json()["backup_codes"]
 
-    stored_hashes = await fake_redis.lrange("mgmt:totp:backup:admin", 0, -1)
+    stored_hashes = await fake_redis.lrange("mfa:totp:pending_backup:admin", 0, -1)
     assert (
         len(stored_hashes) == 8
     ), f"Expected 8 backup code hashes in Redis, got {len(stored_hashes)}"
@@ -213,7 +213,7 @@ async def test_totp_setup_requires_auth(
         transport=ASGITransport(app=app),
         base_url="http://test",
     ) as client:
-        r = await client.get(
+        r = await client.post(
             "/auth/mfa/totp/setup",
             headers={"Accept": "application/json"},
         )
@@ -227,15 +227,15 @@ async def test_totp_setup_is_idempotent_but_rotates(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """Calling setup twice generates a new secret and new backup codes."""
-    r1 = await admin_client.get("/auth/mfa/totp/setup")
+    r1 = await admin_client.post("/auth/mfa/totp/setup")
     assert r1.status_code == 200
     codes1 = set(r1.json()["backup_codes"])
-    secret1 = await fake_redis.get("mgmt:totp:admin")
+    secret1 = await fake_redis.get("mfa:totp:pending:admin")
 
-    r2 = await admin_client.get("/auth/mfa/totp/setup")
+    r2 = await admin_client.post("/auth/mfa/totp/setup")
     assert r2.status_code == 200
     codes2 = set(r2.json()["backup_codes"])
-    secret2 = await fake_redis.get("mgmt:totp:admin")
+    secret2 = await fake_redis.get("mfa:totp:pending:admin")
 
     assert secret1 != secret2, "Second setup call should rotate the TOTP secret"
     assert codes1 != codes2, "Second setup call should generate new backup codes"
@@ -251,11 +251,11 @@ async def test_totp_verify_valid_code_returns_200(
 ) -> None:
     """POST /auth/mfa/totp/verify with a valid TOTP code returns 200 {"verified": true}."""
     # First enroll
-    r_setup = await admin_client.get("/auth/mfa/totp/setup")
+    r_setup = await admin_client.post("/auth/mfa/totp/setup")
     assert r_setup.status_code == 200
 
     # Retrieve and decrypt the stored secret to generate a valid code
-    stored = await fake_redis.get("mgmt:totp:admin")
+    stored = await fake_redis.get("mfa:totp:pending:admin")
     fernet = Fernet(_TEST_FERNET_KEY.encode())
     secret = fernet.decrypt(stored.encode()).decode()
     valid_code = pyotp.TOTP(secret).now()
@@ -276,7 +276,7 @@ async def test_totp_verify_wrong_code_returns_401(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """POST /auth/mfa/totp/verify with an incorrect code returns 401."""
-    await admin_client.get("/auth/mfa/totp/setup")
+    await admin_client.post("/auth/mfa/totp/setup")
 
     r = await admin_client.post(
         "/auth/mfa/totp/verify",
@@ -329,7 +329,7 @@ async def test_backup_code_valid_returns_200(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """A valid backup code passed to /auth/mfa/totp/verify returns 200."""
-    r_setup = await admin_client.get("/auth/mfa/totp/setup")
+    r_setup = await admin_client.post("/auth/mfa/totp/setup")
     assert r_setup.status_code == 200
     backup_code = r_setup.json()["backup_codes"][0]
 
@@ -353,7 +353,7 @@ async def test_backup_code_is_single_use(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """A backup code returns 401 on second use (even if first use was successful)."""
-    r_setup = await admin_client.get("/auth/mfa/totp/setup")
+    r_setup = await admin_client.post("/auth/mfa/totp/setup")
     backup_code = r_setup.json()["backup_codes"][0]
 
     # First use — must succeed
@@ -379,7 +379,7 @@ async def test_backup_code_failure_does_not_reveal_count(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """401 response from failed backup code does not reveal remaining code count."""
-    await admin_client.get("/auth/mfa/totp/setup")
+    await admin_client.post("/auth/mfa/totp/setup")
 
     r = await admin_client.post(
         "/auth/mfa/totp/verify",
@@ -399,10 +399,10 @@ async def test_used_backup_code_removed_from_redis(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """After a backup code is used, the corresponding hash is removed from Redis."""
-    r_setup = await admin_client.get("/auth/mfa/totp/setup")
+    r_setup = await admin_client.post("/auth/mfa/totp/setup")
     backup_code = r_setup.json()["backup_codes"][0]
 
-    hashes_before = await fake_redis.lrange("mgmt:totp:backup:admin", 0, -1)
+    hashes_before = await fake_redis.lrange("mfa:totp:pending_backup:admin", 0, -1)
     assert len(hashes_before) == 8
 
     r = await admin_client.post("/auth/mfa/totp/verify", json={"code": backup_code})
@@ -423,8 +423,8 @@ async def test_stored_secret_is_not_plaintext(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """The value stored at mgmt:totp:{user} is not a raw pyotp base32 secret."""
-    await admin_client.get("/auth/mfa/totp/setup")
-    stored = await fake_redis.get("mgmt:totp:admin")
+    await admin_client.post("/auth/mfa/totp/setup")
+    stored = await fake_redis.get("mfa:totp:pending:admin")
     assert stored is not None
 
     # Fernet tokens always start with "gAAAAA" (base64url-encoded version byte + timestamp).
@@ -440,8 +440,8 @@ async def test_fernet_decryption_yields_valid_totp_secret(
     fake_redis: fakeredis.aioredis.FakeRedis,
 ) -> None:
     """Fernet-decrypting mgmt:totp:{user} yields a secret that pyotp.TOTP accepts."""
-    await admin_client.get("/auth/mfa/totp/setup")
-    stored = await fake_redis.get("mgmt:totp:admin")
+    await admin_client.post("/auth/mfa/totp/setup")
+    stored = await fake_redis.get("mfa:totp:pending:admin")
 
     fernet = Fernet(_TEST_FERNET_KEY.encode())
     decrypted = fernet.decrypt(stored.encode()).decode()
@@ -468,7 +468,7 @@ async def test_totp_setup_fails_without_encryption_key(
             base_url="http://test",
             cookies=cookie,
         ) as client:
-            r = await client.get("/auth/mfa/totp/setup")
+            r = await client.post("/auth/mfa/totp/setup")
         await _redis_module.close_redis()
         assert (
             r.status_code == 500
@@ -510,9 +510,10 @@ async def test_admin_without_mfa_cannot_change_dial(
         base_url="http://test",
         cookies=cookie,
     ) as client:
-        # Enroll
-        r_setup = await client.get("/auth/mfa/totp/setup")
+        # Enroll and promote active TOTP secret to simulate an enrolled unverified session
+        r_setup = await client.post("/auth/mfa/totp/setup")
         assert r_setup.status_code == 200, "Setup failed"
+        await fake_redis.set("mgmt:totp:admin", await fake_redis.get("mfa:totp:pending:admin"))
 
         # Attempt write without MFA verification
         r = await client.put("/api/v1/dial", json={"value": 1})
@@ -539,11 +540,11 @@ async def test_admin_after_mfa_can_change_dial(
         cookies=cookie,
     ) as client:
         # Enroll
-        r_setup = await client.get("/auth/mfa/totp/setup")
+        r_setup = await client.post("/auth/mfa/totp/setup")
         assert r_setup.status_code == 200
 
         # Generate valid code
-        stored = await fake_redis.get("mgmt:totp:admin")
+        stored = await fake_redis.get("mfa:totp:pending:admin")
         fernet = Fernet(_TEST_FERNET_KEY.encode())
         secret = fernet.decrypt(stored.encode()).decode()
         valid_code = pyotp.TOTP(secret).now()

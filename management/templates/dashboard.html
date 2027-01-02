@@ -212,7 +212,7 @@
 
 </div>
 
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 function emergencyMode() {
   return {
     visible: false,

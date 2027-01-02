@@ -28,7 +28,7 @@
     <span class="text-[10px] text-[#475569] font-medium">max ±10/request</span>
   </div>
 
-  <script>window.JA4_MAX_DIAL_CHANGE = {{ max_dial_change | default(100) }};</script>
+  <script nonce="{{ request.state.csp_nonce }}">window.JA4_MAX_DIAL_CHANGE = {{ max_dial_change | default(100) }};</script>
   <div class="p-4 space-y-5">
 
     <!-- Chart.js doughnut gauge -->
@@ -145,7 +145,7 @@
   </div>
 </div>
 
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 function dialWidget(initial) {
   return {
     currentDial: initial,

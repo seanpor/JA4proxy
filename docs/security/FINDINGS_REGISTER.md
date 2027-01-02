@@ -102,13 +102,13 @@ get forgotten.
 
 ## Register snapshot (2027-01-02)
 
-**Total:** 159 canonical finding(s).
+**Total:** 164 canonical finding(s).
 
 | Severity | Count | Status | Count |
 |----------|-------|--------|-------|
-| CRITICAL | 23 | OPEN | 0 |
-| HIGH | 50 | IN_PROGRESS | 0 |
-| MEDIUM | 57 | FIXED | 94 |
+| CRITICAL | 25 | OPEN | 0 |
+| HIGH | 53 | IN_PROGRESS | 0 |
+| MEDIUM | 57 | FIXED | 99 |
 | LOW | 29 | VERIFIED | 65 |
 |  |  | CLOSED | 0 |
 |  |  | DUPLICATE | 0 |
@@ -408,5 +408,10 @@ get forgotten.
 | JA4PROXY-2027-0159 | HIGH | FIXED | infrastructure | 2027-02-01 | Python tarpit-server.py accepts unlimited sockets before semaphore, leaks RCVBUF, exposes unauth :9099, and lacks nofile |
 | JA4PROXY-2027-0160 | HIGH | FIXED | go-proxy | 2027-02-01 | Server.Forward lacks initial write deadlines, truncates half-closed streams, double-buffers 64 KiB/conn, and lacks multi-IP egress |
 | JA4PROXY-2027-0161 | MEDIUM | FIXED | go-proxy | 2027-03-03 | DNSEnrichment uses unbounded net.LookupAddr/LookupHost and SyncAgent mTLS lacks deadlines/semaphores/LimitReader |
+| JA4PROXY-2027-0162 | CRITICAL | FIXED | python-management | 2027-01-09 | Management API POST /api/v1/bans expands IPv6 CIDRs synchronously and skips /bans/{ip} validation |
+| JA4PROXY-2027-0163 | CRITICAL | FIXED | python-management | 2027-01-09 | Multi-path Management MFA bypasses and unauthenticated O(N) bcrypt bearer DoS |
+| JA4PROXY-2027-0164 | HIGH | FIXED | python-management | 2027-02-01 | Live-feed SSE stored XSS under unsafe-inline CSP and auditor RBAC bypass on finding dismissal |
+| JA4PROXY-2027-0165 | HIGH | FIXED | python-management | 2027-02-01 | Unbounded XRANGE OOM across six Management endpoints and Redis pool starvation via SSE |
+| JA4PROXY-2027-0166 | HIGH | FIXED | go-proxy | 2027-02-01 | Outbound SSRF, credential exfiltration, and cache/trie poisoning across AbuseIPDB, NetBox, feeds, webhooks, and TI clients |
 
 <!-- END GENERATED -->

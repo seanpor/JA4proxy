@@ -6825,43 +6825,48 @@ phases:
     completed: '2027-01-02'
   881a:
     name: Native CIDR Trie Bans & Strict /bans/{ip} Validation
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_881.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_881.md
     dependencies: []
     size: SMALL
     summary: '[SEC-04] Replace O(2^64) IPv6 host expansion in POST /api/v1/bans with single canonical ja4proxy:ban_cidrs entries loaded into Go cidranger, and enforce IP/private/TTL validation on /bans/{ip}.'
+    completed: '2027-01-02'
   881b:
     name: Close All 3 MFA Bypasses, Atomic TOTP Replay/Lockout & O(1) Bearer Token Lookup
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_881.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_881.md
     dependencies:
     - 881a
     size: SMALL
     summary: '[SEC-05] Require POST and MFA verification for TOTP rotation via pending key, recognize WebAuthn in require_mfa_verified, MFA-gate /api/v1/tokens, use atomic SET NX EX with 5/5m lockout, and index ja4p_<id>_<secret> bearer tokens.'
+    completed: '2027-01-02'
   881c:
     name: Escape SSE Live-Feed XSS, Nonce-Based CSP, Auditor RBAC & Canonical-List Reaping
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_881.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_881.md
     dependencies:
     - 881b
     size: SMALL
     summary: '[SEC-06, STATE-04] HTML-escape all _build_row interpolations, switch CSP from unsafe-inline/unsafe-eval to per-request nonces, restrict finding dismissal from Role.auditor, and actively SREM expired canonical_lists.py entries.'
+    completed: '2027-01-02'
   881d:
     name: Paginate 6 Unbounded XRANGE Endpoints & Single-Reader SSE Broadcaster
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_881.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_881.md
     dependencies:
     - 881c
     size: SMALL
     summary: '[MEM-04] Replace all 6 bare xrange("events:connection") calls with cursor-paginated count=1000 iteration, multiplex SSE clients over one bounded EventStreamBroadcaster reader, and raise Redis pool max_connections to 100.'
+    completed: '2027-01-02'
   881e:
     name: Outbound TI, NetBox, Feed, Webhook & SafeResolver SSRF/Truncation Guards
-    status: PROPOSED
-    action_plan: docs/phases/PHASE_881.md
+    status: COMPLETE
+    action_plan: docs/phases/complete/PHASE_881.md
     dependencies:
     - 881d
     size: SMALL
     summary: '[SEC-07] Prevent AbuseIPDB non-200 zero-caching and nil-Redis panics, restrict NetBox pagination next URLs, detect truncated feeds and reject broad /0 prefixes in BuildRanger, and block CGNAT/NAT64/mapped IPv6 SSRF in webhook and SafeResolver.'
+    completed: '2027-01-02'
   882a:
     name: Decouple events:connection Emission, Wire Dispatcher.Run & Fix FINDING_SCHEMA
     status: PROPOSED

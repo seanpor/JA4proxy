@@ -157,10 +157,9 @@ func (d *FeedDownloader) Refresh(ctx context.Context, fc BlocklistFeedConfig) {
 		return
 	}
 
-	// Read the body once (bounded), so we can both parse it and persist the
-	// raw bytes for warm restart. cidranger is not enumerable, so we cache the
-	// source text rather than the trie.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
+	// Read maxFeedBytes+1 so truncation is detected explicitly instead of
+	// silently slicing a CIDR line in half (Phase 881e, [SEC-07]).
+	data, err := readBoundedFeed(resp.Body)
 	if err != nil {
 		d.fail(fc.Name, err, "read failed")
 		return
@@ -217,4 +216,15 @@ func (d *FeedDownloader) persist(fc BlocklistFeedConfig, data []byte) {
 		d.log.WithError(err).WithField("feed", fc.Name).Warn("blocklist: could not rename cache file")
 		_ = os.Remove(tmp)
 	}
+}
+
+func readBoundedFeed(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxFeedBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFeedBytes {
+		return nil, fmt.Errorf("feed body exceeded maximum size of %d bytes (truncated)", maxFeedBytes)
+	}
+	return data, nil
 }

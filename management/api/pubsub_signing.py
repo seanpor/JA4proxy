@@ -96,3 +96,8 @@ def build_envelope(channel: str, value: str) -> str:
         canonical = f"{channel}:{ts}:{nonce}:{value}".encode()
         env["signature"] = hmac.new(secret, canonical, hashlib.sha256).hexdigest()
     return json.dumps(env)
+
+
+async def publish_signed(redis, channel: str, value: str) -> None:
+    """Publish a canonical v2 HMAC-signed envelope onto *channel*."""
+    await redis.publish(channel, build_envelope(channel, value))

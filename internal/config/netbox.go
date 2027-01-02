@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -41,13 +42,20 @@ func LoadTrustedCIDRsFromNetBox(ctx context.Context, baseURL, token, tag string)
 
 	client := &http.Client{
 		Timeout: 10 * time.Second,
-		// Default transport already does strict validation.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 
+	const maxNetBoxPages = 100
 	var allCIDRs []string
 	reqURL := fmt.Sprintf("%s/api/ipam/prefixes/?tag=%s&limit=1000", baseURL, tag)
 
-	for reqURL != "" {
+	for page := 0; reqURL != ""; page++ {
+		if page >= maxNetBoxPages {
+			logrus.WithField("max_pages", maxNetBoxPages).Warn("netbox: pagination cap reached — stopping")
+			break
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 		if err != nil {
 			logrus.WithError(err).Warn("netbox: failed to build request")
@@ -95,8 +103,13 @@ func LoadTrustedCIDRsFromNetBox(ctx context.Context, baseURL, token, tag string)
 			allCIDRs = append(allCIDRs, p.Prefix)
 		}
 
-		// B2: Follow pagination link if present
+		// B2 + Phase 881e ([SEC-07]): validate pagination next URL stays
+		// on HTTPS and the exact same origin before forwarding Authorization header.
 		if nbResp.Next != nil && *nbResp.Next != "" {
+			if err := validateNetBoxNextURL(baseURL, *nbResp.Next); err != nil {
+				logrus.WithError(err).Warn("netbox: rejecting unsafe pagination next URL")
+				break
+			}
 			reqURL = *nbResp.Next
 		} else {
 			reqURL = ""
@@ -104,6 +117,24 @@ func LoadTrustedCIDRsFromNetBox(ctx context.Context, baseURL, token, tag string)
 	}
 
 	return allCIDRs, nil
+}
+
+func validateNetBoxNextURL(baseURL, nextURL string) error {
+	base, err := url.Parse(baseURL)
+	if err != nil || base.Host == "" {
+		return fmt.Errorf("netbox: invalid base URL")
+	}
+	next, err := url.Parse(nextURL)
+	if err != nil || next.Host == "" {
+		return fmt.Errorf("netbox: invalid next URL %q", nextURL)
+	}
+	if !strings.EqualFold(next.Scheme, "https") && os.Getenv("JA4PROXY_TEST_ALLOW_INSECURE_NETBOX") != "true" {
+		return fmt.Errorf("netbox: non-HTTPS next URL blocked: %s", next.Scheme)
+	}
+	if !strings.EqualFold(base.Host, next.Host) {
+		return fmt.Errorf("netbox: cross-origin next URL host %q != %q", next.Host, base.Host)
+	}
+	return nil
 }
 
 // isDefaultRoute returns true if the CIDR covers all IPv4 or all IPv6 space.

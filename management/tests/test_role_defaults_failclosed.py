@@ -90,7 +90,7 @@ async def test_bearer_token_no_role_field_denied_operator_route(fake_redis) -> N
     app = create_app()
     await _redis_module.init_redis(override_client=fake_redis)
 
-    raw = "raw-token-no-role-field"
+    raw = "ja4p_tok-no-role_secret"
     await _seed_bearer_token(fake_redis, "tok-no-role", raw, role_field=None)
 
     status_code = await _post_ban_with_bearer(app, raw)
@@ -107,7 +107,7 @@ async def test_bearer_token_garbage_role_denied_operator_route(fake_redis) -> No
     app = create_app()
     await _redis_module.init_redis(override_client=fake_redis)
 
-    raw = "raw-token-garbage-role"
+    raw = "ja4p_tok-garbage-role_secret"
     await _seed_bearer_token(fake_redis, "tok-garbage-role", raw, role_field="not-a-real-role")
 
     status_code = await _post_ban_with_bearer(app, raw)
@@ -123,7 +123,7 @@ async def test_bearer_token_malformed_expiry_rejected(fake_redis) -> None:
     app = create_app()
     await _redis_module.init_redis(override_client=fake_redis)
 
-    raw = "raw-token-malformed-expiry"
+    raw = "ja4p_tok-malformed-expiry_secret"
     await _seed_bearer_token(
         fake_redis,
         "tok-malformed-expiry",

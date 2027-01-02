@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -362,14 +363,39 @@ func LoadSecurityListsWithConfig(ctx context.Context, rc *redisclient.Client, p 
 	wlRaw, wlErr := rc.SMembersErr(ctx, "ja4:whitelist")
 	blRaw, blErr := rc.SMembersErr(ctx, "ja4:blacklist")
 	cidrRaw, cidrErr := rc.SMembersErr(ctx, "geoip:blocked_cidrs")
-	if wlErr != nil || blErr != nil || cidrErr != nil {
+	var banCIDRs map[string]string
+	var banCIDRErr error
+	if raw := rc.Raw(); raw != nil {
+		banCIDRs, banCIDRErr = raw.HGetAll(ctx, "ja4proxy:ban_cidrs").Result()
+	} else {
+		banCIDRs = rc.HGetAll(ctx, "ja4proxy:ban_cidrs")
+	}
+	if wlErr != nil || blErr != nil || cidrErr != nil || banCIDRErr != nil {
 		metrics.SecurityListReloadErrorsTotal.Inc()
 		logrus.WithFields(logrus.Fields{
-			"wl_err":   wlErr,
-			"bl_err":   blErr,
-			"cidr_err": cidrErr,
+			"wl_err":       wlErr,
+			"bl_err":       blErr,
+			"cidr_err":     cidrErr,
+			"ban_cidr_err": banCIDRErr,
 		}).Error("security lists reload failed; preserving last-known-good in-memory sets")
 		return
+	}
+
+	nowUnix := float64(time.Now().Unix())
+	activeBanCIDRs := 0
+	for cidr, rawMeta := range banCIDRs {
+		cidr = strings.TrimSpace(cidr)
+		if cidr == "" {
+			continue
+		}
+		var meta struct {
+			ExpiresAt float64 `json:"expires_at"`
+		}
+		if err := json.Unmarshal([]byte(rawMeta), &meta); err == nil && meta.ExpiresAt > 0 && meta.ExpiresAt <= nowUnix {
+			continue
+		}
+		cidrRaw = append(cidrRaw, cidr)
+		activeBanCIDRs++
 	}
 
 	wl := make(map[string]bool, len(wlRaw))

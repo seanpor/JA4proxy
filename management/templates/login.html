@@ -143,7 +143,7 @@
     <p class="footer">JA4proxy Management — Secure access only</p>
   </div>
 
-  <script>
+  <script nonce="{{ request.state.csp_nonce }}">
     (function() {
       var toggle = document.getElementById('pw-toggle');
       var pw = document.getElementById('password');

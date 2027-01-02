@@ -207,36 +207,34 @@ async def get_connections(
         if not until:
             until = cursor.get("until") or None
 
-    # Read the full stream (oldest-first for stable pagination)
+    # Read the stream in bounded COUNT=1000 pages (Phase 881d, [MEM-04]).
+    from .events import iter_stream_bounded
+
+    all_filtered: List[Dict[str, Any]] = []
     try:
-        raw = await redis.xrange(_STREAM_KEY)
+        async for _entry_id, fields in iter_stream_bounded(redis, _STREAM_KEY):
+            entry = _parse_entry(fields)
+
+            if ip is not None and entry["ip"] != ip:
+                continue
+            if ja4 is not None and entry["ja4"] != ja4:
+                continue
+            if action is not None and entry["action_taken"] != action:
+                continue
+            ts = entry.get("timestamp", "")
+            if since is not None and ts and ts <= since:
+                continue
+            if until is not None and ts and ts >= until:
+                continue
+
+            all_filtered.append(entry)
     except Exception as exc:  # noqa: BLE001
         logger.warning("connections | event=stream_read_error | error=%s", exc)
-        raw = []
 
     try:
         stream_len = await redis.xlen(_STREAM_KEY)
     except Exception:
         stream_len = 0
-
-    # Apply filters to all entries, then slice with offset for pagination
-    all_filtered: List[Dict[str, Any]] = []
-    for _entry_id, fields in raw:
-        entry = _parse_entry(fields)
-
-        if ip is not None and entry["ip"] != ip:
-            continue
-        if ja4 is not None and entry["ja4"] != ja4:
-            continue
-        if action is not None and entry["action_taken"] != action:
-            continue
-        ts = entry.get("timestamp", "")
-        if since is not None and ts and ts <= since:
-            continue
-        if until is not None and ts and ts >= until:
-            continue
-
-        all_filtered.append(entry)
 
     total_filtered = len(all_filtered)
     page = all_filtered[offset : offset + limit]
@@ -277,34 +275,33 @@ async def get_fingerprint_detail(
 
     Returns 404 if the fingerprint has never appeared in the stream.
     """
-    try:
-        raw = await redis.xrange(_STREAM_KEY)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("connections | event=stream_read_error | error=%s", exc)
-        raw = []
+    from .events import iter_stream_bounded
 
     unique_ips: set[str] = set()
     actions: Dict[str, int] = {}
     last_seen: Optional[str] = None
     total = 0
 
-    for _entry_id, fields in raw:
-        entry = _parse_entry(fields)
-        if entry["ja4"] != ja4:
-            continue
+    try:
+        async for _entry_id, fields in iter_stream_bounded(redis, _STREAM_KEY):
+            entry = _parse_entry(fields)
+            if entry["ja4"] != ja4:
+                continue
 
-        total += 1
-        ip_val = entry["ip"]
-        if ip_val:
-            unique_ips.add(ip_val)
+            total += 1
+            ip_val = entry["ip"]
+            if ip_val:
+                unique_ips.add(ip_val)
 
-        action_val = entry["action_taken"]
-        if action_val:
-            actions[action_val] = actions.get(action_val, 0) + 1
+            action_val = entry["action_taken"]
+            if action_val:
+                actions[action_val] = actions.get(action_val, 0) + 1
 
-        ts = entry["timestamp"]
-        if ts and (last_seen is None or ts > last_seen):
-            last_seen = ts
+            ts = entry["timestamp"]
+            if ts and (last_seen is None or ts > last_seen):
+                last_seen = ts
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("connections | event=stream_read_error | error=%s", exc)
 
     if total == 0:
         raise HTTPException(
@@ -330,18 +327,17 @@ async def get_fingerprint_history(
 
     Reads the full stream and returns all matching events sorted oldest-first.
     """
-    try:
-        raw = await redis.xrange(_STREAM_KEY)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("connections | event=stream_read_error | error=%s", exc)
-        raw = []
+    from .events import iter_stream_bounded
 
     events: List[Dict[str, Any]] = []
-    for _entry_id, fields in raw:
-        entry = _parse_entry(fields)
-        if entry["ja4"] != ja4:
-            continue
-        events.append(entry)
+    try:
+        async for _entry_id, fields in iter_stream_bounded(redis, _STREAM_KEY):
+            entry = _parse_entry(fields)
+            if entry["ja4"] != ja4:
+                continue
+            events.append(entry)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("connections | event=stream_read_error | error=%s", exc)
 
     # Sort by timestamp field (ISO 8601 strings compare correctly lexicographically)
     events.sort(key=lambda e: e.get("timestamp", ""))

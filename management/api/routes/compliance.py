@@ -1069,21 +1069,21 @@ async def _aggregate_from_monthly_hashes(
 async def _aggregate_from_stream(
     redis: Any, from_dt: datetime, to_dt: datetime
 ) -> tuple[int, int]:
-    """Count total and blocked events from the stream (fallback for live data)."""
-    try:
-        raw = await redis.xrange(_STREAM_KEY)
-    except Exception:
-        return 0, 0
+    """Count total and blocked events from the stream in bounded pages."""
+    from .events import iter_stream_bounded
 
     total = 0
     blocked = 0
-    for _, fields in raw:
-        entry = _parse_entry(fields)
-        if not _ts_in_window(entry["timestamp"], from_dt, to_dt):
-            continue
-        total += 1
-        if entry["action_taken"] == "block":
-            blocked += 1
+    try:
+        async for _, fields in iter_stream_bounded(redis, _STREAM_KEY):
+            entry = _parse_entry(fields)
+            if not _ts_in_window(entry["timestamp"], from_dt, to_dt):
+                continue
+            total += 1
+            if entry["action_taken"] == "block":
+                blocked += 1
+    except Exception:
+        return 0, 0
     return total, blocked
 
 
@@ -1108,21 +1108,21 @@ async def _count_audit_entries(redis: Any, from_dt: datetime, to_dt: datetime) -
 async def _build_category_counts(
     redis: Any, from_dt: datetime, to_dt: datetime
 ) -> list[tuple[str, int]]:
-    """Build sorted category count list from blocked stream events."""
-    try:
-        raw = await redis.xrange(_STREAM_KEY)
-    except Exception:
-        return []
+    """Build sorted category count list from blocked stream events in bounded pages."""
+    from .events import iter_stream_bounded
 
     clf = _get_classifier()
     counts: dict[str, int] = {}
-    for _, fields in raw:
-        entry = _parse_entry(fields)
-        if not _ts_in_window(entry["timestamp"], from_dt, to_dt):
-            continue
-        if entry["action_taken"] != "block":
-            continue
-        cat = clf.classify(entry["signals"])
-        counts[cat] = counts.get(cat, 0) + 1
+    try:
+        async for _, fields in iter_stream_bounded(redis, _STREAM_KEY):
+            entry = _parse_entry(fields)
+            if not _ts_in_window(entry["timestamp"], from_dt, to_dt):
+                continue
+            if entry["action_taken"] != "block":
+                continue
+            cat = clf.classify(entry["signals"])
+            counts[cat] = counts.get(cat, 0) + 1
+    except Exception:
+        return []
 
     return sorted(counts.items(), key=lambda x: -x[1])

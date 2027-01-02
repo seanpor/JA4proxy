@@ -131,6 +131,12 @@ func BuildRanger(r io.Reader, format string) (cidranger.Ranger, int, error) {
 		if err != nil {
 			continue
 		}
+		// Phase 881e ([SEC-07]): reject overly broad prefixes (IPv4 < /8, IPv6 < /16)
+		// so a poisoned or truncated feed can never blackhole the entire internet.
+		ones, bits := network.Mask.Size()
+		if (bits == 32 && ones < 8) || (bits == 128 && ones < 16) {
+			continue
+		}
 		if err := ranger.Insert(cidranger.NewBasicRangerEntry(*network)); err != nil {
 			continue
 		}
