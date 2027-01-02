@@ -37,6 +37,25 @@ type Client struct {
 	syncStream       string       // Redis Stream for cross-DC sync
 	integrityKeyFile string       // path to HMAC secret
 	onResult         atomic.Pointer[func(error)]
+	circuitAllow     atomic.Pointer[func() bool]
+}
+
+// SetCircuitGate registers a callback checked before optional hot-path Redis
+// operations so an open circuit breaker short-circuits immediately.
+func (c *Client) SetCircuitGate(fn func() bool) {
+	if fn == nil {
+		c.circuitAllow.Store(nil)
+		return
+	}
+	c.circuitAllow.Store(&fn)
+}
+
+func (c *Client) circuitAllowed() bool {
+	fnPtr := c.circuitAllow.Load()
+	if fnPtr == nil || *fnPtr == nil {
+		return true
+	}
+	return (*fnPtr)()
 }
 
 // SetResultObserver registers a callback notified after Redis operations.
@@ -58,6 +77,9 @@ func (c *Client) notifyResult(err error) {
 	}
 	if errors.Is(err, goredis.Nil) {
 		err = nil
+	} else if errors.Is(err, context.Canceled) {
+		// Ignore caller cancellation (e.g., graceful drain) so shutdown never trips CB.
+		return
 	}
 	(*fnPtr)(err)
 }
@@ -269,10 +291,19 @@ func (c *Client) loadScripts() {
 
 // loadScriptsLocked assumes the caller holds c.scriptMu.Lock().
 func (c *Client) loadScriptsLocked() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	c.loadScriptsWithCtxLocked(context.Background(), 5*time.Second)
+}
+
+// loadScriptsWithCtxLocked assumes the caller holds c.scriptMu.Lock().
+func (c *Client) loadScriptsWithCtxLocked(parent context.Context, timeout time.Duration) {
+	if parent.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	sha, err := c.rdb.ScriptLoad(ctx, SlidingWindowScript).Result()
 	if err != nil {
+		c.notifyResult(err)
 		c.log.WithError(err).Warn("redis: failed to load sliding_window.lua; rate limiting unavailable")
 		return
 	}
@@ -428,7 +459,11 @@ func (c *Client) ScanActiveBans(ctx context.Context) (map[string]string, error) 
 			for i, k := range keys {
 				cmds[i] = pipe.Get(scanCtx, k)
 			}
-			_, _ = pipe.Exec(scanCtx)
+			_, pipeErr := pipe.Exec(scanCtx)
+			if pipeErr != nil && !errors.Is(pipeErr, goredis.Nil) {
+				c.notifyResult(pipeErr)
+				return nil, pipeErr
+			}
 			for i, k := range keys {
 				if val, gerr := cmds[i].Result(); gerr == nil && val != "" {
 					out[strings.TrimPrefix(k, "ban:")] = val
@@ -615,9 +650,12 @@ func (c *Client) SlidingWindowCount(ctx context.Context, key string, window floa
 	sha := c.slidingWinSHA
 	c.scriptMu.RUnlock()
 	if sha == "" {
+		if ctx.Err() != nil || !c.circuitAllowed() {
+			return 0
+		}
 		c.scriptMu.Lock()
 		if c.slidingWinSHA == "" {
-			c.loadScriptsLocked()
+			c.loadScriptsWithCtxLocked(ctx, 100*time.Millisecond)
 			if c.slidingWinSHA != "" {
 				metrics.RedisScriptReloadsTotal.WithLabelValues("ok").Inc()
 			} else {
@@ -636,13 +674,17 @@ func (c *Client) SlidingWindowCount(ctx context.Context, key string, window floa
 		[]string{key, key + ":ctr"},
 		now, window, ttl, maxEntries,
 	).Int()
-	if err != nil && strings.Contains(err.Error(), "NOSCRIPT") {
+	if err != nil && strings.Contains(err.Error(), "NOSCRIPT") && ctx.Err() == nil && c.circuitAllowed() {
 		c.scriptMu.Lock()
-		c.loadScriptsLocked()
-		sha = c.slidingWinSHA
+		// Double-check so N concurrent callers seeing NOSCRIPT execute only one SCRIPT LOAD.
+		if c.slidingWinSHA == sha {
+			c.loadScriptsWithCtxLocked(ctx, 100*time.Millisecond)
+		}
+		newSHA := c.slidingWinSHA
 		c.scriptMu.Unlock()
-		if sha != "" {
+		if newSHA != "" {
 			metrics.RedisScriptReloadsTotal.WithLabelValues("ok").Inc()
+			sha = newSHA
 			result, err = c.rdb.EvalSha(ctx, sha,
 				[]string{key, key + ":ctr"},
 				now, window, ttl, maxEntries,
@@ -901,7 +943,7 @@ func (c *Client) Expire(ctx context.Context, key string, ttl time.Duration) erro
 // safety TTL so crashed workers never leak counters indefinitely (Phase 878a).
 // Fail-open with a bounded 50ms timeout.
 func (c *Client) RecordConnOpen(ctx context.Context, ip string) {
-	if c == nil || c.rdb == nil || ip == "" {
+	if c == nil || c.rdb == nil || ip == "" || !c.circuitAllowed() {
 		return
 	}
 	opCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -911,9 +953,11 @@ func (c *Client) RecordConnOpen(ctx context.Context, ip string) {
 	pipe.Incr(opCtx, key)
 	pipe.Expire(opCtx, key, 5*time.Minute)
 	if _, err := pipe.Exec(opCtx); err != nil {
+		c.notifyResult(err)
 		observeOp("pipeline", "error")
 		return
 	}
+	c.notifyResult(nil)
 	observeOp("pipeline", "ok")
 }
 
@@ -921,7 +965,7 @@ func (c *Client) RecordConnOpen(ctx context.Context, ip string) {
 // optionally updates session:<ip> and return_visitor:<ip> hashes (Phase 878a).
 // Fail-open with a bounded 50ms timeout.
 func (c *Client) RecordConnClose(ctx context.Context, ip string, recordSession, resumed, recordReturnVisitor, allowed bool) {
-	if c == nil || c.rdb == nil || ip == "" {
+	if c == nil || c.rdb == nil || ip == "" || !c.circuitAllowed() {
 		return
 	}
 	opCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -929,12 +973,15 @@ func (c *Client) RecordConnClose(ctx context.Context, ip string, recordSession, 
 
 	concKey := "concurrent:" + ip
 	if n, err := c.rdb.Decr(opCtx, concKey).Result(); err == nil {
+		c.notifyResult(nil)
 		observeOp("decr", "ok")
 		if n <= 0 {
 			_ = c.rdb.Del(opCtx, concKey).Err()
 		}
 	} else {
+		c.notifyResult(err)
 		observeOp("decr", "error")
+		return
 	}
 
 	if !recordSession && !recordReturnVisitor {
@@ -959,8 +1006,10 @@ func (c *Client) RecordConnClose(ctx context.Context, ip string, recordSession, 
 		pipe.Expire(opCtx, rvKey, 90*24*time.Hour)
 	}
 	if _, err := pipe.Exec(opCtx); err != nil {
+		c.notifyResult(err)
 		observeOp("pipeline", "error")
 		return
 	}
+	c.notifyResult(nil)
 	observeOp("pipeline", "ok")
 }

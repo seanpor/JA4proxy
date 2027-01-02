@@ -10,12 +10,14 @@ import asyncio
 import html
 import json
 import logging
+import time
 import urllib.parse
 from datetime import datetime
 from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
+from prometheus_client import Counter
 from sse_starlette.sse import EventSourceResponse
 
 from ..auth import require_role
@@ -30,6 +32,11 @@ _STREAM_KEY = "events:connection"
 _BACKFILL_COUNT = 25
 _BLOCK_MS = 1000
 _HEARTBEAT_INTERVAL = 15
+
+_SSE_DROPPED_TOTAL = Counter(
+    "ja4proxy_mgmt_sse_events_dropped_total",
+    "Total SSE events dropped due to slow subscriber queues.",
+)
 
 
 async def iter_stream_bounded(
@@ -69,6 +76,18 @@ class EventStreamBroadcaster:
         self._subscribers: set[asyncio.Queue[dict]] = set()
         self._task: asyncio.Task[None] | None = None
         self.dropped_total = 0
+        self._last_drop_log_ts: float = 0.0
+
+    def _record_drop(self) -> None:
+        self.dropped_total += 1
+        _SSE_DROPPED_TOTAL.inc()
+        now = time.monotonic()
+        if now - self._last_drop_log_ts >= 60.0:
+            self._last_drop_log_ts = now
+            logger.warning(
+                "events | event=sse_events_dropped | dropped_total=%d",
+                self.dropped_total,
+            )
 
     def subscribe(self) -> asyncio.Queue[dict]:
         if len(self._subscribers) >= self._max_subscribers:
@@ -88,13 +107,13 @@ class EventStreamBroadcaster:
             if q.full():
                 try:
                     q.get_nowait()
-                    self.dropped_total += 1
+                    self._record_drop()
                 except asyncio.QueueEmpty:
                     pass
             try:
                 q.put_nowait(event)
             except asyncio.QueueFull:
-                self.dropped_total += 1
+                self._record_drop()
 
     def ensure_running(self, redis) -> None:
         if self._task is not None and not self._task.done():

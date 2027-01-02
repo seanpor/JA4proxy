@@ -140,6 +140,9 @@ func NewWithConfigPath(cfg *config.Config, cfgPath string, log *logrus.Logger) (
 
 	pipelineCfg := BuildPipelineConfig(cfg)
 	p := security.NewPipeline(pipelineCfg, rc, log)
+	if rc != nil {
+		rc.SetCircuitGate(p.CircuitBreakerAllow)
+	}
 
 	// Phase 875c: open GeoIP and run the country-rule fail-closed check BEFORE
 	// spawning background work, so an aborted cold start leaks nothing.
@@ -311,6 +314,11 @@ func (s *Server) Start(ctx context.Context) error {
 }
 
 func (s *Server) Serve(ctx context.Context) {
+	s.Mu.RLock()
+	cfg := s.Cfg
+	s.Mu.RUnlock()
+
+	var bgWG sync.WaitGroup
 	// Phase 875c (PHASE_875.md :276): start the async scoring workers — and
 	// the bounded beaconing/audit/enrichment workers — bound to the serve
 	// context. OnScored was registered by NewWithConfigPath. Nothing else in
@@ -321,16 +329,30 @@ func (s *Server) Serve(ctx context.Context) {
 		s.Pipeline.StartBackgroundWorkers(ctx)
 	}
 	if s.PubSub != nil {
-		go s.PubSub.Run(ctx)
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			s.PubSub.Run(ctx)
+		}()
 	}
 	if s.Dispatcher != nil {
-		go s.Dispatcher.Run(ctx)
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			s.Dispatcher.Run(ctx)
+		}()
 	}
 	s.StartStreamEventWorkers(ctx)
-	go s.StartIntegrityWorker(ctx)
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		s.StartIntegrityWorker(ctx)
+	}()
 
 	if s.Redis != nil {
+		bgWG.Add(1)
 		go func() {
+			defer bgWG.Done()
 			hostname, _ := os.Hostname()
 			key := "proxy:heartbeat:" + hostname
 			t := time.NewTicker(60 * time.Second)
@@ -339,7 +361,9 @@ func (s *Server) Serve(ctx context.Context) {
 			for {
 				select {
 				case <-ctx.Done():
-					s.Redis.Raw().Del(context.Background(), key)
+					delCtx, delCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					s.Redis.Raw().Del(delCtx, key)
+					delCancel()
 					return
 				case <-t.C:
 					s.Redis.Set(ctx, key, fmt.Sprintf("%d", time.Now().Unix()), 90*time.Second)
@@ -348,49 +372,56 @@ func (s *Server) Serve(ctx context.Context) {
 		}()
 	}
 
-	if s.Cfg.Metrics.Enabled {
+	if cfg.Metrics.Enabled {
+		bgWG.Add(1)
 		go func() {
+			defer bgWG.Done()
 			authedMux := http.NewServeMux()
 			authedMux.Handle("/metrics", promhttp.Handler())
 			authedMux.HandleFunc("/health", s.HandleHealth)
 			authedMux.HandleFunc("/health/deep", s.HandleHealthDeep)
 			authedMux.HandleFunc("/metrics/summary", s.HandleMetricsSummary)
 			var authedHandler http.Handler = authedMux
-			if s.Cfg.Metrics.RateLimitRPS > 0 {
-				limiter := NewMetricsRateLimiter(s.Cfg.Metrics.RateLimitRPS, s.Cfg.Metrics.RateLimitBurst)
+			if cfg.Metrics.RateLimitRPS > 0 {
+				limiter := NewMetricsRateLimiter(cfg.Metrics.RateLimitRPS, cfg.Metrics.RateLimitBurst)
 				authedHandler = MetricsRateLimitMiddleware(authedHandler, limiter, s.Log)
 			}
 			// Auth strictly wraps rate limiting so unauthenticated floods never
 			// exhaust the limiter and lock out authenticated Prometheus scrapes.
-			authedHandler = MetricsAuthMiddleware(authedHandler, s.Cfg.Metrics.AuthToken)
+			authedHandler = MetricsAuthMiddleware(authedHandler, cfg.Metrics.AuthToken)
 
 			rootMux := http.NewServeMux()
 			rootMux.HandleFunc("/livez", s.HandleLivez)
 			rootMux.HandleFunc("/readyz", s.HandleReadyz)
 			rootMux.Handle("/", authedHandler)
 			handler := rootMux
-			bindHost := s.Cfg.Metrics.BindHost
+			bindHost := cfg.Metrics.BindHost
 			if bindHost == "" {
 				bindHost = "127.0.0.1"
 			}
-			addr := fmt.Sprintf("%s:%d", bindHost, s.Cfg.Metrics.Port.Int())
+			addr := fmt.Sprintf("%s:%d", bindHost, cfg.Metrics.Port.Int())
 			if s.Log != nil {
 				s.Log.WithField("addr", addr).Info("proxy: metrics server listening")
 			}
 			srv := &http.Server{Addr: addr, Handler: handler, ReadTimeout: 10 * time.Second}
+			shutdownDone := make(chan struct{})
 			go func() {
+				defer close(shutdownDone)
 				<-ctx.Done()
-				if err := srv.Shutdown(context.Background()); err != nil && s.Log != nil {
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := srv.Shutdown(shutdownCtx); err != nil && s.Log != nil {
 					s.Log.WithError(err).Warn("metrics server shutdown error")
 				}
 			}()
 			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed && s.Log != nil {
 				s.Log.WithError(err).Warn("metrics server error")
 			}
+			<-shutdownDone
 		}()
 	}
 
-	addr := fmt.Sprintf("%s:%d", s.Cfg.Proxy.BindHost, s.Cfg.Proxy.BindPort.Int())
+	addr := fmt.Sprintf("%s:%d", cfg.Proxy.BindHost, cfg.Proxy.BindPort.Int())
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		if s.Log != nil {
@@ -403,6 +434,7 @@ func (s *Server) Serve(ctx context.Context) {
 	}
 
 	_ = s.ServeListener(ctx, ln)
+	bgWG.Wait()
 }
 
 func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
@@ -468,6 +500,28 @@ func (s *Server) AdmitConn(conn net.Conn) bool {
 		}
 		_ = conn.Close()
 		return false
+	}
+}
+
+// TryAcquireAccept performs a non-blocking reservation on AcceptSem for
+// callers (such as tarpit overflow-to-allow) that previously released their
+// slot and need to re-admit before forwarding. Returns an idempotent release
+// function and true on success.
+func (s *Server) TryAcquireAccept() (func(), bool) {
+	if s.AcceptSem == nil {
+		return func() {}, true
+	}
+	select {
+	case s.AcceptSem <- struct{}{}:
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				<-s.AcceptSem
+			})
+		}, true
+	default:
+		metrics.ConnectionErrorsTotal.WithLabelValues("accept_overflow").Inc()
+		return nil, false
 	}
 }
 

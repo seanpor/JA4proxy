@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/seanpor/ja4proxy/internal/metrics"
@@ -116,17 +115,17 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 	// TLS transfers, while propagating TCP half-close via CloseWrite() with a
 	// bounded drain deadline (and avoiding Go splice pipe2 FD/memory overhead).
 	const halfCloseDrain = 15 * time.Second
-	var halfCloseExpiry atomic.Int64
+	var dlMu sync.Mutex
+	var halfCloseExpiry time.Time
 	nextReadDeadline := func() (time.Time, bool) {
 		now := time.Now()
 		d := now.Add(readTimeout)
-		if exp := halfCloseExpiry.Load(); exp != 0 {
-			expTime := time.Unix(0, exp)
-			if !now.Before(expTime) {
+		if !halfCloseExpiry.IsZero() {
+			if !now.Before(halfCloseExpiry) {
 				return time.Time{}, false
 			}
-			if d.After(expTime) {
-				return expTime, true
+			if d.After(halfCloseExpiry) {
+				return halfCloseExpiry, true
 			}
 		}
 		return d, true
@@ -140,13 +139,17 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 		defer forwardBufPool.Put(bp)
 		buf := *bp
 		for {
+			dlMu.Lock()
 			rd, ok := nextReadDeadline()
+			if ok {
+				_ = src.SetReadDeadline(rd)
+			}
+			dlMu.Unlock()
 			if !ok {
 				_ = dst.Close()
 				_ = src.Close()
 				return
 			}
-			_ = src.SetReadDeadline(rd)
 			n, rerr := src.Read(buf)
 			if n > 0 {
 				written := 0
@@ -162,14 +165,18 @@ func (s *Server) Forward(clientConn net.Conn, initialData []byte, srcIP string, 
 				}
 			}
 			if rerr == io.EOF {
-				halfCloseExpiry.CompareAndSwap(0, time.Now().Add(halfCloseDrain).UnixNano())
+				dlMu.Lock()
+				if halfCloseExpiry.IsZero() {
+					halfCloseExpiry = time.Now().Add(halfCloseDrain)
+				}
+				exp := halfCloseExpiry
 				if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 					_ = cw.CloseWrite()
+					_ = dst.SetReadDeadline(exp)
+				} else {
+					_ = dst.Close()
 				}
-				// Ensure the peer reading the reverse direction wakes within halfCloseDrain.
-				if exp := halfCloseExpiry.Load(); exp != 0 {
-					_ = dst.SetReadDeadline(time.Unix(0, exp))
-				}
+				dlMu.Unlock()
 				return
 			}
 			if rerr != nil {

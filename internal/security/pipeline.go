@@ -202,6 +202,8 @@ type Pipeline struct {
 	cachedDial    atomic.Int32
 	localBansMu   sync.RWMutex
 	localBans     map[string]localBanEntry
+	localBanSeq   uint64
+	localBanMod   map[string]uint64
 	banMirrorWarm atomic.Bool
 
 	// JA4 lists (dynamic, synchronized with Redis)
@@ -215,6 +217,7 @@ type Pipeline struct {
 
 	// Enrichment worker lifecycle management (JA4PROXY-2026-0089 / Phase 251a)
 	bgCtx       context.Context
+	bgRunning   atomic.Bool
 	dnsCancel   context.CancelFunc
 	abuseCancel context.CancelFunc
 	rdapCancel  context.CancelFunc
@@ -414,7 +417,8 @@ func NewPipeline(cfg *PipelineConfig, redis RedisReader, log *logrus.Logger) *Pi
 			time.Duration(cfg.DecisionCacheAllowTTLSeconds)*time.Second,
 			time.Duration(cfg.DecisionCacheBlockTTLSeconds)*time.Second,
 		),
-		localBans: make(map[string]localBanEntry),
+		localBans:   make(map[string]localBanEntry),
+		localBanMod: make(map[string]uint64),
 		// phase-306 (from PR #95): deeper async-scoring queue so accept bursts
 		// are absorbed rather than dropped/blocked. Drained by a fixed pool of
 		// scoring workers (see StartBackgroundWorkers).
@@ -562,8 +566,13 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	if cfg == nil {
 		cfg = &PipelineConfig{}
 	}
+	var oldDNSCancel, oldFeedCancel, oldAbuseCancel, oldRDAPCancel context.CancelFunc
+	var oldDNS *DNSEnrichment
+	var oldFeed *FeedDownloader
+	var oldAbuse *AbuseIPDB
+	var oldRDAP *RDAPEnricher
+
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.cfg = cfg
 	p.Whitelist = cfg.Whitelist
 	p.Blacklist = cfg.Blacklist
@@ -580,10 +589,6 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	newTLSCfg := buildTLSEnforcerConfig(cfg)
 	newTLSEnforcer := NewTLSEnforcer(newTLSCfg, p.log)
 	newTLSHash := configContentHash(newTLSCfg)
-	// Phase 875b: rebuild the policy engine. On a compile error keep the OLD
-	// engine (fail-open — never drop a working policy on a bad reload); the
-	// config layer rejects every shape CompilePolicy can fail on, so this is
-	// defensive only.
 	newPolicyHash := p.policyHash
 	if eng, err := CompilePolicy(&cfg.ConnectionPolicy); err == nil {
 		p.policyEngine = eng
@@ -596,10 +601,6 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	} else {
 		p.log.WithError(err).Warn("connection policy failed to compile on reload; keeping previous policy (fail-open)")
 	}
-	// Phase 875c: policy/enforcer content changes invalidate cached verdicts.
-	// Clear() wipes them and bumps the epoch so stale workChan workers cannot
-	// resurrect them via SetIfEpoch (PHASE_875.md :284). Unchanged hashes keep
-	// the warm cache across unrelated reloads.
 	if newPolicyHash != p.policyHash || newTLSHash != p.tlsEnforcerHash {
 		p.cache.Clear()
 	}
@@ -611,15 +612,10 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	p.tcpAnalyzer = NewTCPAnalyzer(buildTCPAnalyzerConfig(cfg), p.redis, p.log)
 	p.asnClassifier = NewASNClassifier(buildASNClassifierConfig(cfg), p.log)
 
-	// JA4PROXY-2026-0089 (Phase 251a / Phase 842): cancel old enrichment workers
-	// and wait for their goroutines to exit before constructing and starting replacements.
-	if p.dnsCancel != nil {
-		p.dnsCancel()
-		p.dnsCancel = nil
-		if p.dnsEnrichment != nil {
-			p.dnsEnrichment.Stop()
-		}
-	}
+	// Capture old enrichment workers and release p.mu before waiting on Stop()
+	// so incoming TLS connections never stall behind HTTP/DNS shutdowns.
+	oldDNSCancel, oldDNS = p.dnsCancel, p.dnsEnrichment
+	p.dnsCancel = nil
 	p.dnsEnrichment = NewDNSEnrichment(buildDNSEnrichmentConfig(cfg), p.redis, p.log)
 	if p.bgCtx != nil {
 		dnsCtx, cancel := context.WithCancel(p.bgCtx)
@@ -629,16 +625,10 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 	}
 
 	p.blocklists = NewBlocklistManager(buildBlocklistConfig(cfg), p.log)
-	// Phase 875c: re-wire the feed-swap cache fence on the new manager.
 	p.blocklists.SetOnFeedSwap(func() { p.cache.Clear() })
 
-	if p.feedCancel != nil {
-		p.feedCancel()
-		p.feedCancel = nil
-		if p.feedDownloader != nil {
-			p.feedDownloader.Stop()
-		}
-	}
+	oldFeedCancel, oldFeed = p.feedCancel, p.feedDownloader
+	p.feedCancel = nil
 	p.feedDownloader = NewFeedDownloader(cfg.BlocklistFeeds, p.blocklists, p.log)
 	if p.bgCtx != nil {
 		feedCtx, cancel := context.WithCancel(p.bgCtx)
@@ -649,13 +639,8 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 
 	p.beaconing = NewBeaconingDetector(buildBeaconingConfig(cfg), p.redis, p.log)
 
-	if p.abuseCancel != nil {
-		p.abuseCancel()
-		p.abuseCancel = nil
-		if p.abuseipdb != nil {
-			p.abuseipdb.Stop()
-		}
-	}
+	oldAbuseCancel, oldAbuse = p.abuseCancel, p.abuseipdb
+	p.abuseCancel = nil
 	p.abuseipdb = NewAbuseIPDB(buildAbuseIPDBConfig(cfg), p.redis, p.log)
 	if p.bgCtx != nil {
 		abuseCtx, cancel := context.WithCancel(p.bgCtx)
@@ -664,13 +649,8 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 		p.log.WithField("component", "abuseipdb").Info("enrichment worker restarted after config reload")
 	}
 
-	if p.rdapCancel != nil {
-		p.rdapCancel()
-		p.rdapCancel = nil
-		if p.rdap != nil {
-			p.rdap.Stop()
-		}
-	}
+	oldRDAPCancel, oldRDAP = p.rdapCancel, p.rdap
+	p.rdapCancel = nil
 	p.rdap = NewRDAPEnricher(buildRDAPConfig(cfg), p.redis, p.log)
 	if p.bgCtx != nil {
 		rdapCtx, cancel := context.WithCancel(p.bgCtx)
@@ -678,6 +658,33 @@ func (p *Pipeline) ReplaceConfig(cfg *PipelineConfig) {
 		p.rdap.Start(rdapCtx)
 		p.log.WithField("component", "rdap").Info("enrichment worker restarted after config reload")
 	}
+	defer func() {
+		if oldDNSCancel != nil {
+			oldDNSCancel()
+			if oldDNS != nil {
+				oldDNS.Stop()
+			}
+		}
+		if oldFeedCancel != nil {
+			oldFeedCancel()
+			if oldFeed != nil {
+				oldFeed.Stop()
+			}
+		}
+		if oldAbuseCancel != nil {
+			oldAbuseCancel()
+			if oldAbuse != nil {
+				oldAbuse.Stop()
+			}
+		}
+		if oldRDAPCancel != nil {
+			oldRDAPCancel()
+			if oldRDAP != nil {
+				oldRDAP.Stop()
+			}
+		}
+	}()
+	defer p.mu.Unlock()
 
 	p.tapConsumer = NewTapConsumer(buildTapConsumerConfig(cfg), redisReaderGetter{p.redis}, p.log)
 	p.ja4tConsumer = NewJA4TConsumer(buildJA4TConsumerConfig(cfg), redisReaderGetter{p.redis}, p.log)
@@ -801,6 +808,11 @@ func (p *Pipeline) StartBackgroundWorkers(ctx context.Context) {
 
 	p.mu.Lock()
 	p.bgCtx = ctx
+	p.bgRunning.Store(true)
+	go func() {
+		<-ctx.Done()
+		p.bgRunning.Store(false)
+	}()
 	for i := 0; i < asyncScoringWorkers; i++ {
 		go p.runAsyncScoringLoop(ctx)
 	}
@@ -848,6 +860,27 @@ func (p *Pipeline) GetCachedDial() int {
 	return int(p.cachedDial.Load())
 }
 
+// CircuitBreakerAllow reports whether the pipeline's circuit breaker currently
+// permits optional hot-path Redis I/O (such as connection-lifecycle counters or
+// script reloads) without consuming the single half-open probe slot.
+func (p *Pipeline) CircuitBreakerAllow() bool {
+	if p == nil {
+		return true
+	}
+	snap := p.snapshot.Load()
+	cb := p.circuitBreaker
+	if snap != nil && snap.circuitBreaker != nil {
+		cb = snap.circuitBreaker
+	}
+	if cb == nil {
+		return true
+	}
+	if p.bgActive() {
+		return cb.State() == StateClosed
+	}
+	return cb.State() != StateOpen
+}
+
 // SetLocalBan upserts an IP into the zero-RTT ban mirror and evicts any
 // cached decision for ip immediately (Phase 879a/879b).
 func (p *Pipeline) SetLocalBan(ip, value string, ttl time.Duration) {
@@ -862,6 +895,11 @@ func (p *Pipeline) SetLocalBan(ip, value string, ttl time.Duration) {
 	if p.localBans == nil {
 		p.localBans = make(map[string]localBanEntry)
 	}
+	if p.localBanMod == nil {
+		p.localBanMod = make(map[string]uint64)
+	}
+	p.localBanSeq++
+	p.localBanMod[ip] = p.localBanSeq
 	p.localBans[ip] = localBanEntry{value: value, expiresAt: exp}
 	p.localBansMu.Unlock()
 	p.InvalidateDecisionCacheForIP(ip)
@@ -874,9 +912,52 @@ func (p *Pipeline) DeleteLocalBan(ip string) {
 		return
 	}
 	p.localBansMu.Lock()
+	if p.localBanMod == nil {
+		p.localBanMod = make(map[string]uint64)
+	}
+	p.localBanSeq++
+	p.localBanMod[ip] = p.localBanSeq
 	delete(p.localBans, ip)
 	p.localBansMu.Unlock()
 	p.InvalidateDecisionCacheForIP(ip)
+}
+
+func (p *Pipeline) applyScannedBans(bans map[string]string, seqBefore uint64) {
+	next := make(map[string]localBanEntry, len(bans))
+	for ip, val := range bans {
+		next[ip] = localBanEntry{value: val}
+	}
+	var evicted []string
+	p.localBansMu.Lock()
+	prev := p.localBans
+	// Preserve any SetLocalBan/DeleteLocalBan mutations committed while ScanActiveBans ran.
+	for ip, modSeq := range p.localBanMod {
+		if modSeq > seqBefore {
+			if cur, exists := prev[ip]; exists {
+				next[ip] = cur
+			} else {
+				delete(next, ip)
+			}
+		} else {
+			delete(p.localBanMod, ip)
+		}
+	}
+	for ip := range prev {
+		if _, stillBanned := next[ip]; !stillBanned {
+			evicted = append(evicted, ip)
+		}
+	}
+	for ip := range next {
+		if _, wasBanned := prev[ip]; !wasBanned {
+			evicted = append(evicted, ip)
+		}
+	}
+	p.localBans = next
+	p.localBansMu.Unlock()
+	p.banMirrorWarm.Store(true)
+	for _, ip := range evicted {
+		p.InvalidateDecisionCacheForIP(ip)
+	}
 }
 
 func (p *Pipeline) refreshHotPathCaches(ctx context.Context) {
@@ -889,15 +970,11 @@ func (p *Pipeline) refreshHotPathCaches(ctx context.Context) {
 	}
 	p.SetCachedDial(p.redis.GetDial(ctx))
 	if sc, ok := p.redis.(banScanner); ok {
+		p.localBansMu.RLock()
+		seqBefore := p.localBanSeq
+		p.localBansMu.RUnlock()
 		if bans, err := sc.ScanActiveBans(ctx); err == nil {
-			next := make(map[string]localBanEntry, len(bans))
-			for ip, val := range bans {
-				next[ip] = localBanEntry{value: val}
-			}
-			p.localBansMu.Lock()
-			p.localBans = next
-			p.localBansMu.Unlock()
-			p.banMirrorWarm.Store(true)
+			p.applyScannedBans(bans, seqBefore)
 		}
 	}
 }
@@ -918,15 +995,11 @@ func (p *Pipeline) hotPathCacheRefreshLoop(ctx context.Context) {
 		case <-banTicker.C:
 			if p.redis != nil && (p.circuitBreaker == nil || p.circuitBreaker.AllowExecution()) {
 				if sc, ok := p.redis.(banScanner); ok {
+					p.localBansMu.RLock()
+					seqBefore := p.localBanSeq
+					p.localBansMu.RUnlock()
 					if bans, err := sc.ScanActiveBans(ctx); err == nil {
-						next := make(map[string]localBanEntry, len(bans))
-						for ip, val := range bans {
-							next[ip] = localBanEntry{value: val}
-						}
-						p.localBansMu.Lock()
-						p.localBans = next
-						p.localBansMu.Unlock()
-						p.banMirrorWarm.Store(true)
+						p.applyScannedBans(bans, seqBefore)
 					}
 				}
 			}
@@ -935,10 +1008,7 @@ func (p *Pipeline) hotPathCacheRefreshLoop(ctx context.Context) {
 }
 
 func (p *Pipeline) bgActive() bool {
-	p.mu.RLock()
-	active := p.bgCtx != nil
-	p.mu.RUnlock()
-	return active
+	return p.bgRunning.Load()
 }
 
 func (p *Pipeline) effectiveDial(ctx context.Context, snap *PipelineSnapshot) int {
@@ -1191,26 +1261,31 @@ func (p *Pipeline) process(ctx context.Context, conn *ConnectionContext) *Pipeli
 					dynamic = append(dynamic, snap.sniAnalyzer.Analyze(conn.SNI)...)
 					p.measure("sni", startSNI)
 				}
+				redisOK := snap.circuitBreaker == nil ||
+					(p.bgActive() && snap.circuitBreaker.State() == StateClosed) ||
+					(!p.bgActive() && snap.circuitBreaker.AllowExecution())
 				var rlSigs []RiskSignal
-				if snap.rateLimiter != nil {
+				if redisOK && snap.rateLimiter != nil {
 					startRL := time.Now()
 					rlSigs = snap.rateLimiter.Check(ctx, conn.ClientIP, conn.JA4)
 					dynamic = append(dynamic, rlSigs...)
 					p.measure("rate_limiter", startRL)
 				}
-				if len(rlSigs) > 0 && snap.offenseCounter != nil {
+				if redisOK && len(rlSigs) > 0 && snap.offenseCounter != nil {
 					count, _ := snap.offenseCounter.Increment(ctx, conn.ClientIP)
 					if escalated, _ := snap.offenseCounter.EscalatedAction(ctx, conn.ClientIP); escalated != "" {
 						metrics.OffenseEscalationsTotal.WithLabelValues(escalated).Inc()
 						if escalated == "ban" && p.redis != nil {
+							banTTL := time.Duration(snap.cfg.AutoEscalate.BanHours) * time.Hour
 							banKey := fmt.Sprintf("ban:%s", conn.ClientIP)
 							reason := fmt.Sprintf(`{"reason":"auto_escalation","offense_count":%d,"auto":true}`, count)
 							p.redis.SetString(ctx, banKey, reason, snap.cfg.AutoEscalate.BanHours*3600)
+							p.SetLocalBan(conn.ClientIP, reason, banTTL)
 						}
 						return &PipelineResult{Action: escalated, Score: 100, BypassReason: "auto_escalation", Dial: res.Dial} //nolint:gosec
 					}
 				}
-				if snap.beaconing != nil {
+				if redisOK && snap.beaconing != nil {
 					startBeac := time.Now()
 					if sig := snap.beaconing.GetSignal(ctx, conn); sig != nil {
 						dynamic = append(dynamic, *sig)

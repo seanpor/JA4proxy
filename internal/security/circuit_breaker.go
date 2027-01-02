@@ -35,6 +35,7 @@ type CircuitBreaker struct {
 	failureThreshold int
 	cooldownDuration time.Duration
 	consecutiveFails int
+	halfOpenInFlight bool
 	lastStateChange  time.Time
 }
 
@@ -56,7 +57,8 @@ func NewCircuitBreaker(failureThreshold int, cooldownSeconds int) *CircuitBreake
 }
 
 // AllowExecution checks whether an operation should proceed or fast-fail.
-// In StateOpen, if cooldown has elapsed, it transitions to StateHalfOpen and allows a probe.
+// In StateOpen, if cooldown has elapsed, it transitions to StateHalfOpen and
+// allows exactly one probe request through until RecordSuccess/RecordFailure.
 func (cb *CircuitBreaker) AllowExecution() bool {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
@@ -68,13 +70,18 @@ func (cb *CircuitBreaker) AllowExecution() bool {
 	case StateOpen:
 		if now.Sub(cb.lastStateChange) >= cb.cooldownDuration {
 			cb.state = StateHalfOpen
+			cb.halfOpenInFlight = true
 			cb.lastStateChange = now
 			publishCircuitState(StateHalfOpen)
 			return true
 		}
 		return false
 	case StateHalfOpen:
-		// In half-open, allow one probe through
+		if cb.halfOpenInFlight && now.Sub(cb.lastStateChange) < cb.cooldownDuration {
+			return false
+		}
+		cb.halfOpenInFlight = true
+		cb.lastStateChange = now
 		return true
 	default:
 		return true
@@ -87,6 +94,7 @@ func (cb *CircuitBreaker) RecordSuccess() {
 	defer cb.mu.Unlock()
 
 	cb.consecutiveFails = 0
+	cb.halfOpenInFlight = false
 	if cb.state != StateClosed {
 		cb.state = StateClosed
 		cb.lastStateChange = time.Now()
@@ -100,6 +108,7 @@ func (cb *CircuitBreaker) RecordFailure() {
 	defer cb.mu.Unlock()
 
 	cb.consecutiveFails++
+	cb.halfOpenInFlight = false
 	if cb.state == StateHalfOpen || cb.consecutiveFails >= cb.failureThreshold {
 		cb.state = StateOpen
 		cb.lastStateChange = time.Now()

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"time"
@@ -60,7 +61,12 @@ func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 			metrics.TarpitOverflowDroppedTotal.Inc()
 			metrics.TarpitOverflowTotal.WithLabelValues(overflowAction).Inc()
 			if overflowAction == "allow" {
-				s.Forward(clientConn, data, clientIP, RemotePort(clientConn))
+				if rel, ok := s.TryAcquireAccept(); ok {
+					defer rel()
+					s.Forward(clientConn, data, clientIP, RemotePort(clientConn))
+				} else if tcpConn, ok := clientConn.(*net.TCPConn); ok {
+					_ = tcpConn.SetLinger(0)
+				}
 			} else if tcpConn, ok := clientConn.(*net.TCPConn); ok {
 				_ = tcpConn.SetLinger(0)
 			}
@@ -92,7 +98,12 @@ func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 		}).Info("tarpit: capacity reached — executing overflow action")
 
 		if overflowAction == "allow" {
-			s.Forward(clientConn, data, clientIP, RemotePort(clientConn))
+			if rel, ok := s.TryAcquireAccept(); ok {
+				defer rel()
+				s.Forward(clientConn, data, clientIP, RemotePort(clientConn))
+			} else if tcpConn, ok := clientConn.(*net.TCPConn); ok {
+				_ = tcpConn.SetLinger(0)
+			}
 		} else if tcpConn, ok := clientConn.(*net.TCPConn); ok {
 			_ = tcpConn.SetLinger(0)
 		}
@@ -116,7 +127,9 @@ func (s *Server) Tarpit(clientConn net.Conn, data []byte, clientIP string) {
 	}()
 
 	tarpitAddr := net.JoinHostPort(cfg.Proxy.TarpitHost, fmt.Sprintf("%d", cfg.Proxy.TarpitPort.Int()))
-	tarpitConn, err := net.DialTimeout("tcp", tarpitAddr, 5*time.Second)
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dialCancel()
+	tarpitConn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(dialCtx, "tcp", tarpitAddr)
 	if err != nil {
 		metrics.TarpitBackendErrorsTotal.Inc()
 		s.Log.WithError(err).Debug("proxy: tarpit connect failed; closing connection")

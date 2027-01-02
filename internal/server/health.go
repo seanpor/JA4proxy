@@ -200,9 +200,12 @@ func (s *Server) HandleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		blockRatePct = blocksTotal / connTotal * 100.0
 	}
 
+	s.Mu.RLock()
+	cfgSnap := s.Cfg
+	s.Mu.RUnlock()
 	tarpitMax := 0
-	if s.Cfg != nil {
-		tarpitMax = effectiveTarpitCap(s.Cfg)
+	if cfgSnap != nil {
+		tarpitMax = effectiveTarpitCap(cfgSnap)
 	}
 	s.TarpitMu.Lock()
 	tarpitActive := s.TarpitConcurrent

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -70,8 +71,10 @@ type PubSubHandler struct {
 	onRefresh     func() // Refresh JA4/CIDR lists
 	OnDialChange  func(value string)
 	OnBanChange   func(value string)
-	hmacSecret    []byte // JA4PROXY-2026-0019
-	allowUnsigned bool   // JA4PROXY-2026-0121 — test escape hatch only
+	hmacSecret    atomic.Pointer[[]byte] // JA4PROXY-2026-0019 (lock-free hot swap)
+	allowUnsigned atomic.Bool            // JA4PROXY-2026-0121 — test escape hatch only
+	reloadCh      chan struct{}          // coalescing non-blocking reload trigger
+	runActive     atomic.Bool
 	nonceCache    *cache.LRU
 }
 
@@ -86,6 +89,7 @@ func NewPubSubHandler(client *Client, log *logrus.Logger, onReload, onRefresh fu
 		log:        log,
 		onReload:   onReload,
 		onRefresh:  onRefresh,
+		reloadCh:   make(chan struct{}, 1),
 		nonceCache: cache.New(pubSubNonceCacheCap),
 	}
 }
@@ -93,7 +97,7 @@ func NewPubSubHandler(client *Client, log *logrus.Logger, onReload, onRefresh fu
 // SetAllowUnsigned permits unsigned messages on critical channels when no HMAC
 // secret is configured (test-only).
 func (h *PubSubHandler) SetAllowUnsigned(allow bool) {
-	h.allowUnsigned = allow
+	h.allowUnsigned.Store(allow)
 }
 
 // SetHMACSecret configures HMAC verification for critical pub/sub channels.
@@ -101,16 +105,31 @@ func (h *PubSubHandler) SetAllowUnsigned(allow bool) {
 // unless SetAllowUnsigned(true) has been explicitly engaged.
 func (h *PubSubHandler) SetHMACSecret(secret string) {
 	if secret == "" {
-		h.hmacSecret = nil
+		h.hmacSecret.Store(nil)
 		h.log.Warn("pubsub: HMAC secret not configured; unsigned messages on critical channels will be dropped (JA4PROXY-2026-0121)")
 		return
 	}
-	h.hmacSecret = []byte(secret)
+	b := []byte(secret)
+	h.hmacSecret.Store(&b)
 }
 
 // Run subscribes to config channels and blocks until ctx is cancelled.
 // Reconnects automatically on connection failures (fail open) with exponential backoff.
 func (h *PubSubHandler) Run(ctx context.Context) {
+	h.runActive.Store(true)
+	defer h.runActive.Store(false)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.reloadCh:
+				if h.onReload != nil {
+					h.onReload()
+				}
+			}
+		}
+	}()
 	const (
 		minBackoff = 100 * time.Millisecond
 		maxBackoff = 30 * time.Second
@@ -184,8 +203,12 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 
 	var parsedVal = msg.Payload
 	if _, critical := criticalChannels[msg.Channel]; critical {
-		if len(h.hmacSecret) == 0 {
-			if !h.allowUnsigned {
+		var secret []byte
+		if sp := h.hmacSecret.Load(); sp != nil {
+			secret = *sp
+		}
+		if len(secret) == 0 {
+			if !h.allowUnsigned.Load() {
 				metrics.PubSubRejectedTotal.WithLabelValues("missing_secret").Inc()
 				h.log.WithFields(logrus.Fields{
 					"channel": msg.Channel,
@@ -194,7 +217,7 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 				return
 			}
 		} else {
-			env, reason, err := verifyPubSubHMACDetailed(h.hmacSecret, msg.Channel, msg.Payload, time.Now().Unix())
+			env, reason, err := verifyPubSubHMACDetailed(secret, msg.Channel, msg.Payload, time.Now().Unix())
 			if err != nil {
 				metrics.PubSubRejectedTotal.WithLabelValues(reason).Inc()
 				h.log.WithFields(logrus.Fields{
@@ -222,13 +245,27 @@ func (h *PubSubHandler) handleMessage(msg *rdb.Message) {
 	switch msg.Channel {
 	case ChannelConfigReload:
 		if h.onReload != nil {
-			h.onReload()
+			if h.runActive.Load() {
+				select {
+				case h.reloadCh <- struct{}{}:
+				default:
+				}
+			} else {
+				h.onReload()
+			}
 		}
 	case ChannelDialChange:
 		if h.OnDialChange != nil {
 			h.OnDialChange(parsedVal)
 		} else if h.onReload != nil {
-			h.onReload()
+			if h.runActive.Load() {
+				select {
+				case h.reloadCh <- struct{}{}:
+				default:
+				}
+			} else {
+				h.onReload()
+			}
 		}
 	case ChannelBanUpdate:
 		if h.OnBanChange != nil {
